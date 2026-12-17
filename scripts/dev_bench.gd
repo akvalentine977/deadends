@@ -15,6 +15,12 @@ extends Node
 ## A model whose origin is not at its feet (a gun held by its grip) would sink
 ## into the floor: it is raised until its lowest point is 1 m above the floor,
 ## and the label says so.
+## A wrapper's own collision is kept on purpose: the couch carries one static
+## box so that it can become a solid prop, and walking into it on the bench is
+## how its size is judged. That is only safe because the bench is a development
+## aid that runs alone: it refuses to build unless the session is solo
+## (Net.mode == Net.Mode.SOLO), so it is never part of a networked game, where a
+## prop must be placed identically on every machine.
 ## Side effects: removes the room's crates (a clear backdrop), adds one node "AssetBench" under the level (nothing else is
 ## changed except the following), sets the spawner's max_alive to 0 (no zombies),
 ## and moves the local player 6 m south of the row's middle, facing it (north).
@@ -57,6 +63,9 @@ func _process(_delta: float) -> void:
 ## Builds the bench in `level` (the room, with its player and spawner).
 func build(level: Node3D) -> void:
 	_built = true
+	if Net.mode != Net.Mode.SOLO:
+		push_warning("bench: refused, it runs only in a solo session")
+		return
 	var spawner: ZombieSpawner = level.get("spawner") as ZombieSpawner
 	if spawner != null:
 		spawner.max_alive = 0
@@ -118,6 +127,8 @@ func _add_model(file: String, at: Vector3) -> void:
 	var holder := Node3D.new()
 	holder.name = file.get_basename()
 	bench.add_child(holder)
+	# Kept on purpose: a wrapper's own collision (the couch's box) stays, so a solid
+	# prop can be walked into. Safe because the bench only runs solo (see build).
 	var model: Node3D = scene.instantiate() as Node3D
 	holder.add_child(model)
 	holder.position = at

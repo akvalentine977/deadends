@@ -39,7 +39,10 @@ reviews:
         check who sent it. Anything that shapes the map (scripts/map/) must
         give the same result on every machine from the same seed: no global
         random numbers, no hash() for seeds, no dependence on frame timing.
-        Models are visuals only and must never change collision or game state.
+        Character and held-item models are visuals only. A wrapper scene for
+        a static prop may carry one simple static collision shape, and any
+        prop placed in a networked level must be placed identically on every
+        machine.
         Flag untyped variables, magic numbers without a named constant, and
         work done every frame that could be done once.
     - path: "tests/**"
@@ -53,6 +56,8 @@ reviews:
     - path: "scenes/models/**"
       instructions: >-
         Wrapper scenes that fit a third-party model to the game's contract
-        (origin, facing, size). Game code must load only these wrappers, never
+        (origin, facing, size). Character and held-item wrappers are visuals
+        only; a static prop's wrapper may carry one simple static collision
+        shape. Game code must load only these wrappers, never
         a model file directly, so that a model can be replaced by replacing
         one scene.

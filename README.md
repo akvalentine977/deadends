@@ -148,7 +148,9 @@ take it off-screen instead, with nothing appearing on the desktop:
   edit the four `ANIM_*` names at the top of `scripts/zombie_model.gd`.
   The couch wrapper's contract: bottom centre at origin, front toward +Z, 2.3 m
   wide, with one static collision box; the rifle's: grip at origin, barrel along
-  -Z, 0.85 m long. A new wrapper scene in `scenes/models/` shows up on the
+  -Z, 0.85 m long. Character and held-item models are visuals only; a
+  static prop's wrapper may carry one simple static collision shape, and a prop
+  in a networked level must be placed identically on every machine. A new wrapper scene in `scenes/models/` shows up on the
   `--bench` by itself, no code change.
 - Every script opens with a `##` block: purpose, side effects, scope.
 

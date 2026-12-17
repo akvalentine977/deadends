@@ -5,14 +5,18 @@ extends RefCounted
 ## Purpose: decides, from one number (the seed), which squares of a grid are
 ## street and which are building lots, how the lots are grouped into buildings
 ## and how tall each is, what each building side facing a street is (plain
-## wall or wall with doors), which streets are closed by rubble, and where the
-## players start and finish. The same seed always gives the same plan, on any
+## wall or wall with doors), which streets are closed by rubble, which steps of
+## the route are blocked by a breakable barricade, and where the players start
+## and finish. The same seed always gives the same plan, on any
 ## machine: that is what lets every player build the same map from the one
 ## number the host sends.
 ## It is data only. scripts/map/city_builder.gd turns a plan into solid boxes.
 ## Guarantees, checked by tests/test_city_plan.gd over many seeds:
 ##   - every street square can be walked to from the start, the finish included;
 ##   - rubble never lies on the route from start to finish;
+##   - 0 to 2 barricades, only between two consecutive route squares, never on
+##     the first two steps or the last, never on two steps in a row; they can
+##     be broken, so reachable_from() walks through them;
 ##   - no four street squares form a 2 x 2 open square;
 ##   - every 4 x 4 window on the default grid contains a street.
 ## Side effects: none. No nodes, no files, and it never touches the global
@@ -25,8 +29,11 @@ enum Cell { ROAD, LOT }
 ##   OPEN    nothing: street to street, or inside one building
 ##   WALL    a building side with no doors, or the edge of the map
 ##   DOORS   a building side with doors (they do not open yet)
-##   RUBBLE  a pile closing the street between two street squares
-enum Edge { OPEN, WALL, DOORS, RUBBLE }
+##   RUBBLE  a pile closing the street between two street squares for good
+##   BARRICADE  a breakable barrier across the street between two street
+##           squares; on the route, shot down to get through
+## New values go at the end: the numbers are part of signature().
+enum Edge { OPEN, WALL, DOORS, RUBBLE, BARRICADE }
 
 ## Directions, in the order used everywhere a direction is a number 0 to 3.
 ## North is up the grid (y gets smaller) and -Z in the world.
@@ -43,6 +50,16 @@ const DEFAULT_WIDTH: int = 10
 const DEFAULT_HEIGHT: int = 10
 ## Height of one storey in metres; buildings are 2 to 6 storeys.
 const STOREY: float = 3.0
+## Most barricades on one map.
+const MAX_BARRICADES: int = 2
+## The first steps of the route that get no barricade: the players must not
+## start against one.
+const BARRICADE_PROTECTED_FIRST_STEPS: int = 2
+## Subtracted from route.size() as the exclusive upper bound of candidate
+## steps, so the last step of the route gets no barricade.
+const BARRICADE_EXCLUDED_LAST_STEPS: int = 2
+## Two barricades must be at least this many route steps apart.
+const BARRICADE_MIN_STEPS_APART: int = 2
 
 var seed_value: int = 0
 var width: int = 0
@@ -66,6 +83,8 @@ var _doors: Dictionary[int, bool] = {}
 ## Rubble between two street squares: key is the index of the western or
 ## northern square of the pair * 4 + EAST or SOUTH.
 var _rubble: Dictionary[int, bool] = {}
+## Barricades between two street squares, same key as `_rubble`.
+var _barricades: Dictionary[int, bool] = {}
 var _rng := RandomNumberGenerator.new()
 
 
@@ -84,6 +103,9 @@ static func generate(seed_number: int, grid_width: int = DEFAULT_WIDTH, grid_hei
 	plan._place_rubble()
 	plan._group_lots()
 	plan._choose_facades()
+	# Last, so that the lots and doors of a seed are the same as before
+	# barricades existed.
+	plan._place_barricades()
 	return plan
 
 
@@ -119,15 +141,20 @@ func edge(c: Vector2i, dir: int) -> Edge:
 		if not is_road(other):
 			# Seen from the street: whatever that building shows this way.
 			return edge(other, (dir + 2) % 4)
-		return Edge.RUBBLE if _rubble.has(_rubble_key(c, dir)) else Edge.OPEN
+		var key: int = _rubble_key(c, dir)
+		if _rubble.has(key):
+			return Edge.RUBBLE
+		return Edge.BARRICADE if _barricades.has(key) else Edge.OPEN
 	if is_road(other):
 		return Edge.DOORS if _doors.has(index_of(c) * 4 + dir) else Edge.WALL
 	return Edge.OPEN
 
 
 ## Every street square that can be walked to from `from` without crossing
-## rubble, `from` included. Empty if `from` is not a street square.
-func reachable_from(from: Vector2i) -> Array[Vector2i]:
+## rubble, `from` included. A barricade can be shot down, so it is walked
+## through unless `through_barricades` is false. Empty if `from` is not a
+## street square.
+func reachable_from(from: Vector2i, through_barricades: bool = true) -> Array[Vector2i]:
 	var result: Array[Vector2i] = []
 	if not is_road(from):
 		return result
@@ -139,7 +166,10 @@ func reachable_from(from: Vector2i) -> Array[Vector2i]:
 		next += 1
 		for dir in 4:
 			var other: Vector2i = c + DIRS[dir]
-			if is_road(other) and not seen.has(index_of(other)) and edge(c, dir) == Edge.OPEN:
+			if not is_road(other) or seen.has(index_of(other)):
+				continue
+			var kind: Edge = edge(c, dir)
+			if kind == Edge.OPEN or (through_barricades and kind == Edge.BARRICADE):
 				seen[index_of(other)] = true
 				result.append(other)
 	return result
@@ -152,6 +182,18 @@ func rubble_edges() -> Array[Array]:
 		for x in width:
 			for dir: int in [EAST, SOUTH]:
 				if _rubble.has((y * width + x) * 4 + dir):
+					result.append([Vector2i(x, y), dir])
+	return result
+
+
+## Every barricade as [square, direction], the direction being EAST or SOUTH,
+## in the same order as rubble_edges() (row by row, EAST before SOUTH).
+func barricade_edges() -> Array[Array]:
+	var result: Array[Array] = []
+	for y in height:
+		for x in width:
+			for dir: int in [EAST, SOUTH]:
+				if _barricades.has((y * width + x) * 4 + dir):
 					result.append([Vector2i(x, y), dir])
 	return result
 
@@ -176,13 +218,19 @@ func signature() -> String:
 
 
 ## The plan as text, north at the top, for a person to read:
-##   S start, F finish, . street, # building, x street next to rubble.
+##   S start, F finish, . street, # building, x street next to rubble,
+##   b street next to a barricade (b wins where both apply).
 func to_text() -> String:
 	var touched: Dictionary[int, bool] = {}
 	for pair: Array in rubble_edges():
 		var c: Vector2i = pair[0]
 		touched[index_of(c)] = true
 		touched[index_of(c + DIRS[pair[1]])] = true
+	var beside_barricade: Dictionary[int, bool] = {}
+	for pair: Array in barricade_edges():
+		var at: Vector2i = pair[0]
+		beside_barricade[index_of(at)] = true
+		beside_barricade[index_of(at + DIRS[pair[1]])] = true
 	var lines := PackedStringArray()
 	for y in height:
 		var line := ""
@@ -194,6 +242,8 @@ func to_text() -> String:
 				line += "F"
 			elif not is_road(c):
 				line += "#"
+			elif beside_barricade.has(index_of(c)):
+				line += "b"
 			elif touched.has(index_of(c)):
 				line += "x"
 			else:
@@ -352,6 +402,46 @@ func _place_rubble() -> void:
 				_rubble[key] = true
 				if reachable_from(start).size() != total:
 					_rubble.erase(key)
+
+
+## Puts 0, 1 or 2 barricades on the route: between two consecutive route
+## squares, not on its first two steps (the players must not start against
+## one) nor its last, and never on two steps in a row. A short route gets
+## fewer. The count and the places come from the plan's own generator.
+## By design a barricade need not be the only way through: where a side street
+## loops back to the route, players may walk round it instead of breaking it.
+## That is allowed, so placement does not test for it.
+func _place_barricades() -> void:
+	var wanted: int = _rng.randi_range(0, MAX_BARRICADES)
+	# Step k joins route[k] and route[k + 1].
+	var steps: Array[int] = []
+	for k in range(BARRICADE_PROTECTED_FIRST_STEPS, route.size() - BARRICADE_EXCLUDED_LAST_STEPS):
+		steps.append(k)
+	var chosen: Array[int] = []
+	while chosen.size() < wanted:
+		var free: Array[int] = []
+		for k: int in steps:
+			var clear: bool = true
+			for other: int in chosen:
+				if absi(other - k) < BARRICADE_MIN_STEPS_APART:
+					clear = false
+			if clear and _route_step_edge(k) == Edge.OPEN:
+				free.append(k)
+		if free.is_empty():
+			break
+		chosen.append(free[_rng.randi_range(0, free.size() - 1)])
+	for k: int in chosen:
+		for dir in 4:
+			if route[k] + DIRS[dir] == route[k + 1]:
+				_barricades[_rubble_key(route[k], dir)] = true
+
+
+## What lies between route[k] and route[k + 1].
+func _route_step_edge(k: int) -> Edge:
+	for dir in 4:
+		if route[k] + DIRS[dir] == route[k + 1]:
+			return edge(route[k], dir)
+	return Edge.WALL
 
 
 ## Groups the lot squares into buildings of one, two or four squares and

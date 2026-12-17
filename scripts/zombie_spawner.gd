@@ -9,6 +9,8 @@ extends Node3D
 ## Networking: only the host spawns and moves zombies. It tells the other
 ## machines when one appears, sends all their positions in one message 20 times
 ## a second, and sends the kill count. The other machines hold puppet copies.
+## A client's shot at a zombie reaches the host as `_request_hit(number)`, judged
+## by host_apply_hit under the rules in hit_rules.gd, as for barricades.
 ## Side effects: adds Zombie scene instances as its own children (named Z1, Z2,
 ## ... so every machine uses the same names), counts kills, and sends those
 ## network messages. Spawn points are treated as world positions.
@@ -148,8 +150,8 @@ func _create(number: int, at: Vector3, puppet: bool) -> Zombie:
 	if puppet:
 		# A hit made on this machine is reported to the host through the
 		# spawner, by the zombie's number.
-		Health.find_on(zombie).request_relay = func(amount: float) -> void:
-			_request_hit.rpc_id(1, number, amount)
+		Health.find_on(zombie).request_relay = func(_amount: float) -> void:
+			_request_hit.rpc_id(1, number)
 	if is_inside_tree():
 		zombie.global_position = at
 		zombie.set_network_state(zombie.position, zombie.rotation.y)
@@ -231,15 +233,45 @@ func _send_positions() -> void:
 
 # --- Messages from the other machines, run on the host ---------------------
 
-## A client's shot hit zombie `number`. Ignored if that zombie has already
-## gone, which happens whenever two players shoot the same one.
+## A client's shot hit zombie `number`. Only the fact is sent; the host
+## judges it in host_apply_hit. Ignored if that zombie has already gone, which
+## happens whenever two players shoot the same one.
 @rpc("any_peer", "call_remote", "reliable")
-func _request_hit(number: int, amount: float) -> void:
-	if not multiplayer.is_server() or amount <= 0.0 or amount > Health.MAX_REQUEST:
+func _request_hit(number: int) -> void:
+	if not multiplayer.is_server():
 		return
+	host_apply_hit(multiplayer.get_remote_sender_id(), number)
+
+
+## Host: checks one client hit on zombie `number` and applies it. Returns true
+## when it was applied. Same rules as Barricade.host_apply_hit: a living
+## player node for the sender, a living zombie, the weapon's range (measured
+## from the shooter's weapon to the zombie), the sender's shared token bucket;
+## the damage is the sender's weapon's, as a bullet. A hit the zombie's Health
+## does not take (Health.takes) is refused, after it has spent its token.
+## Public so tests can call it without a network. `now_msec` is the clock the
+## rate is judged by (-1: now).
+func host_apply_hit(sender: int, number: int, now_msec: int = -1) -> bool:
+	if not multiplayer.is_server() or not is_inside_tree():
+		return false
 	var zombie := get_node_or_null("Z%d" % number) as Zombie
-	if zombie != null and zombie.is_alive():
-		Health.find_on(zombie).apply_damage(amount, null)
+	if zombie == null or not zombie.is_alive() or zombie.is_queued_for_deletion():
+		return false
+	var shooter: Player = HitRules.shooter_of(get_tree(), sender)
+	if shooter == null:
+		return false
+	var data: WeaponData = shooter.weapon.data
+	if shooter.weapon.global_position.distance_to(zombie.global_position) > data.max_range + HitRules.RANGE_SLACK:
+		return false
+	if not HitRules.spend_token(sender, data, Time.get_ticks_msec() if now_msec < 0 else now_msec):
+		return false
+	# A zombie that does not take bullets refuses the hit, but the attempt has
+	# cost its token already: probing costs the same as shooting.
+	var health: Health = Health.find_on(zombie)
+	if not health.takes(Health.KIND_BULLET):
+		return false
+	health.apply_damage(data.damage, shooter, Health.KIND_BULLET)
+	return true
 
 
 # --- Messages from the host, run on the other machines ---------------------

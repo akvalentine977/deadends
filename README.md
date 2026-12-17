@@ -76,9 +76,17 @@ is told "The game is full" without loading the level:
 a throwaway probe.
 
 A fourth (about 25 s) hosts a generated city and checks a client builds the
-same map and sees a zombie walk its streets:
+same map and the same barricades, shoots one down through the host (each hit
+worth what the host works out, 18 to destroy it), cannot cheat it down faster,
+sees both mended by a round restart, and sees a zombie walk the streets:
 
     godot --headless --path . -- --host --port=24641 --driver=res://tests/net/city_driver.gd
+
+A fifth (about 5 s) damages one barricade and destroys another on the host
+BEFORE a client joins, and checks the client sees both as they are the moment
+its own player exists:
+
+    godot --headless --path . -- --host --port=24651 --driver=res://tests/net/barricade_late_driver.gd
 
 A picture of the running game, for checking layout without playing. Leave out
 `--solo` for a picture of the menu; add `--screenshot-overview` to look
@@ -101,9 +109,17 @@ take it off-screen instead, with nothing appearing on the desktop:
 
 ## Conventions the code already depends on
 
-- Physics layers: 1 world, 2 players, 3 zombies.
+- Physics layers: 1 world, 2 players, 3 zombies, 4 barricades. Barricades
+  (`scripts/barricade.gd`, breakable, shot down) are deliberately NOT on layer 1:
+  the navmesh bake reads only layer 1 and zombie masks leave out layer 4, so
+  zombies path and walk straight through them. Players' masks and the weapon's
+  ray (`Weapon.HIT_MASK`) include layer 4, so players and bullets are stopped.
+  Rubble stays on layer 1: it is the indestructible kind, and zombies go round.
 - Anything that can be hurt has a child node named `Health` (`scripts/health.gd`);
   all damage goes through `Health.apply_damage()`.
+- Damage has a kind: `apply_damage(amount, source, kind)`, kind defaulting to
+  `Health.KIND_BULLET` (zombies use `KIND_MELEE`). `Health.accepts` lists the
+  kinds that hurt; empty means all.
 - Players are in group `players`, zombies in group `zombies`; both have `is_alive()`.
 - A character acts on *intent* variables (`Player.move_intent`, `wants_fire`, ...).
   The keyboard is one source of intent; tests and bots are others.
@@ -119,7 +135,21 @@ take it off-screen instead, with nothing appearing on the desktop:
   `Main._ready`). A generated map must be finished before that line, and
   quickly: a machine silent for 2 to 3 s is dropped (`Net.PEER_TIMEOUT_*`).
 - Nodes that exchange messages must have the same path on every machine:
-  players are `Main/Players/<network id>`, zombies `Main/ZombieSpawner/Z<n>`.
+  players are `Main/Players/<network id>`, zombies `Main/ZombieSpawner/Z<n>`,
+  barricades `Main/City/Barricade<n>`.
+- Hits on zombies and barricades (one rule set, `scripts/hit_rules.gd`): a
+  client's shot sends `ZombieSpawner._request_hit(number)` or
+  `Barricade._request_hit()` to the host with no figures. The host
+  (`host_apply_hit` on each) requires a living player node for the sender
+  (never id 0 or 1) with a weapon, a target that exists and is not dead or
+  down, a shooter no further than the weapon's range plus `HitRules.RANGE_SLACK`
+  (measured to the zombie, or to the barricade's near face), and a token in
+  the sender's bucket: one token per pellet, refilled at the weapon's fire
+  rate, holding one extra shot. The bucket is ONE per sender, shared by zombies
+  and barricades (one gun). The damage is the sender's own weapon's, the kind
+  is always bullet, and the sender is the damage source. A `Health` with a
+  `request_relay` (barricade, a client's zombie puppet) and the `Health` of a
+  `Zombie` or `Player` take no generic `_request_damage` from clients.
 - How zombies arrive: `scripts/waves.gd` decides when and how many by giving
   the spawner a `budget` to release for each wave;
   `scripts/zombie_spawner.gd` only makes them. `scripts/level_nav.gd` builds
@@ -128,7 +158,7 @@ take it off-screen instead, with nothing appearing on the desktop:
   or zombies walk in straight lines.
 - The city (`scripts/map/`): `city_plan.gd` works the layout out from the
   seed as plain data (which squares are street, the buildings, what each
-  building side is, rubble, start, finish, route) and `city_builder.gd` turns
+  building side is, rubble, 0 to 2 barricades on the route, start, finish, route) and `city_builder.gd` turns
   it into boxes, one function per kind of piece. Neither may use the global
   random numbers: every machine has to build the same solid shapes.
   `Net.level` says whether a session is the city or the room; tests that

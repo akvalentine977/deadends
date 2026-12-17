@@ -11,8 +11,9 @@ extends Node3D
 ## serves both. Ammunition is counted on the shooter's own machine only.
 ## Scope: no recoil, no projectile weapons, no sound yet.
 
-## Physics layers a shot can hit: world (1) + zombies (4).
-const HIT_MASK: int = 0b101
+## Physics layers a shot can hit: world (layer 1), zombies (layer 3) and
+## barricades (layer 4), as a bit mask: 0b1101. Players (layer 2) are not hit.
+const HIT_MASK: int = 0b1101
 
 ## Emitted for every pellet: where it started, where it ended, and what it hit
 ## (null for a miss). Used for tracers and tests.

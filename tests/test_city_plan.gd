@@ -1,7 +1,16 @@
 extends TestCase
 ## Checks CityPlan: determinism, start/finish placement, route shape,
-## no rubble on the route, reachability, no 2 x 2 street blocks, lot
+## no rubble on the route, barricades (count, place, determinism), reachability, no 2 x 2 street blocks, lot
 ## rectangles and heights, edge agreement, edge kinds, and the text form.
+
+## Seeds the barricade sweep covers.
+const SAMPLE_SEEDS: int = 500
+## Most barricades one map may have.
+const MAX_BARRICADES_EXPECTED: int = 2
+## First route steps that get no barricade.
+const PROTECTED_FIRST_STEPS: int = 2
+## Steps at the end of the route that get no barricade.
+const EXCLUDED_LAST_STEPS: int = 2
 
 
 func run() -> void:
@@ -15,6 +24,7 @@ func run() -> void:
 	_test_edge_kinds_and_totals()
 	_test_big_grid()
 	_test_to_text()
+	_test_barricades()
 
 
 func _test_determinism() -> void:
@@ -220,7 +230,7 @@ func _test_edge_kinds_and_totals() -> void:
 								first = "seed %d off-grid side %s dir %d is %d" % [seed, c, dir, e]
 						continue
 					if plan.is_road(c) and plan.is_road(other):
-						if e != CityPlan.Edge.OPEN and e != CityPlan.Edge.RUBBLE:
+						if e != CityPlan.Edge.OPEN and e != CityPlan.Edge.RUBBLE and e != CityPlan.Edge.BARRICADE:
 							bad_kinds += 1
 							if first == "":
 								first = "seed %d street-street side %s dir %d is %d" % [seed, c, dir, e]
@@ -235,7 +245,7 @@ func _test_edge_kinds_and_totals() -> void:
 							any_doors += 1
 						if e == CityPlan.Edge.WALL:
 							any_wall_lot += 1
-	check(bad_kinds == 0, "off-grid sides are WALL, street-lot sides WALL or DOORS, street-street OPEN or RUBBLE, in 500 seeds, %d bad (%s)" % [bad_kinds, first])
+	check(bad_kinds == 0, "off-grid sides are WALL, street-lot sides WALL or DOORS, street-street OPEN, RUBBLE or BARRICADE, in 500 seeds, %d bad (%s)" % [bad_kinds, first])
 	check(any_doors > 0, "at least one DOORS side in 500 seeds, found %d" % any_doors)
 	check(any_wall_lot > 0, "at least one WALL side between street and lot in 500 seeds, found %d" % any_wall_lot)
 	check(any_rubble > 0, "at least one RUBBLE pile in 500 seeds, found %d" % any_rubble)
@@ -277,3 +287,75 @@ func _test_to_text() -> void:
 		elif ch == "F":
 			f_count += 1
 	check(shape_ok and s_count == 1 and f_count == 1, "seed 7 to_text() is %d lines of %d characters with one S and one F, got %d lines, S=%d F=%d" % [plan.height, plan.width, lines.size(), s_count, f_count])
+
+
+
+func _test_barricades() -> void:
+	var counts: Array[int] = [0, 0, 0]
+	var bad_count := 0
+	var bad_place := 0
+	var bad_early := 0
+	var bad_adjacent := 0
+	var bad_rubble := 0
+	var bad_edge := 0
+	var bad_repeat := 0
+	var bad_reach := 0
+	var bad_text := 0
+	var cut_by_barricade := 0
+	var first: String = ""
+	for seed: int in range(1, SAMPLE_SEEDS + 1):
+		var plan := CityPlan.generate(seed)
+		var found: Array[Array] = plan.barricade_edges()
+		if found.size() > MAX_BARRICADES_EXPECTED:
+			bad_count += 1
+			continue
+		counts[found.size()] += 1
+		if str(found) != str(CityPlan.generate(seed).barricade_edges()):
+			bad_repeat += 1
+		var total: int = plan.road_cells().size()
+		if plan.reachable_from(plan.start).size() != total:
+			bad_reach += 1
+		var without: Array[Vector2i] = plan.reachable_from(plan.start, false)
+		if without.size() > total:
+			bad_reach += 1
+		if without.size() < total:
+			cut_by_barricade += 1
+		if ("b" in plan.to_text()) != (found.size() > 0):
+			bad_text += 1
+		var steps: Array[int] = []
+		for pair: Array in found:
+			var c: Vector2i = pair[0]
+			var other: Vector2i = c + CityPlan.DIRS[pair[1]]
+			var i: int = plan.route.find(c)
+			var j: int = plan.route.find(other)
+			if i < 0 or j < 0 or absi(i - j) != 1:
+				bad_place += 1
+				if first == "":
+					first = "seed %d barricade %s-%s is not between consecutive route squares" % [seed, c, other]
+				continue
+			var k: int = mini(i, j)
+			steps.append(k)
+			if k < PROTECTED_FIRST_STEPS or k > plan.route.size() - EXCLUDED_LAST_STEPS - 1:
+				bad_early += 1
+				if first == "":
+					first = "seed %d barricade on route step %d of %d" % [seed, k, plan.route.size() - 1]
+			for rubble: Array in plan.rubble_edges():
+				if rubble[0] == c and rubble[1] == pair[1]:
+					bad_rubble += 1
+			if plan.edge(c, pair[1]) != CityPlan.Edge.BARRICADE \
+					or plan.edge(other, (int(pair[1]) + 2) % 4) != CityPlan.Edge.BARRICADE:
+				bad_edge += 1
+		steps.sort()
+		for n in range(1, steps.size()):
+			if steps[n] - steps[n - 1] < 2:
+				bad_adjacent += 1
+	check(bad_count == 0 and counts[0] > 0 and counts[1] > 0 and counts[2] > 0,
+		"0, 1 or 2 barricades a map and each count occurs in %d seeds: %d, %d, %d (%d with more than 2)" % [SAMPLE_SEEDS, counts[0], counts[1], counts[2], bad_count])
+	check(bad_place == 0 and bad_early == 0, "every barricade lies between consecutive route squares, not on the first two steps or the last, %d + %d bad (%s)" % [bad_place, bad_early, first])
+	check(bad_adjacent == 0, "no two barricades on adjacent route steps, %d bad" % bad_adjacent)
+	check(bad_rubble == 0, "no barricade on a rubble edge, %d bad" % bad_rubble)
+	check(bad_edge == 0, "edge() says BARRICADE from both sides, %d bad" % bad_edge)
+	check(bad_repeat == 0, "the same seed gives the same barricades, %d bad" % bad_repeat)
+	check(bad_reach == 0, "every street square is still reachable with barricades counted as passable, %d bad" % bad_reach)
+	check(cut_by_barricade > 0, "without breaking barricades some streets are cut off (%d of %d seeds)" % [cut_by_barricade, SAMPLE_SEEDS])
+	check(bad_text == 0, "to_text() shows a b exactly on maps with a barricade, %d bad" % bad_text)

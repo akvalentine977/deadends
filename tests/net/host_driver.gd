@@ -96,6 +96,23 @@ func _run() -> void:
 	var killed: bool = await wait_until(func() -> bool: return spawner.kills == 1, 20.0)
 	check(killed, "client's shots kill the zombie on the host, kills=%d" % spawner.kills)
 
+	# Cheat check: the client names 900 damage through Health, then sends 50
+	# hits in one frame, at a second zombie that stands still next to it. The
+	# host's rules let through the burst (two hits) and nothing else.
+	var second: Zombie = spawner.spawn_at(remote.position + Vector3(3.0, 0.0, 0.0))
+	check(second != null and second.name == "Z2", "host spawns zombie Z2 for the cheat check")
+	if second != null:
+		second.set_physics_process(false)
+		var second_health: Health = Health.find_on(second)
+		var one_hit: float = (load("res://data/weapons/pistol.tres") as WeaponData).damage
+		# Summed from the signal, because a dead zombie is freed.
+		var lost: Array[float] = [0.0]
+		second_health.damaged.connect(func(amount: float, _source: Node) -> void: lost[0] += amount)
+		await wait_seconds(4.0)
+		check(lost[0] <= 2.0 * one_hit + 0.01 and is_instance_valid(second) and second.is_alive(),
+			"900 damage by request and 50 hits in one frame cost Z2 %.0f hit points, at most the burst of %.0f" % [lost[0], 2.0 * one_hit])
+		check(lost[0] >= one_hit - 0.01, "and the legitimate hits of the burst still land (%.0f lost)" % lost[0])
+
 	# Everyone dies, then the host restarts the round.
 	await wait_seconds(1.0)
 	for one: Player in main.all_players():

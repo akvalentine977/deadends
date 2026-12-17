@@ -231,7 +231,7 @@ func _attack() -> void:
 		return
 	var health: Health = Health.find_on(target)
 	if health != null:
-		health.apply_damage(attack_damage, self)
+		health.apply_damage(attack_damage, self, Health.KIND_MELEE)
 
 
 func _on_damaged(_amount: float, _source: Node) -> void:

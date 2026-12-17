@@ -27,6 +27,7 @@ window/size/viewport_height=900
 3d_physics/layer_1="world"
 3d_physics/layer_2="players"
 3d_physics/layer_3="zombies"
+3d_physics/layer_4="barricades"
 
 [physics]
 

@@ -15,10 +15,8 @@ extends RefCounted
 ##   - every street square can be walked to from the start, the finish included;
 ##   - rubble never lies on the route from start to finish;
 ##   - 0 to 2 barricades, only between two consecutive route squares, never on
-##     the first two steps or the last, never on two steps in a row, and only
-##     where they truly gate the way: with one blocked (and rubble blocked) the
-##     finish cannot be reached; they can be broken, so reachable_from() walks
-##     through them;
+##     the first two steps or the last, never on two steps in a row; they can
+##     be broken, so reachable_from() walks through them;
 ##   - no four street squares form a 2 x 2 open square;
 ##   - every 4 x 4 window on the default grid contains a street.
 ## Side effects: none. No nodes, no files, and it never touches the global
@@ -408,15 +406,14 @@ func _place_rubble() -> void:
 
 ## Puts 0, 1 or 2 barricades on the route: between two consecutive route
 ## squares, not on its first two steps (the players must not start against
-## one) nor its last, never on two steps in a row, and only on a step that
-## truly gates the way (see _gate_steps()), so a barricade can never be walked
-## round. A map with fewer such steps than wanted gets fewer barricades. The
-## count and the places come from the plan's own generator; the count is drawn
-## first, as before, whatever the number of gate steps.
+## one) nor its last, and never on two steps in a row. A short route gets
+## fewer. The count and the places come from the plan's own generator.
 func _place_barricades() -> void:
 	var wanted: int = _rng.randi_range(0, MAX_BARRICADES)
 	# Step k joins route[k] and route[k + 1].
-	var steps: Array[int] = _gate_steps()
+	var steps: Array[int] = []
+	for k in range(BARRICADE_PROTECTED_FIRST_STEPS, route.size() - BARRICADE_EXCLUDED_LAST_STEPS):
+		steps.append(k)
 	var chosen: Array[int] = []
 	while chosen.size() < wanted:
 		var free: Array[int] = []
@@ -425,44 +422,15 @@ func _place_barricades() -> void:
 			for other: int in chosen:
 				if absi(other - k) < BARRICADE_MIN_STEPS_APART:
 					clear = false
-			if clear:
+			if clear and _route_step_edge(k) == Edge.OPEN:
 				free.append(k)
 		if free.is_empty():
 			break
 		chosen.append(free[_rng.randi_range(0, free.size() - 1)])
 	for k: int in chosen:
-		_barricades[_step_key(k)] = true
-
-
-## The route steps that may take a barricade, in route order: inside the
-## allowed range, an open street (never rubble), and a true gate. A gate is a
-## step where, with that one edge blocked and rubble blocked, the finish
-## cannot be reached from the start. Other barricades do not matter: they are
-## shot down, so they count as passable (and this runs before any is placed,
-## so none is in the way). The test is a flood fill per candidate, which is
-## cheap on a grid this small. Uses no random numbers.
-func _gate_steps() -> Array[int]:
-	var result: Array[int] = []
-	for k in range(BARRICADE_PROTECTED_FIRST_STEPS, route.size() - BARRICADE_EXCLUDED_LAST_STEPS):
-		if _route_step_edge(k) != Edge.OPEN:
-			continue
-		# Put a barricade on the step for the length of the test only, and
-		# walk without breaking it.
-		var key: int = _step_key(k)
-		_barricades[key] = true
-		var bypass: bool = reachable_from(start, false).has(finish)
-		_barricades.erase(key)
-		if not bypass:
-			result.append(k)
-	return result
-
-
-## The `_barricades` / `_rubble` key of the edge between route[k] and route[k + 1].
-func _step_key(k: int) -> int:
-	for dir in 4:
-		if route[k] + DIRS[dir] == route[k + 1]:
-			return _rubble_key(route[k], dir)
-	return -1
+		for dir in 4:
+			if route[k] + DIRS[dir] == route[k + 1]:
+				_barricades[_rubble_key(route[k], dir)] = true
 
 
 ## What lies between route[k] and route[k + 1].

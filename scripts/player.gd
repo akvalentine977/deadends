@@ -1,0 +1,377 @@
+class_name Player
+extends CharacterBody3D
+## Player -- a first-person character: walking, jumping, looking and shooting.
+##
+## Purpose: turns "intent" (which way to move, whether the trigger is held)
+## into movement and weapon calls. Intent normally comes from the keyboard and
+## mouse; with `reads_input` false it is set by whoever drives the player
+## instead (the headless tests now, bots later).
+## Networking: every machine in a game has one Player node per person, named
+## after that person's network id (`peer_id`). On its owner's machine the node
+## is "local": it reads input, moves, shoots, and sends its position and aim
+## about 30 times a second. On every other machine it is a "remote" copy that
+## only glides toward the last position received. A client sends to the host,
+## which passes it on to the others.
+## Side effects: moves its own body, captures the mouse pointer while playing,
+## adds short-lived tracer meshes to the scene when anyone shoots, and sends
+## the network messages above. On its owner's machine, with a window, it adds
+## the pistol model from PISTOL_MODEL_PATH to the camera (nothing headless).
+## Scope: one weapon, no crouch, no inventory yet.
+
+## Emitted once when health reaches zero.
+signal died
+
+## The pistol the owner sees: replace this scene to change the model. Grip at
+## the scene's origin, barrel along -Z.
+const PISTOL_MODEL_PATH: String = "res://scenes/models/pistol_model.tscn"
+
+## Physics steps between position messages: 2 is 30 a second.
+const SEND_EVERY: int = 2
+## How fast a remote copy closes on the last position received (per second).
+const FOLLOW_RATE: float = 18.0
+## A remote copy further than this from its target jumps instead of gliding.
+const SNAP_DISTANCE: float = 4.0
+
+@export var walk_speed: float = 5.0
+@export var sprint_speed: float = 7.5
+@export var jump_velocity: float = 4.6
+## How quickly the player reaches full speed on the ground, in m/s per second.
+@export var ground_acceleration: float = 45.0
+## The same in the air: lower, so a jump cannot be steered much.
+@export var air_acceleration: float = 10.0
+## Radians of turn per pixel of mouse movement.
+@export var mouse_sensitivity: float = 0.0022
+
+## Network id of the machine this player belongs to. 1 is the host, and the
+## only id there is when playing alone. Set before the node enters the scene.
+var peer_id: int = 1
+
+## False: ignore keyboard and mouse and use the intent variables as set.
+var reads_input: bool = true
+
+## Intent. x is right(+)/left(-), y is forward(+)/back(-), each -1..1.
+var move_intent: Vector2 = Vector2.ZERO
+var wants_jump: bool = false
+var wants_sprint: bool = false
+## True while the trigger is held.
+var wants_fire: bool = false
+var wants_reload: bool = false
+
+## Seconds an early trigger press stays wanted while the gun cannot fire yet.
+const FIRE_BUFFER: float = 0.15
+
+var _trigger_was_down: bool = false
+var _fire_buffer: float = 0.0
+var _gravity: float = ProjectSettings.get_setting("physics/3d/default_gravity")
+var _send_countdown: int = 0
+## Remote copies only: the last position and aim received.
+var _net_position: Vector3 = Vector3.ZERO
+var _net_yaw: float = 0.0
+var _net_pitch: float = 0.0
+## Remote copies only: the capsule other players see.
+var _body_model: MeshInstance3D = null
+
+@onready var head: Node3D = $Head
+@onready var camera: Camera3D = $Head/Camera3D
+@onready var weapon: Weapon = $Head/Weapon
+@onready var health: Health = $Health
+
+
+func _ready() -> void:
+	add_to_group("players")
+	weapon.exclude_body(self)
+	weapon.shot_fired.connect(_on_shot_fired)
+	health.died.connect(_on_health_died)
+	health.revived.connect(_on_health_revived)
+	_net_position = position
+	_net_yaw = rotation.y
+	if is_local():
+		camera.make_current()
+		if reads_input and not _is_headless():
+			Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+			_add_gun_model()
+	else:
+		reads_input = false
+		camera.current = false
+		_add_body_model()
+
+
+## True on the machine this player belongs to.
+func is_local() -> bool:
+	return peer_id == multiplayer.get_unique_id()
+
+
+func is_alive() -> bool:
+	return not health.is_dead
+
+
+## Turns the body left/right and the head up/down by the given angles (radians).
+func look_by(yaw: float, pitch: float) -> void:
+	rotate_y(yaw)
+	head.rotation.x = clampf(head.rotation.x + pitch, deg_to_rad(-89.0), deg_to_rad(89.0))
+
+
+## Points the view at a world position. Used by tests and later by bots.
+func aim_at(target: Vector3) -> void:
+	var to_target: Vector3 = target - head.global_position
+	var flat := Vector2(to_target.x, to_target.z)
+	rotation.y = atan2(-to_target.x, -to_target.z)
+	head.rotation.x = clampf(atan2(to_target.y, flat.length()), deg_to_rad(-89.0), deg_to_rad(89.0))
+
+
+## Puts the player at `at` for a new round. The host calls this for every
+## player; each machine then moves its own copy, and the owner's machine also
+## refills the weapon and takes the mouse pointer back.
+func respawn(at: Vector3) -> void:
+	_respawn_here(at)
+	Net.send_ready(self, &"_receive_respawn", [at])
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if not is_local() or not reads_input or not is_alive():
+		return
+	if event is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
+		var motion := event as InputEventMouseMotion
+		look_by(-motion.relative.x * mouse_sensitivity, -motion.relative.y * mouse_sensitivity)
+	elif event.is_action_pressed("release_mouse"):
+		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	elif event.is_action_pressed("fire") and Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
+		# First click after Esc only takes the pointer back; it does not shoot.
+		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+		_trigger_was_down = true
+
+
+func _physics_process(delta: float) -> void:
+	if not is_local():
+		_follow_network(delta)
+		return
+	if is_alive():
+		if reads_input:
+			_read_input()
+		_move(delta)
+		_use_weapon()
+	_send_countdown -= 1
+	if _send_countdown <= 0:
+		_send_countdown = SEND_EVERY
+		_send_state()
+
+
+## Copies the keyboard and mouse state into the intent variables.
+func _read_input() -> void:
+	move_intent = Vector2(
+		Input.get_axis("move_left", "move_right"),
+		Input.get_axis("move_back", "move_forward"))
+	wants_jump = Input.is_action_pressed("jump")
+	wants_sprint = Input.is_action_pressed("sprint")
+	wants_reload = Input.is_action_pressed("reload")
+	wants_fire = Input.is_action_pressed("fire") and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED
+
+
+func _move(delta: float) -> void:
+	if not is_on_floor():
+		velocity.y -= _gravity * delta
+	elif wants_jump:
+		velocity.y = jump_velocity
+
+	var intent: Vector2 = move_intent.limit_length(1.0)
+	# The body only ever turns about the vertical axis, so its basis is level.
+	var wish: Vector3 = (transform.basis.x * intent.x - transform.basis.z * intent.y)
+	var speed: float = sprint_speed if (wants_sprint and intent.y > 0.0) else walk_speed
+	var target := Vector2(wish.x, wish.z) * speed
+	var current := Vector2(velocity.x, velocity.z)
+	var rate: float = ground_acceleration if is_on_floor() else air_acceleration
+	current = current.move_toward(target, rate * delta)
+	velocity.x = current.x
+	velocity.z = current.y
+	move_and_slide()
+
+
+func _use_weapon() -> void:
+	if wants_reload:
+		weapon.start_reload()
+	var pull: bool = wants_fire
+	if weapon.data != null and not weapon.data.automatic:
+		# Semi-automatic: one shot per press, so only the moment the trigger goes down counts.
+		pull = wants_fire and not _trigger_was_down
+	_trigger_was_down = wants_fire
+	# A press that comes a moment too early (the gun is still cycling) is
+	# remembered for FIRE_BUFFER seconds instead of being lost.
+	if pull:
+		_fire_buffer = FIRE_BUFFER
+	if _fire_buffer > 0.0:
+		if weapon.try_fire():
+			_fire_buffer = 0.0
+		else:
+			_fire_buffer -= get_physics_process_delta_time()
+
+
+# --- Network: position and aim -------------------------------------------
+
+## Local player: sends where it is. The host sends straight to the others; a
+## client sends to the host, which passes it on. Alone, nothing is sent.
+func _send_state() -> void:
+	if multiplayer.is_server():
+		Net.send_ready(self, &"_receive_state", [position, rotation.y, head.rotation.x])
+	else:
+		_submit_state.rpc_id(1, position, rotation.y, head.rotation.x)
+
+
+## Runs on the host: a client reporting its own player's position.
+@rpc("any_peer", "call_remote", "unreliable_ordered")
+func _submit_state(at: Vector3, yaw: float, pitch: float) -> void:
+	if not multiplayer.is_server() or multiplayer.get_remote_sender_id() != peer_id:
+		return
+	_set_network_target(at, yaw, pitch)
+	Net.send_ready(self, &"_receive_state", [at, yaw, pitch], [peer_id])
+
+
+## Runs on the other machines: the host passing on a player's position.
+@rpc("authority", "call_remote", "unreliable_ordered")
+func _receive_state(at: Vector3, yaw: float, pitch: float) -> void:
+	if not is_local():
+		_set_network_target(at, yaw, pitch)
+
+
+func _set_network_target(at: Vector3, yaw: float, pitch: float) -> void:
+	_net_position = at
+	_net_yaw = yaw
+	_net_pitch = pitch
+
+
+## Remote copy: glide toward the last position received.
+func _follow_network(delta: float) -> void:
+	if position.distance_to(_net_position) > SNAP_DISTANCE:
+		position = _net_position
+	else:
+		var weight: float = 1.0 - exp(-FOLLOW_RATE * delta)
+		position = position.lerp(_net_position, weight)
+		rotation.y = lerp_angle(rotation.y, _net_yaw, weight)
+		head.rotation.x = lerp_angle(head.rotation.x, _net_pitch, weight)
+
+
+@rpc("authority", "call_remote", "reliable")
+func _receive_respawn(at: Vector3) -> void:
+	_respawn_here(at)
+
+
+func _respawn_here(at: Vector3) -> void:
+	position = at
+	velocity = Vector3.ZERO
+	_net_position = at
+	if is_local():
+		weapon.refill()
+		_trigger_was_down = false
+		if reads_input and not _is_headless():
+			Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+
+
+# --- Network: shots, so others see a tracer -------------------------------
+
+func _on_shot_fired(from: Vector3, to: Vector3, _hit: Object) -> void:
+	_draw_tracer(from, to)
+	if not is_local():
+		return
+	if multiplayer.is_server():
+		Net.send_ready(self, &"_receive_shot", [to])
+	else:
+		_submit_shot.rpc_id(1, to)
+
+
+@rpc("any_peer", "call_remote", "unreliable")
+func _submit_shot(to: Vector3) -> void:
+	if not multiplayer.is_server() or multiplayer.get_remote_sender_id() != peer_id:
+		return
+	_draw_tracer(weapon.global_position, to)
+	Net.send_ready(self, &"_receive_shot", [to], [peer_id])
+
+
+@rpc("authority", "call_remote", "unreliable")
+func _receive_shot(to: Vector3) -> void:
+	if not is_local():
+		_draw_tracer(weapon.global_position, to)
+
+
+# --- Death -----------------------------------------------------------------
+
+func _on_health_died(_source: Node) -> void:
+	velocity = Vector3.ZERO
+	if _body_model != null:
+		# A remote copy lies down so the others can see who is out.
+		_body_model.rotation.x = deg_to_rad(90.0)
+		_body_model.position = Vector3(0.0, 0.4, 0.5)
+	died.emit()
+
+
+func _on_health_revived() -> void:
+	if _body_model != null:
+		_body_model.rotation.x = 0.0
+		_body_model.position = Vector3(0.0, 0.9, 0.0)
+
+
+# --- Looks -----------------------------------------------------------------
+
+func _is_headless() -> bool:
+	return DisplayServer.get_name() == "headless"
+
+
+## The pistol model, low in the lower right of the view with its grip held
+## there. Called only with a window.
+func _add_gun_model() -> void:
+	var scene: PackedScene = load(PISTOL_MODEL_PATH) as PackedScene
+	if scene == null:
+		return
+	var gun: Node3D = scene.instantiate() as Node3D
+	gun.name = "GunModel"
+	gun.position = Vector3(0.22, -0.28, -0.45)
+	camera.add_child(gun)
+	# The gun is a held prop: it must not throw a shadow on the world.
+	for node: Node in gun.find_children("*", "GeometryInstance3D", true, false):
+		(node as GeometryInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+
+
+## A blue capsule with a dark visor showing which way it faces: what the other
+## players see of this one. Not added on the owner's machine.
+func _add_body_model() -> void:
+	var material := StandardMaterial3D.new()
+	material.albedo_color = Color(0.25, 0.42, 0.75)
+	var capsule := CapsuleMesh.new()
+	capsule.radius = 0.4
+	capsule.height = 1.8
+	capsule.material = material
+	_body_model = MeshInstance3D.new()
+	_body_model.name = "BodyModel"
+	_body_model.mesh = capsule
+	_body_model.position = Vector3(0.0, 0.9, 0.0)
+	add_child(_body_model)
+	var visor_material := StandardMaterial3D.new()
+	visor_material.albedo_color = Color(0.08, 0.08, 0.1)
+	var visor_box := BoxMesh.new()
+	visor_box.size = Vector3(0.5, 0.16, 0.2)
+	visor_box.material = visor_material
+	var visor := MeshInstance3D.new()
+	visor.mesh = visor_box
+	visor.position = Vector3(0.0, 0.65, -0.32)
+	_body_model.add_child(visor)
+
+
+## Draws a thin bright streak along a shot for a moment. Skipped headless.
+func _draw_tracer(from: Vector3, to: Vector3) -> void:
+	if _is_headless() or not is_inside_tree():
+		return
+	var start: Vector3 = from + (-head.global_transform.basis.y * 0.15) + (head.global_transform.basis.x * 0.2)
+	var length: float = start.distance_to(to)
+	if length < 0.5:
+		return
+	var box := BoxMesh.new()
+	box.size = Vector3(0.015, 0.015, length)
+	var material := StandardMaterial3D.new()
+	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	material.albedo_color = Color(1.0, 0.9, 0.5)
+	box.material = material
+	var tracer := MeshInstance3D.new()
+	tracer.mesh = box
+	tracer.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	get_tree().current_scene.add_child(tracer)
+	var up: Vector3 = Vector3.UP if absf((to - start).normalized().y) < 0.99 else Vector3.RIGHT
+	tracer.look_at_from_position((start + to) * 0.5, to, up)
+	get_tree().create_timer(0.05, false).timeout.connect(tracer.queue_free)

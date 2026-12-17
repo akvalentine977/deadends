@@ -1,0 +1,33 @@
+; Dead Ends -- Godot project file.
+; Engine configuration file. Edited by hand and by the Godot editor.
+; Input actions are NOT listed here: scripts/game_input.gd (the GameInput
+; autoload) registers them in code at start-up.
+
+config_version=5
+
+[application]
+
+config/name="Dead Ends"
+config/description="Private co-op zombie first-person shooter with generated maps."
+run/main_scene="res://scenes/menu.tscn"
+config/features=PackedStringArray("4.8", "Forward Plus")
+
+[autoload]
+
+GameInput="*res://scripts/game_input.gd"
+Net="*res://scripts/net.gd"
+
+[display]
+
+window/size/viewport_width=1600
+window/size/viewport_height=900
+
+[layer_names]
+
+3d_physics/layer_1="world"
+3d_physics/layer_2="players"
+3d_physics/layer_3="zombies"
+
+[physics]
+
+3d/physics_engine="Jolt Physics"

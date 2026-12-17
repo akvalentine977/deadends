@@ -1,0 +1,14 @@
+[gd_scene load_steps=2 format=3]
+
+[ext_resource type="PackedScene" path="res://assets/models/quaternius/pistol.glb" id="1"]
+
+; Wrapper for the Quaternius pistol. Grip at the origin, barrel along -Z, about
+; 0.5 m long. The pack's gun points along +Z, so it is turned 180 deg about Y
+; and shrunk by half. To swap the model, replace the instance and fix "Fit".
+
+[node name="PistolModel" type="Node3D"]
+
+[node name="Fit" type="Node3D" parent="."]
+transform = Transform3D(-0.5, 0, 0, 0, 0.5, 0, 0, 0, -0.5, 0, 0, 0)
+
+[node name="Model" parent="Fit" instance=ExtResource("1")]

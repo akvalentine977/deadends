@@ -1,0 +1,18 @@
+[gd_scene load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://scripts/zombie_model.gd" id="1"]
+[ext_resource type="PackedScene" path="res://assets/models/quaternius/zombie.glb" id="2"]
+
+; Wrapper for the Quaternius zombie. To swap the model, replace the instance
+; under "Fit" with the new one and adjust the Fit transform (rotation 180 deg
+; about Y because the pack faces +Z; scale 1.33 because the pack is 1.35 m
+; tall): feet at the origin, facing -Z, about 1.8 m tall. Then map the
+; animation names at the top of scripts/zombie_model.gd.
+
+[node name="ZombieModel" type="Node3D"]
+script = ExtResource("1")
+
+[node name="Fit" type="Node3D" parent="."]
+transform = Transform3D(-1.33, 0, 0, 0, 1.33, 0, 0, 0, -1.33, 0, 0, 0)
+
+[node name="Model" parent="Fit" instance=ExtResource("2")]

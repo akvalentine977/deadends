@@ -1,0 +1,25 @@
+[gd_scene load_steps=2 format=3]
+
+[ext_resource type="PackedScene" path="res://assets/models/kenney/door-rotate-square-a.glb" id="1"]
+
+; Wrapper for the Kenney door: a double door, bottom centre at the origin,
+; about 2.06 m wide and 2.4 m tall, lying in the XY plane, front facing +Z.
+; The pack has only a single leaf (0.9 m wide, 2.1 m tall, 0.15 m thick, hinge
+; at its origin, closed along +Z, identical on both faces). The model is
+; upright: the low glass pane is the kit's own design. Two leaves are turned
+; to point along +X and -X, so hinges are at the outer edges and handles meet
+; in the middle. "Fit" scales them evenly by 2.4/2.1 (no stretching) and moves
+; them 0.0257 m toward +Z so the back face sits 1 cm inside the wall (the wall
+; is 0.05 m behind this origin, see DOOR_OUT). To swap the model, replace the
+; contents of "Fit" so that the new door fills the same box.
+
+[node name="DoorModel" type="Node3D"]
+
+[node name="Fit" type="Node3D" parent="."]
+transform = Transform3D(1.1429, 0, 0, 0, 1.1429, 0, 0, 0, 1.1429, 0, 0, 0.0257)
+
+[node name="LeafLeft" parent="Fit" instance=ExtResource("1")]
+transform = Transform3D(0, 0, 1, 0, 1, 0, -1, 0, 0, -0.9, 0, 0)
+
+[node name="LeafRight" parent="Fit" instance=ExtResource("1")]
+transform = Transform3D(0, 0, -1, 0, 1, 0, 1, 0, 0, 0.9, 0, 0)

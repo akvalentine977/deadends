@@ -1,0 +1,4 @@
+# Godot's import cache and editor state: rebuilt on every open, never committed.
+.godot/
+# Exported builds.
+build/

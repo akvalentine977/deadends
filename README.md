@@ -1,0 +1,137 @@
+# Dead Ends
+
+A co-op zombie shooter for one to four players, with a city generated fresh
+for every game. Made in Godot 4.8 (typed GDScript). Early and unfinished:
+grey boxes and stand-in models. This file is how to run what is here.
+
+## Run it
+
+    godot --path ~/Projects/deadends          # play (opens the menu)
+    godot --path ~/Projects/deadends -e       # open the editor
+
+Controls: W A S D move, mouse looks, left button fires, R reloads, Space jumps,
+Shift sprints, Esc frees the mouse pointer (click to take it back). When
+everyone is dead, Enter on the host's machine starts a new round.
+
+## Play together
+
+One player presses **Host a game**. The others type that machine's address
+into the first box and press **Join a game**. Up to four players. The host's
+machine must accept UDP on port 24565 (the second box) from the others.
+
+To try it alone on one PC, start the game twice: host in one window, join
+`127.0.0.1` in the other. The same from a shell, skipping the menu:
+
+    godot --path . -- --host
+    godot --path . -- --join=127.0.0.1
+
+`--solo` starts a game alone; `--port=N` changes the port; `--seed=N` fixes
+the map seed of a solo or hosted game (default: a random one), so the same
+city comes back; `--level=room` plays in the old single room instead of a
+generated city.
+
+## Test it (headless, no window)
+
+    cd ~/Projects/deadends
+    godot --headless --path . --import                                     # after adding a file with class_name or a model
+    godot --headless --fixed-fps 60 --path . res://tests/test_runner.tscn  # all tests, about a second
+    godot --headless --fixed-fps 60 --path . res://tests/test_runner.tscn -- zombie   # one file
+
+The run ends with `RESULT: PASS` and exit status 0, or `RESULT: FAIL` and 1.
+`--fixed-fps 60` runs the simulation as fast as the machine allows instead of
+in real time. Each test file extends `TestCase`. The run must also print no line containing
+`ERROR`: check the output for that, the exit status alone does not show it.
+A test that wants no zombies of its own sets `spawner.max_alive = 0`, which
+the game never writes.
+
+The network test is a separate command. It hosts a game, starts a second copy
+of the game as a client on the same machine, and plays both sides in real
+time (about 25 s). Exit status 0 means both halves passed:
+
+    godot --headless --path . -- --host --port=24601 --driver=res://tests/net/host_driver.gd
+
+A second network test (about 20 s) covers a player joining after everyone has
+died and then vanishing without leaving properly:
+
+    godot --headless --path . -- --host --port=24611 --driver=res://tests/net/late_join_driver.gd
+
+A third (about 15 s) fills the game with four players and checks a fifth
+is told "The game is full" without loading the level:
+
+    godot --headless --path . -- --host --port=24631 --driver=res://tests/net/full_driver.gd
+
+`--driver=` also takes an absolute path to a script outside the project, for
+a throwaway probe.
+
+A fourth (about 25 s) hosts a generated city and checks a client builds the
+same map and sees a zombie walk its streets:
+
+    godot --headless --path . -- --host --port=24641 --driver=res://tests/net/city_driver.gd
+
+A picture of the running game, for checking layout without playing. Leave out
+`--solo` for a picture of the menu; add `--screenshot-overview` to look
+straight down on the whole map, north at the top:
+
+    godot --path . -- --solo --screenshot=/abs/out.png --screenshot-seconds=12
+
+That opens a window on the desktop (`DISPLAY=:0` from an agent shell). To
+take it off-screen instead, with nothing appearing on the desktop:
+
+    xvfb-run -a -s "-screen 0 1280x720x24" godot --path . --rendering-driver opengl3 \
+        --resolution 1280x720 -- --solo --seed=7 --screenshot=/abs/out.png --screenshot-overview
+
+## Layout
+
+- `scripts/` code, `scenes/` the few hand-written `.tscn` files, `data/` item
+  files (a new gun is a new `.tres` in `data/weapons/`), `tests/` headless tests.
+- `.godot/` is Godot's cache: ignored, rebuilt by `--import`.
+- `*.gd.uid` files are Godot's and ARE committed.
+
+## Conventions the code already depends on
+
+- Physics layers: 1 world, 2 players, 3 zombies.
+- Anything that can be hurt has a child node named `Health` (`scripts/health.gd`);
+  all damage goes through `Health.apply_damage()`.
+- Players are in group `players`, zombies in group `zombies`; both have `is_alive()`.
+- A character acts on *intent* variables (`Player.move_intent`, `wants_fire`, ...).
+  The keyboard is one source of intent; tests and bots are others.
+- Networking (`scripts/net.gd`): the host decides the world; each machine
+  decides only its own player's movement and aim. Only the host changes
+  health, spawns or moves zombies, counts kills and restarts a round. Host
+  code reaches the other machines with `Net.send_ready()`; a client reaches
+  the host with `rpc_id(1, ...)` on an `any_peer` function that checks who
+  sent it. Playing alone runs the same code as hosting.
+- Joining: the host answers a connection with a welcome carrying the map
+  seed (`Net.map_seed`); only then does the joiner load the level, build it
+  from that seed, and ask for the world (`request_world`, the last line of
+  `Main._ready`). A generated map must be finished before that line, and
+  quickly: a machine silent for 2 to 3 s is dropped (`Net.PEER_TIMEOUT_*`).
+- Nodes that exchange messages must have the same path on every machine:
+  players are `Main/Players/<network id>`, zombies `Main/ZombieSpawner/Z<n>`.
+- How zombies arrive: `scripts/waves.gd` decides when and how many by giving
+  the spawner a `budget` to release for each wave;
+  `scripts/zombie_spawner.gd` only makes them. `scripts/level_nav.gd` builds
+  the navmesh (the map of where a zombie can stand) from the level's solid
+  boxes; a level must call `LevelNav.bake(self)` after building its geometry,
+  or zombies walk in straight lines.
+- The city (`scripts/map/`): `city_plan.gd` works the layout out from the
+  seed as plain data (which squares are street, the buildings, what each
+  building side is, rubble, start, finish, route) and `city_builder.gd` turns
+  it into boxes, one function per kind of piece. Neither may use the global
+  random numbers: every machine has to build the same solid shapes.
+  `Net.level` says whether a session is the city or the room; tests that
+  were written for the room set `Net.next_level` before hosting.
+- A windowed run (a screenshot, or playing) opens on the operator's screen and
+  takes his mouse. Ask first.
+- Models (`assets/models/`, credits in `CREDITS.md`) are reached only through
+  wrapper scenes in `scenes/models/`; game code loads them by the path in a
+  constant at the top of the using script (`Zombie.MODEL_SCENE_PATH`,
+  `Player.PISTOL_MODEL_PATH`, `CityBuilder.DOOR_MODEL_PATH`). Headless runs
+  load none of them (the old capsule/panel stays, and the tests rely on it).
+  Swapping a model: put the new `.glb` under `assets/models/<author>/`, open its
+  wrapper scene, replace the instanced model under `Fit`, and fix `Fit`'s
+  transform so the contract holds: zombie feet at origin, facing -Z, 1.8 m
+  tall; pistol grip at origin, barrel along -Z; door bottom centre at origin,
+  2.4 m wide and tall, in the XY plane, front toward +Z. For the zombie also
+  edit the four `ANIM_*` names at the top of `scripts/zombie_model.gd`.
+- Every script opens with a `##` block: purpose, side effects, scope.

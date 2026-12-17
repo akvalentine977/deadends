@@ -1,6 +1,8 @@
 # yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
 # CodeRabbit review settings for Dead Ends.
 # Reference: https://docs.coderabbit.ai/reference/configuration
+# While the repository has fewer than 10 stars CodeRabbit reviews nothing by
+# itself: comment `@coderabbitai review` on a pull request to get one.
 language: en-GB
 
 reviews:

@@ -13,7 +13,8 @@ extends RefCounted
 ## Guarantees, checked by tests/test_city_plan.gd over many seeds:
 ##   - every street square can be walked to from the start, the finish included;
 ##   - rubble never lies on the route from start to finish;
-##   - no four street squares form a 2 x 2 open square.
+##   - no four street squares form a 2 x 2 open square;
+##   - every 4 x 4 window on the default grid contains a street.
 ## Side effects: none. No nodes, no files, and it never touches the global
 ## random numbers (it has its own generator, seeded from `seed_value`).
 ## Scope: one flat grid. No building interiors, no landmarks, no corner
@@ -292,6 +293,41 @@ func _carve_branches() -> void:
 				dir = (dir + (1 if _rng.randi_range(0, 1) == 0 else 3)) % 4
 		if made > 0:
 			wanted -= 1
+
+	# Only add streets, so a covered window stays covered for the rest of the pass.
+	for y in range(height - 3):
+		for x in range(width - 3):
+			_cover_window(Vector2i(x, y))
+
+
+## Find the shortest straight extension into an empty 4 x 4 window.
+func _cover_window(origin: Vector2i) -> void:
+	for y in 4:
+		for x in 4:
+			if is_road(origin + Vector2i(x, y)):
+				return
+
+	# Look out from all four sides, nearest streets first. Try the middle
+	# squares before the corners, where streets outside can form a 2 x 2.
+	for distance in range(1, maxi(width, height)):
+		for i: int in [1, 2, 0, 3]:
+			# Border squares in DIRS order: north, east, south, west.
+			var border: Array[Vector2i] = [Vector2i(i, 0), Vector2i(3, i), Vector2i(i, 3), Vector2i(0, i)]
+			for dir in 4:
+				if _extend_to(origin + border[dir], DIRS[dir], distance):
+					return
+
+
+func _extend_to(target: Vector2i, outward: Vector2i, distance: int) -> bool:
+	var at := target + outward * distance
+	if not is_road(at):
+		return false
+	for step in distance:
+		at -= outward
+		if _would_make_square(at):
+			return false
+		_set_road(at)
+	return true
 
 
 ## Closes some streets with rubble. A pile only goes where the street has

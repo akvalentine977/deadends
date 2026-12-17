@@ -8,6 +8,8 @@ func run() -> void:
 	_test_determinism()
 	_test_start_finish_and_routes()
 	_test_reachability_and_squares()
+	_test_street_coverage()
+	_test_other_sizes()
 	_test_lots_and_heights()
 	_test_edges()
 	_test_edge_kinds_and_totals()
@@ -96,6 +98,44 @@ func _test_reachability_and_squares() -> void:
 				first_square = "seed %d has a 2 x 2 street block at %s" % [seed, block_at]
 	check(bad_reach == 0, "every street square reachable from start in 500 seeds, %d bad (%s)" % [bad_reach, first_reach])
 	check(bad_square == 0, "no 2 x 2 block of street squares in 500 seeds, %d bad (%s)" % [bad_square, first_square])
+
+
+func _has_empty_window(plan: CityPlan) -> bool:
+	for y in range(plan.height - 3):
+		for x in range(plan.width - 3):
+			var found := false
+			for dy in 4:
+				for dx in 4:
+					if plan.is_road(Vector2i(x + dx, y + dy)):
+						found = true
+						break
+				if found:
+					break
+			if not found:
+				return true
+	return false
+
+
+func _test_street_coverage() -> void:
+	var bad := 0
+	var first := 0
+	for seed: int in range(1, 501):
+		if _has_empty_window(CityPlan.generate(seed, 10, 10)):
+			bad += 1
+			if first == 0:
+				first = seed
+	check(bad == 0, "street in every 4 x 4 window: %d bad seeds of 500, first bad seed %d" % [bad, first])
+
+
+func _test_other_sizes() -> void:
+	var bad := 0
+	for size: int in [6, 14]:
+		var count: int = 300 if size == 6 else 50
+		for seed: int in range(1, count + 1):
+			var plan := CityPlan.generate(seed, size, size)
+			if plan.width != size or plan.height != size or plan.reachable_from(plan.start).size() != plan.road_cells().size():
+				bad += 1
+	check(bad == 0, "all streets reachable on 6 x 6 (300 seeds) and 14 x 14 (50 seeds), %d bad" % bad)
 
 
 func _test_lots_and_heights() -> void:

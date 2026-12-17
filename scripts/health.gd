@@ -127,9 +127,11 @@ func send_state_to(peer: int) -> void:
 func _request_damage(amount: float) -> void:
 	if not multiplayer.is_server():
 		return
-	# A node with a relay (a barricade) takes hits only through it, where the
-	# amount is worked out on the host; this path would let a client name it.
-	if amount <= 0.0 or amount > MAX_REQUEST or get_parent() is Player or request_relay.is_valid():
+	# A node with a relay (a barricade) takes hits only through it, and a zombie
+	# only through the spawner (the host's zombies have no relay of their own,
+	# so they are named here): there the amount is worked out on the host, and
+	# this path would let a client name it.
+	if amount <= 0.0 or amount > MAX_REQUEST or get_parent() is Player or get_parent() is Zombie or request_relay.is_valid():
 		return
 	apply_damage(amount, null)
 

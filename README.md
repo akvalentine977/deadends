@@ -137,12 +137,19 @@ take it off-screen instead, with nothing appearing on the desktop:
 - Nodes that exchange messages must have the same path on every machine:
   players are `Main/Players/<network id>`, zombies `Main/ZombieSpawner/Z<n>`,
   barricades `Main/City/Barricade<n>`.
-- Hits on barricades: a client's shot sends `Barricade._request_hit` to the
-  host with no figures; the host works the damage out from the sender's own
-  weapon data and refuses a sender with no living player, a barricade already
-  down, shots faster than the weapon's rate (a small burst is allowed) and a
-  shooter further away than the weapon's range. A node whose `Health` has a
-  `request_relay` takes no generic `_request_damage` from clients.
+- Hits on zombies and barricades (one rule set, `scripts/hit_rules.gd`): a
+  client's shot sends `ZombieSpawner._request_hit(number)` or
+  `Barricade._request_hit()` to the host with no figures. The host
+  (`host_apply_hit` on each) requires a living player node for the sender
+  (never id 0 or 1) with a weapon, a target that exists and is not dead or
+  down, a shooter no further than the weapon's range plus `HitRules.RANGE_SLACK`
+  (measured to the zombie, or to the barricade's near face), and a token in
+  the sender's bucket: one token per pellet, refilled at the weapon's fire
+  rate, holding one extra shot. The bucket is ONE per sender, shared by zombies
+  and barricades (one gun). The damage is the sender's own weapon's, the kind
+  is always bullet, and the sender is the damage source. A `Health` with a
+  `request_relay` (barricade, a client's zombie puppet) and the `Health` of a
+  `Zombie` or `Player` take no generic `_request_damage` from clients.
 - How zombies arrive: `scripts/waves.gd` decides when and how many by giving
   the spawner a `budget` to release for each wave;
   `scripts/zombie_spawner.gd` only makes them. `scripts/level_nav.gd` builds

@@ -4,7 +4,7 @@ extends NetDriver
 ##
 ## What it does: having joined the host over 127.0.0.1, it walks its player
 ## north for two seconds, waits for the host's zombie to arrive and hurt it,
-## shoots the zombie dead, waits to be killed and revived by the host's round
+## shoots the zombie dead, cheats at a second one, waits to be killed and revived by the host's round
 ## restart, then leaves. At each step it checks what this machine sees.
 ## Side effects: prints results; exits with status 0 if every check passed, 1
 ## otherwise. Writes no files.
@@ -97,8 +97,20 @@ func _run() -> void:
 	# A hit that reaches the host after its zombie has gone (two players
 	# shooting the same one) must be dropped quietly: the host's output must
 	# show no ERROR line for these two (the run's output is checked for that).
-	spawner._request_hit.rpc_id(1, 1, 34.0)
-	spawner._request_hit.rpc_id(1, 999, 34.0)
+	spawner._request_hit.rpc_id(1, 1)
+	spawner._request_hit.rpc_id(1, 999)
+
+	# Cheating at a second zombie the host places and freezes: a generic
+	# request naming 900 damage, then 50 hits in one frame. The host's
+	# host_driver.gd checks it lost at most the burst (two hits).
+	var second_here: bool = await wait_until(func() -> bool: return spawner.has_node("Z2"), 10.0)
+	check(second_here, "client is told about zombie Z2")
+	if second_here:
+		await wait_seconds(1.0)
+		Health.find_on(spawner.get_node("Z2"))._request_damage.rpc_id(1, 900.0)
+		for i in 50:
+			spawner._request_hit.rpc_id(1, 2)
+		await wait_seconds(0.5)
 
 	# The host kills everyone, then restarts the round.
 	var died: bool = await wait_until(func() -> bool: return not me.is_alive(), 15.0)

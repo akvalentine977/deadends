@@ -22,7 +22,7 @@ extends StaticBody3D
 ## `_request_hit` on this node, with NO figures in it: the host checks who
 ## sent it (a living player), that the barricade still stands, how fast that
 ## player has been shooting (a bucket of tokens refilled at the weapon's fire
-## rate) and how far away it is (the weapon's range), and then works the
+## rate, shared with zombie hits: see hit_rules.gd) and how far away it is (the weapon's range), and then works the
 ## damage out from that player's own weapon data. State for late joiners
 ## (Main.request_world) and for a new round (Main._round_restarted) goes
 ## through Health, as for everything else.
@@ -47,14 +47,6 @@ const PLANK_MAX_WIDTH: float = 0.5
 const GAP_MIN: float = 0.03
 const GAP_MAX: float = 0.12
 const FLASH_TIME: float = 0.08
-## A client's hits are paid for with tokens: one per pellet, refilled at the
-## weapon's own rate (pellets per fire interval). The bucket holds one shot's
-## pellets plus this many extra shots, which absorbs network jitter (two shots
-## sent apart can arrive together) but lets a flood through only that far.
-const BURST_EXTRA_SHOTS: float = 1.0
-## Metres a client's player may be further than the weapon's range, because
-## the host's copy of it lags the real one by a few network updates.
-const RANGE_SLACK: float = 3.0
 
 var health: Health
 var _destroyed: bool = false
@@ -66,12 +58,6 @@ var _base_colors: Array[Color] = []
 var _flash_serial: int = 0
 ## The health last shown, to tell a rise (a repair, a new round) from a hit.
 var _shown_health: float = 0.0
-
-## Host only, one entry per sending machine, shared by every barricade so a
-## cheat cannot spread its hits over several: [tokens left, time of the last
-## hit in milliseconds].
-static var _buckets: Dictionary = {}
-
 
 ## Makes one barricade that spans `width` metres. `along_x` true: it runs along
 ## X (it closes a street that runs north-south); false: along Z. `plank_seed`
@@ -153,18 +139,13 @@ func _request_hit() -> void:
 func host_apply_hit(sender: int, now_msec: int = -1) -> bool:
 	if not multiplayer.is_server() or _destroyed or health.is_dead or not is_inside_tree():
 		return false
-	var shooter: Player = null
-	for node: Node in get_tree().get_nodes_in_group("players"):
-		var one := node as Player
-		if one != null and one.peer_id == sender and not one.is_queued_for_deletion():
-			shooter = one
-	# Id 0 is a local call, not a message; the host's own shots never come here.
-	if sender <= 1 or shooter == null or not shooter.is_alive() or shooter.weapon.data == null:
+	var shooter: Player = HitRules.shooter_of(get_tree(), sender)
+	if shooter == null:
 		return false
 	var data: WeaponData = shooter.weapon.data
-	if _distance_from(shooter.weapon.global_position) > data.max_range + RANGE_SLACK:
+	if _distance_from(shooter.weapon.global_position) > data.max_range + HitRules.RANGE_SLACK:
 		return false
-	if not _spend_token(sender, data, Time.get_ticks_msec() if now_msec < 0 else now_msec):
+	if not HitRules.spend_token(sender, data, Time.get_ticks_msec() if now_msec < 0 else now_msec):
 		return false
 	health.apply_damage(data.damage, shooter, Health.KIND_BULLET)
 	return true
@@ -176,20 +157,6 @@ func _distance_from(point: Vector3) -> float:
 	var local: Vector3 = to_local(point) - _shape.position
 	var nearest := Vector3(clampf(local.x, -half.x, half.x), clampf(local.y, -half.y, half.y), clampf(local.z, -half.z, half.z))
 	return local.distance_to(nearest)
-
-
-## Takes one token from `sender`'s bucket; false when it is empty.
-static func _spend_token(sender: int, data: WeaponData, now_msec: int) -> bool:
-	var pellets: float = maxf(float(data.pellets), 1.0)
-	var capacity: float = pellets * (1.0 + BURST_EXTRA_SHOTS)
-	var rate: float = pellets / maxf(data.fire_interval, 0.001)
-	var bucket: Array = _buckets.get(sender, [capacity, now_msec])
-	var tokens: float = minf(capacity, float(bucket[0]) + rate * maxf(float(now_msec - int(bucket[1])), 0.0) / 1000.0)
-	var paid: bool = tokens >= 1.0
-	if paid:
-		tokens -= 1.0
-	_buckets[sender] = [tokens, now_msec]
-	return paid
 
 
 func _on_damaged(_amount: float, _source: Node) -> void:

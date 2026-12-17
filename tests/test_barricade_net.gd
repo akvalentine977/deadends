@@ -120,6 +120,14 @@ func _run_in_city() -> void:
 	client.health.reset()
 	check(is_equal_approx(first.health.health, first.health.max_health), "none of those took any health")
 
+	# A kind the barricade's Health does not take: refused, nothing lost.
+	first.health.accepts = [&"melee"]
+	var took: bool = first.host_apply_hit(CLIENT_ID, clock)
+	check(not took, "a barricade that takes only melee refuses a bullet hit (returns false)")
+	check(is_equal_approx(first.health.health, first.health.max_health), "and loses no health")
+	first.health.accepts = []
+	HitRules.reset()
+
 	# Range: the weapon's own, measured to the barricade's near face.
 	data.max_range = 5.0
 	check(first.host_apply_hit(CLIENT_ID, clock + 1000), "a client 3 m away with a 5 m weapon is in range")

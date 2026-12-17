@@ -45,8 +45,9 @@ func _run_in_room() -> void:
 	data.damage = damage
 	health.accepts = [&"melee"]
 	var level: float = health.health
-	check(not spawner.host_apply_hit(CLIENT_ID, number, clock) or health.health == level,
-		"the kind is fixed as bullet on the host: a zombie that takes only melee takes nothing")
+	var took: bool = spawner.host_apply_hit(CLIENT_ID, number, clock)
+	check(not took, "the kind is fixed as bullet on the host: a zombie that takes only melee is refused (returns false)")
+	check(health.health == level, "and that zombie takes no damage")
 	health.accepts = []
 	health.reset()
 	HitRules.reset()

@@ -43,6 +43,16 @@ func wait_seconds(seconds: float) -> void:
 	await get_tree().create_timer(seconds).timeout
 
 
+## Host only, inside an RPC handler: true when the message came from the one
+## client this two-process test expects (exactly one peer is connected and it
+## is the sender). Anything else, or a call on a client, is not to be believed.
+func from_the_client() -> bool:
+	if not multiplayer.has_multiplayer_peer() or not multiplayer.is_server():
+		return false
+	var peers: PackedInt32Array = multiplayer.get_peers()
+	return peers.size() == 1 and multiplayer.get_remote_sender_id() == peers[0]
+
+
 ## The level scene once it is loaded, else null.
 func level() -> Node:
 	var scene: Node = get_tree().current_scene

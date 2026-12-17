@@ -79,20 +79,27 @@ func _stop_client() -> void:
 		OS.kill(_client_pid)
 
 
-## Runs on the host: the client's driver says which map it built.
+## Runs on the host: the client's driver says which map it built. Only the
+## expected client is believed.
 @rpc("any_peer", "call_remote", "reliable")
 func report_signature(text: String) -> void:
+	if not from_the_client():
+		return
 	_client_signature = text
 
 
 ## Runs on the host: the client's driver finished a phase and says what it sees.
+## Only the expected client is believed.
 @rpc("any_peer", "call_remote", "reliable")
 func report(phase: String, view: Dictionary) -> void:
+	if not from_the_client():
+		return
 	_reports[phase] = view
 
 
-## Runs on the client: the host's driver says the next phase may begin.
-@rpc("any_peer", "call_remote", "reliable")
+## Runs on the client: the host's driver says the next phase may begin. Only
+## the host (the authority) can send it.
+@rpc("authority", "call_remote", "reliable")
 func go(phase: String) -> void:
 	_go.append(phase)
 

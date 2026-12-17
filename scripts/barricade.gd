@@ -134,8 +134,9 @@ func _request_hit() -> void:
 
 
 ## Host: checks one client hit and applies it. Returns true when it was
-## applied. Public so tests can call it without a network. `now_msec` is the
-## clock the rate is judged by (-1: now).
+## applied; a hit its Health does not take (Health.takes) is refused, after it
+## has spent its token. Public so tests can call it without a network.
+## `now_msec` is the clock the rate is judged by (-1: now).
 func host_apply_hit(sender: int, now_msec: int = -1) -> bool:
 	if not multiplayer.is_server() or _destroyed or health.is_dead or not is_inside_tree():
 		return false
@@ -146,6 +147,10 @@ func host_apply_hit(sender: int, now_msec: int = -1) -> bool:
 	if _distance_from(shooter.weapon.global_position) > data.max_range + HitRules.RANGE_SLACK:
 		return false
 	if not HitRules.spend_token(sender, data, Time.get_ticks_msec() if now_msec < 0 else now_msec):
+		return false
+	# A barricade that does not take bullets refuses the hit, but the attempt
+	# has cost its token already: probing costs the same as shooting.
+	if not health.takes(Health.KIND_BULLET):
 		return false
 	health.apply_damage(data.damage, shooter, Health.KIND_BULLET)
 	return true

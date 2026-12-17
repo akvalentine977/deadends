@@ -27,6 +27,12 @@ var _is_host: bool = false
 var _client_pid: int = -1
 ## Host: set when the client says it has finished its checks.
 var _client_done: bool = false
+## Client: every barricade as it was, taken synchronously in the call that put
+## this machine's own player into the tree, by barricade name: {health,
+## is_dead, destroyed, layer, shape_off, planks}. Empty until that moment.
+var _at_player: Dictionary = {}
+## Client: set once the snapshot above is taken.
+var _player_seen: bool = false
 
 
 func _ready() -> void:
@@ -37,6 +43,10 @@ func _ready() -> void:
 		Net.forced_seed = SEED
 		Net.next_level = Net.Level.CITY
 	_watchdog()
+	if not _is_host:
+		# Hooked before anything loads, so the snapshot is taken in the very
+		# call that adds this machine's own player to the tree.
+		get_tree().node_added.connect(_on_node_added)
 	if _is_host:
 		await _run_host()
 	else:
@@ -52,10 +62,34 @@ func _watchdog() -> void:
 	finish()
 
 
-## Runs on the host: the client has checked what it sees.
+## Runs on the host: the client has checked what it sees. Only the expected
+## client is believed.
 @rpc("any_peer", "call_remote", "reliable")
 func report_done() -> void:
+	if not from_the_client():
+		return
 	_client_done = true
+
+
+## Client: runs inside add_child of every node. When it is this machine's own
+## player, records each barricade right then, before anything else can run.
+func _on_node_added(node: Node) -> void:
+	var one := node as Player
+	if _player_seen or one == null or one.peer_id != multiplayer.get_unique_id():
+		return
+	_player_seen = true
+	var main: Node = one.get_parent().get_parent()
+	if main == null or not main.has_method("all_barricades"):
+		return
+	for barricade: Barricade in main.all_barricades():
+		_at_player[String(barricade.name)] = {
+			"health": barricade.health.health,
+			"is_dead": barricade.health.is_dead,
+			"destroyed": barricade.is_destroyed(),
+			"layer": barricade.collision_layer,
+			"shape_off": (barricade.get_node("CollisionShape3D") as CollisionShape3D).disabled,
+			"planks": (barricade.get_node("Planks") as Node3D).visible,
+		}
 
 
 ## A ray along the street through `barricade`, on the layers a player walks
@@ -119,6 +153,18 @@ func _run_client() -> void:
 	var hit: float = (load("res://data/weapons/pistol.tres") as WeaponData).damage
 	var first: Barricade = barricades[0]
 	var second: Barricade = barricades[1]
+	# The snapshot was taken in the call that created this machine's player.
+	check(_player_seen and _at_player.size() == 2, "a snapshot of both barricades was taken as the client's own player entered the tree")
+	var s0: Dictionary = _at_player.get(String(first.name), {})
+	var s1: Dictionary = _at_player.get(String(second.name), {})
+	if s0.is_empty() or s1.is_empty():
+		return
+	check(is_equal_approx(s0["health"], first.health.max_health - hit * HITS) and not s0["destroyed"],
+		"when its player entered the tree the client already had Barricade0 at %.0f of %.0f" % [s0["health"], first.health.max_health])
+	check(s0["layer"] == Barricade.LAYER_BIT and not s0["shape_off"] and s0["planks"], "and it was solid and visible then")
+	check(s1["destroyed"] and s1["health"] == 0.0 and s1["is_dead"],
+		"when its player entered the tree the client already had Barricade1 destroyed")
+	check(s1["layer"] == 0 and s1["shape_off"] and not s1["planks"], "and it was not solid and hidden then")
 	check(is_equal_approx(first.health.health, first.health.max_health - hit * HITS) and not first.is_destroyed(),
 		"the moment its player exists the client sees Barricade0 at %.0f of %.0f" % [first.health.health, first.health.max_health])
 	check(first.collision_layer == Barricade.LAYER_BIT and (first.get_node("Planks") as Node3D).visible,

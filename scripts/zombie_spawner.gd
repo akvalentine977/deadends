@@ -247,8 +247,10 @@ func _request_hit(number: int) -> void:
 ## when it was applied. Same rules as Barricade.host_apply_hit: a living
 ## player node for the sender, a living zombie, the weapon's range (measured
 ## from the shooter's weapon to the zombie), the sender's shared token bucket;
-## the damage is the sender's weapon's, as a bullet. Public so tests can call
-## it without a network. `now_msec` is the clock the rate is judged by (-1: now).
+## the damage is the sender's weapon's, as a bullet. A hit the zombie's Health
+## does not take (Health.takes) is refused, after it has spent its token.
+## Public so tests can call it without a network. `now_msec` is the clock the
+## rate is judged by (-1: now).
 func host_apply_hit(sender: int, number: int, now_msec: int = -1) -> bool:
 	if not multiplayer.is_server() or not is_inside_tree():
 		return false
@@ -263,7 +265,12 @@ func host_apply_hit(sender: int, number: int, now_msec: int = -1) -> bool:
 		return false
 	if not HitRules.spend_token(sender, data, Time.get_ticks_msec() if now_msec < 0 else now_msec):
 		return false
-	Health.find_on(zombie).apply_damage(data.damage, shooter, Health.KIND_BULLET)
+	# A zombie that does not take bullets refuses the hit, but the attempt has
+	# cost its token already: probing costs the same as shooting.
+	var health: Health = Health.find_on(zombie)
+	if not health.takes(Health.KIND_BULLET):
+		return false
+	health.apply_damage(data.damage, shooter, Health.KIND_BULLET)
 	return true
 
 

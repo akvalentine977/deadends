@@ -106,7 +106,7 @@ func _check_models_and_bench() -> void:
 		var body := couch_shapes[0].get_parent() as StaticBody3D
 		check(body != null and body.collision_layer == 1, "the couch's box is a static body on the world layer")
 		var box := (couch_shapes[0] as CollisionShape3D).shape as BoxShape3D
-		check(box != null and absf(box.size.x - 2.1) < 0.1, "the couch's box is about 2.1 m wide")
+		check(box != null and absf(box.size.x - 2.3) < 0.1, "the couch's box is about 2.3 m wide")
 	rifle.free()
 	couch.free()
 

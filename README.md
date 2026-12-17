@@ -146,7 +146,7 @@ take it off-screen instead, with nothing appearing on the desktop:
   tall; pistol grip at origin, barrel along -Z; door bottom centre at origin,
   2.4 m wide and tall, in the XY plane, front toward +Z. For the zombie also
   edit the four `ANIM_*` names at the top of `scripts/zombie_model.gd`.
-  The couch wrapper's contract: bottom centre at origin, front toward +Z, 2.1 m
+  The couch wrapper's contract: bottom centre at origin, front toward +Z, 2.3 m
   wide, with one static collision box; the rifle's: grip at origin, barrel along
   -Z, 0.85 m long. A new wrapper scene in `scenes/models/` shows up on the
   `--bench` by itself, no code change.

@@ -153,3 +153,11 @@ pass on must come with its source under the same licence.
 The models under `assets/models/` are other people's work, released by
 them into the public domain (CC0). They are listed with their sources in
 `assets/models/CREDITS.md` and stay CC0.
+
+All other art in `assets/` (pictures, models, textures, sounds) was made
+for this game with AI image and model generators, and is offered under
+the Creative Commons Attribution-ShareAlike 4.0 International licence
+(CC BY-SA 4.0, https://creativecommons.org/licenses/by-sa/4.0/): share and
+change it freely, credit "Dead Ends", and pass your version on under the
+same licence. Where the law gives AI-generated work no copyright, it is
+simply free to use.

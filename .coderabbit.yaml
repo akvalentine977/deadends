@@ -1,0 +1,56 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+# CodeRabbit review settings for Dead Ends.
+# Reference: https://docs.coderabbit.ai/reference/configuration
+language: en-GB
+
+reviews:
+  # Balanced feedback; "assertive" is the nitpicky one, "quiet" the sparse one.
+  profile: chill
+  poem: false
+  in_progress_fortune: false
+  # Comment only. Merging is decided by the tests and by reading the review.
+  request_changes_workflow: false
+  auto_review:
+    enabled: true
+    # A draft pull request is not reviewed until it is marked ready.
+    drafts: false
+    # One review per pull request, not one per push: the number of reviews
+    # the account allows is not known. Ask for another with a comment:
+    #   @coderabbitai review
+    auto_incremental_review: false
+  path_filters:
+    # Godot's own bookkeeping files, binary assets and the licence text.
+    - "!**/*.import"
+    - "!**/*.uid"
+    - "!**/*.glb"
+    - "!**/*.png"
+    - "!LICENSE"
+    - "!.godot/**"
+  path_instructions:
+    - path: "**/*.gd"
+      instructions: >-
+        Godot 4.8, statically typed GDScript, tab indentation. Every script
+        opens with a `##` comment block giving its purpose, side effects and
+        scope. Networking is host-authoritative: only the host changes health,
+        spawns or moves zombies, counts kills or restarts a round; a client
+        decides only its own player's movement and aim. An `any_peer` RPC must
+        check who sent it. Anything that shapes the map (scripts/map/) must
+        give the same result on every machine from the same seed: no global
+        random numbers, no hash() for seeds, no dependence on frame timing.
+        Models are visuals only and must never change collision or game state.
+        Flag untyped variables, magic numbers without a named constant, and
+        work done every frame that could be done once.
+    - path: "tests/**"
+      instructions: >-
+        Headless tests. Files in tests/ extend TestCase and call check() with
+        a message that states what was expected and the measured value. Files
+        in tests/net/ are drivers for two-process network tests run in real
+        time; each uses a fixed UDP port that must match the port in its
+        header comment. Flag checks that cannot fail, waits with no timeout,
+        and child processes that are not stopped on every exit path.
+    - path: "scenes/models/**"
+      instructions: >-
+        Wrapper scenes that fit a third-party model to the game's contract
+        (origin, facing, size). Game code must load only these wrappers, never
+        a model file directly, so that a model can be replaced by replacing
+        one scene.

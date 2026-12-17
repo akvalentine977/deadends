@@ -408,6 +408,9 @@ func _place_rubble() -> void:
 ## squares, not on its first two steps (the players must not start against
 ## one) nor its last, and never on two steps in a row. A short route gets
 ## fewer. The count and the places come from the plan's own generator.
+## By design a barricade need not be the only way through: where a side street
+## loops back to the route, players may walk round it instead of breaking it.
+## That is allowed, so placement does not test for it.
 func _place_barricades() -> void:
 	var wanted: int = _rng.randi_range(0, MAX_BARRICADES)
 	# Step k joins route[k] and route[k + 1].

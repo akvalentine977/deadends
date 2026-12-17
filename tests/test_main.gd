@@ -1,10 +1,24 @@
 extends TestCase
 ## End-to-end check of the milestone-1 level: the room loads, zombies spawn and
 ## reach the player, the HUD follows, the player can kill a zombie, and an idle
-## player eventually dies and gets the restart message.
+## player eventually dies and gets the restart message. Before that: the AI-made
+## model wrappers load with the right collision, and the asset bench exists only
+## when asked for.
+
+## Expected sizes and distances for the couch wrapper and the bench, in metres,
+## written here on purpose and not read from the code under test.
+const COUCH_WIDTH_M: float = 2.3
+const WIDTH_TOLERANCE_M: float = 0.1
+const REFERENCE_HEIGHT_M: float = 1.8
+const REFERENCE_TOLERANCE_M: float = 0.001
+const PLAYER_DISTANCE_M: float = 6.0
+const DISTANCE_TOLERANCE_M: float = 0.001
+## World collision layer (bit value) of a static prop.
+const WORLD_LAYER: int = 1
 
 
 func run() -> void:
+	await _check_models_and_bench()
 	var main: Node3D = (load("res://scenes/main.tscn") as PackedScene).instantiate()
 	root.add_child(main)
 	await physics_frames(30)
@@ -85,3 +99,85 @@ func run() -> void:
 	check(hud.message_label.visible and hud.message_label.text.contains("You died"),
 		"HUD shows the death message: '%s'" % hud.message_label.text.replace("\n", " | "))
 	check(not spawner.enabled, "spawning stops when the player dies")
+
+
+## The rifle and couch wrapper scenes, and the bench (scripts/dev_bench.gd).
+func _check_models_and_bench() -> void:
+	var rifle: Node3D = _load_scene("res://scenes/models/rifle_model.tscn")
+	var couch: Node3D = _load_scene("res://scenes/models/couch_model.tscn")
+	check(rifle != null, "the rifle wrapper scene loads")
+	check(couch != null, "the couch wrapper scene loads")
+	if rifle == null or couch == null:
+		return
+	var rifle_shapes: Array[Node] = rifle.find_children("*", "CollisionShape3D", true, false)
+	var couch_shapes: Array[Node] = couch.find_children("*", "CollisionShape3D", true, false)
+	check(rifle_shapes.is_empty(), "the rifle has no collision shape, expected 0, found %d" % rifle_shapes.size())
+	check(couch_shapes.size() == 1, "the couch has exactly one collision shape, expected 1, found %d" % couch_shapes.size())
+	if couch_shapes.size() == 1:
+		var body := couch_shapes[0].get_parent() as StaticBody3D
+		var layer: int = body.collision_layer if body != null else -1
+		check(layer == WORLD_LAYER, "the couch's box is a static body on the world layer, expected %d, found %d" % [WORLD_LAYER, layer])
+		var box := (couch_shapes[0] as CollisionShape3D).shape as BoxShape3D
+		var width_m: float = box.size.x if box != null else -1.0
+		check(absf(width_m - COUCH_WIDTH_M) < WIDTH_TOLERANCE_M,
+			"the couch's box is %.2f m wide within %.2f m, measured %.2f m" % [COUCH_WIDTH_M, WIDTH_TOLERANCE_M, width_m])
+	rifle.free()
+	couch.free()
+
+	# The --bench gate in boot.gd: the options parser, with and without the flag.
+	var boot: GDScript = load("res://scripts/boot.gd") as GDScript
+	var plain: Dictionary = boot.parse_launch_arguments(PackedStringArray(["--solo"]))
+	var wanted: Dictionary = boot.parse_launch_arguments(PackedStringArray(["--solo", "--bench"]))
+	var no_solo: Dictionary = boot.parse_launch_arguments(PackedStringArray(["--bench"]))
+	check(not boot.bench_wanted(plain), "no bench without --bench, measured bench_wanted=%s" % boot.bench_wanted(plain))
+	check(boot.bench_wanted(wanted), "--solo --bench asks for the bench, measured bench_wanted=%s" % boot.bench_wanted(wanted))
+	check(not boot.bench_wanted(no_solo), "--bench without --solo is refused, measured bench_wanted=%s, action='%s'" % [boot.bench_wanted(no_solo), no_solo["action"]])
+
+	# Without --bench nothing of the bench exists.
+	var main: Node3D = (load("res://scenes/main.tscn") as PackedScene).instantiate()
+	root.add_child(main)
+	await physics_frames(5)
+	check(main.get_node_or_null("AssetBench") == null and main.get_tree().get_nodes_in_group("asset_bench").is_empty(),
+		"the normal room contains no bench nodes")
+	check(main.get_tree().root.get_node_or_null("DevBench") == null, "no DevBench node without --bench")
+	var normal_enabled: bool = main.spawner != null and main.spawner.enabled
+	var normal_capacity: int = main.spawner.max_alive if main.spawner != null else -1
+	check(normal_enabled and normal_capacity > 0,
+		"zombie spawning stays on without --bench, expected enabled and capacity > 0, measured enabled=%s capacity=%d" % [normal_enabled, normal_capacity])
+
+	# Asked for, the bench stands one thing per wrapper scene plus the 1.8 m box.
+	# It builds only in a solo session; in any other it refuses and changes nothing.
+	var saved_mode: Net.Mode = Net.mode
+	var bench: Node = (load("res://scripts/dev_bench.gd") as GDScript).new() as Node
+	root.add_child(bench)
+	Net.mode = Net.Mode.HOST
+	bench.build(main)
+	check(bench.bench == null and main.get_node_or_null("AssetBench") == null and main.spawner.max_alive > 0,
+		"the bench refuses to build in a hosted session, measured bench node %s" % bench.bench)
+	Net.mode = Net.Mode.SOLO
+	bench.build(main)
+	Net.mode = saved_mode
+	var files: Array[String] = bench.scene_files()
+	check(files.has("rifle_model.tscn") and files.has("couch_model.tscn"), "the bench finds the new wrappers: %s" % [files])
+	var holders: int = 0
+	for child: Node in bench.bench.get_children():
+		if child is Node3D and not (child is Label3D) and child.name != &"Reference":
+			holders += 1
+	check(holders == files.size(), "the bench holds one thing per wrapper scene, %d of %d" % [holders, files.size()])
+	var reference: MeshInstance3D = bench.bench.get_node_or_null("Reference") as MeshInstance3D
+	var reference_m: float = reference.get_aabb().size.y if reference != null else -1.0
+	check(absf(reference_m - REFERENCE_HEIGHT_M) < REFERENCE_TOLERANCE_M,
+		"the bench has a %.1f m reference box, measured %.3f m" % [REFERENCE_HEIGHT_M, reference_m])
+	var capacity: int = main.spawner.max_alive if main.spawner != null else -1
+	check(capacity == 0, "the bench turns zombie spawning off, expected capacity 0, measured %d" % capacity)
+	var player_z_m: float = main.player.position.z if main.player != null else INF
+	check(absf(player_z_m - PLAYER_DISTANCE_M) < DISTANCE_TOLERANCE_M,
+		"the bench puts the player %.1f m back, measured z=%.2f m" % [PLAYER_DISTANCE_M, player_z_m])
+	bench.free()
+	main.queue_free()
+	await physics_frames(2)
+
+
+func _load_scene(path: String) -> Node3D:
+	var scene: PackedScene = load(path) as PackedScene
+	return scene.instantiate() as Node3D if scene != null else null

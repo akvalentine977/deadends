@@ -1,5 +1,7 @@
 # Model credits
 
+## Third-party (CC0)
+
 All three models are CC0 (public domain). Downloaded 2026-12-17; the licence line on each pack page was re-read that day and said CC0.
 These are stand-ins. To replace one, see "Swapping a model" in README.md.
 
@@ -13,3 +15,18 @@ Why a mirror for Quaternius: the pack's own download is a Google Drive folder
 that answered "Quota exceeded" for every file on 2026-12-17, so the same two
 models were taken from the pack's page on Poly Pizza, which lists them as
 Quaternius, CC0. Poly Pizza's two CC-BY items in that bundle were not used.
+
+## Made for this game (CC BY-SA 4.0)
+
+Made locally with AI generators; nothing here was modelled or painted by hand.
+The art made for this game is offered under CC BY-SA 4.0, see "Licence" in README.md.
+Each model was made in two steps: a picture from **FLUX 3 Image Klein** (Black
+Forest Labs) in ComfyUI, then the picture turned into a 3D model by **TRELLIS.2**
+(Microsoft) run by **trellis.cpp** (built from commit 6b9d57f), seed 42, with
+the mesh decimated to a face target (about 20,000 here). The wrapper scenes in
+`scenes/models/` set their size and orientation.
+
+| File | What it is | Triangles | How it was made | Date |
+|---|---|---|---|---|
+| `local/rifle.glb` | Modern assault rifle (AR-style), used: scuffed edges worn to bare metal, no rust. The 20k level of three made (8k, 20k, 50k). | 18,712 | FLUX 3 Image Klein picture, then TRELLIS.2 via trellis.cpp commit 6b9d57f, seed 42, decimated to the face target (20,000) | 2026-12-17 |
+| `local/couch.glb` | Three-seat fabric couch, abandoned: filthy and stained, torn cushion with foam showing, ripped armrest. The 20k level of three made (8k, 20k, 50k). | 19,492 | FLUX 3 Image Klein picture, then TRELLIS.2 via trellis.cpp commit 6b9d57f, seed 42, decimated to the face target (20,000) | 2026-12-17 |

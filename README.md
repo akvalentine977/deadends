@@ -30,6 +30,18 @@ the map seed of a solo or hosted game (default: a random one), so the same
 city comes back; `--level=room` plays in the old single room instead of a
 generated city.
 
+`--bench` (with `--solo`) is the asset bench, for judging a model at real size:
+the old room with every wrapper scene in `scenes/models/` standing in a row
+2.5 m apart, each labelled with its file name and size, beside a 1.8 m grey
+reference box, with no zombies and the player 6 m back:
+
+    godot --path . -- --solo --bench
+
+`--gun-model=rifle` shows the rifle instead of the pistol in the player's hand.
+Looks only: fire rate, damage and ammunition stay the pistol's.
+
+    godot --path . -- --solo --level=room --gun-model=rifle
+
 ## Test it (headless, no window)
 
     cd ~/Projects/deadends
@@ -134,6 +146,12 @@ take it off-screen instead, with nothing appearing on the desktop:
   tall; pistol grip at origin, barrel along -Z; door bottom centre at origin,
   2.4 m wide and tall, in the XY plane, front toward +Z. For the zombie also
   edit the four `ANIM_*` names at the top of `scripts/zombie_model.gd`.
+  The couch wrapper's contract: bottom centre at origin, front toward +Z, 2.3 m
+  wide, with one static collision box; the rifle's: grip at origin, barrel along
+  -Z, 0.85 m long. Character and held-item models are visuals only; a
+  static prop's wrapper may carry one simple static collision shape, and a prop
+  in a networked level must be placed identically on every machine. A new wrapper scene in `scenes/models/` shows up on the
+  `--bench` by itself, no code change.
 - Every script opens with a `##` block: purpose, side effects, scope.
 
 ## Licence

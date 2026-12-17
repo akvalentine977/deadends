@@ -13,6 +13,9 @@ extends Control
 ##     --screenshot-overview  with --screenshot: look straight down on the map
 ##     --driver=res://x.gd    add that script as a node under the scene root;
 ##                            the headless network test uses this to play
+##     --bench                with --solo: the asset bench (scripts/dev_bench.gd), every
+##                            model wrapper in a row in the old room; development aid
+##     --gun-model=rifle      show the rifle in the player's hand (looks only; default pistol)
 ##     --screenshot=FILE.png  save one picture and quit (scripts/dev_screenshot.gd);
 ##     --screenshot-seconds=N how long to run first (default 4)
 ## They go after a bare `--`, e.g. `godot --path . -- --host --port=24600`.
@@ -81,44 +84,83 @@ func _on_session_ended(reason: String) -> void:
 	menu.set_status(reason)
 
 
-func _apply_launch_arguments() -> void:
-	var port: int = Net.DEFAULT_PORT
-	var action: String = ""
-	var address: String = ""
-	var screenshot_path: String = ""
-	var screenshot_seconds: float = 4.0
-	var screenshot_overview: bool = false
-	for argument: String in OS.get_cmdline_user_args():
+## Reads the start-up arguments (what OS.get_cmdline_user_args() returns) into
+## plain options, touching nothing: "action" ("solo", "host", "join" or ""),
+## "address", "port", "seed" (0 = none given), "level" (-1 = none given, else
+## a Net.Level), "bench", "rifle", "overview", "drivers" (paths, in order),
+## "screenshot_path" and "screenshot_seconds". A later argument wins.
+static func parse_launch_arguments(arguments: PackedStringArray) -> Dictionary:
+	var options: Dictionary = {
+		"action": "", "address": "", "port": Net.DEFAULT_PORT, "seed": 0, "level": -1,
+		"bench": false, "rifle": false, "overview": false, "drivers": [] as Array[String],
+		"screenshot_path": "", "screenshot_seconds": 4.0,
+	}
+	for argument: String in arguments:
 		if argument == "--solo":
-			action = "solo"
+			options["action"] = "solo"
 		elif argument == "--host":
-			action = "host"
+			options["action"] = "host"
 		elif argument.begins_with("--join="):
-			action = "join"
-			address = argument.trim_prefix("--join=")
+			options["action"] = "join"
+			options["address"] = argument.trim_prefix("--join=")
 		elif argument.begins_with("--port="):
-			port = argument.trim_prefix("--port=").to_int()
+			options["port"] = argument.trim_prefix("--port=").to_int()
 		elif argument.begins_with("--seed="):
-			Net.forced_seed = argument.trim_prefix("--seed=").to_int()
+			options["seed"] = argument.trim_prefix("--seed=").to_int()
 		elif argument == "--level=room":
-			Net.next_level = Net.Level.ROOM
+			options["level"] = Net.Level.ROOM
 		elif argument == "--level=city":
-			Net.next_level = Net.Level.CITY
+			options["level"] = Net.Level.CITY
+		elif argument == "--bench":
+			options["bench"] = true
+		elif argument == "--gun-model=rifle":
+			options["rifle"] = true
 		elif argument == "--screenshot-overview":
-			screenshot_overview = true
+			options["overview"] = true
 		elif argument.begins_with("--driver="):
-			_add_driver(argument.trim_prefix("--driver="))
+			(options["drivers"] as Array[String]).append(argument.trim_prefix("--driver="))
 		elif argument.begins_with("--screenshot="):
-			screenshot_path = argument.trim_prefix("--screenshot=")
+			options["screenshot_path"] = argument.trim_prefix("--screenshot=")
 		elif argument.begins_with("--screenshot-seconds="):
-			screenshot_seconds = argument.trim_prefix("--screenshot-seconds=").to_float()
+			options["screenshot_seconds"] = argument.trim_prefix("--screenshot-seconds=").to_float()
+	return options
+
+
+## True when the options ask for the asset bench and may have it: --bench is
+## honoured only together with --solo.
+static func bench_wanted(options: Dictionary) -> bool:
+	return options["bench"] == true and options["action"] == "solo"
+
+
+func _apply_launch_arguments() -> void:
+	var options: Dictionary = parse_launch_arguments(OS.get_cmdline_user_args())
+	var action: String = options["action"]
+	var address: String = options["address"]
+	var port: int = options["port"]
+	if options["seed"] != 0:
+		Net.forced_seed = options["seed"]
+	if options["level"] != -1:
+		Net.next_level = options["level"]
+	if options["rifle"]:
+		Player.gun_model_path = Player.RIFLE_MODEL_PATH
+	for driver_path: String in options["drivers"]:
+		_add_driver(driver_path)
+	var screenshot_path: String = options["screenshot_path"]
 	if screenshot_path != "":
 		var shooter: Node = (load("res://scripts/dev_screenshot.gd") as GDScript).new()
 		shooter.name = "DevScreenshot"
 		shooter.path = screenshot_path
-		shooter.seconds = screenshot_seconds
-		shooter.overview = screenshot_overview
+		shooter.seconds = options["screenshot_seconds"]
+		shooter.overview = options["overview"]
 		get_tree().root.add_child(shooter)
+	if bench_wanted(options):
+		# The bench is the old room; Net.level reads this when the session starts.
+		Net.next_level = Net.Level.ROOM
+		var bench_node: Node = (load("res://scripts/dev_bench.gd") as GDScript).new() as Node
+		bench_node.name = "DevBench"
+		get_tree().root.add_child(bench_node)
+	elif options["bench"]:
+		push_warning("--bench needs --solo; ignored")
 	match action:
 		"solo":
 			_on_solo_pressed()

@@ -76,9 +76,17 @@ is told "The game is full" without loading the level:
 a throwaway probe.
 
 A fourth (about 25 s) hosts a generated city and checks a client builds the
-same map and sees a zombie walk its streets:
+same map and the same barricades, shoots one down through the host (each hit
+worth what the host works out, 18 to destroy it), cannot cheat it down faster,
+sees both mended by a round restart, and sees a zombie walk the streets:
 
     godot --headless --path . -- --host --port=24641 --driver=res://tests/net/city_driver.gd
+
+A fifth (about 5 s) damages one barricade and destroys another on the host
+BEFORE a client joins, and checks the client sees both as they are the moment
+its own player exists:
+
+    godot --headless --path . -- --host --port=24651 --driver=res://tests/net/barricade_late_driver.gd
 
 A picture of the running game, for checking layout without playing. Leave out
 `--solo` for a picture of the menu; add `--screenshot-overview` to look
@@ -127,7 +135,14 @@ take it off-screen instead, with nothing appearing on the desktop:
   `Main._ready`). A generated map must be finished before that line, and
   quickly: a machine silent for 2 to 3 s is dropped (`Net.PEER_TIMEOUT_*`).
 - Nodes that exchange messages must have the same path on every machine:
-  players are `Main/Players/<network id>`, zombies `Main/ZombieSpawner/Z<n>`.
+  players are `Main/Players/<network id>`, zombies `Main/ZombieSpawner/Z<n>`,
+  barricades `Main/City/Barricade<n>`.
+- Hits on barricades: a client's shot sends `Barricade._request_hit` to the
+  host with no figures; the host works the damage out from the sender's own
+  weapon data and refuses a sender with no living player, a barricade already
+  down, shots faster than the weapon's rate (a small burst is allowed) and a
+  shooter further away than the weapon's range. A node whose `Health` has a
+  `request_relay` takes no generic `_request_damage` from clients.
 - How zombies arrive: `scripts/waves.gd` decides when and how many by giving
   the spawner a `budget` to release for each wave;
   `scripts/zombie_spawner.gd` only makes them. `scripts/level_nav.gd` builds

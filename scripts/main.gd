@@ -15,6 +15,8 @@ extends Node3D
 ## (request_world); the host answers
 ## with every player and zombie already there, then tells everyone to create
 ## the newcomer's player. When a machine leaves, the host removes its player.
+## Barricades: a newcomer is sent every barricade's health with the rest of the
+## world, and a round restart mends them all on every machine.
 ## Side effects: adds all of those as child nodes, sends the messages above,
 ## and returns to the menu scene when the session ends. Writes no files.
 ## Scope: one level per session, built once. Reaching the city's finish
@@ -160,6 +162,20 @@ func anyone_alive() -> bool:
 	return false
 
 
+## Every barricade of the city (City/Barricade<n>), in number order; none in
+## the test room.
+func all_barricades() -> Array[Barricade]:
+	var result: Array[Barricade] = []
+	var number: int = 0
+	while true:
+		var one := get_node_or_null("City/Barricade%d" % number) as Barricade
+		if one == null:
+			break
+		result.append(one)
+		number += 1
+	return result
+
+
 ## Host only: starts a new round. Removes the zombies, zeroes the kills, and
 ## puts every player back at a start point with full health and ammunition.
 func restart_round() -> void:
@@ -167,8 +183,6 @@ func restart_round() -> void:
 		return
 	spawner.reset()
 	waves.reset()
-	# CHUNK 2: restore() every City/Barricade<n> here and on every client
-	# (Net.send_ready to _receive_round_restarted), so a new round has them back.
 	var slot: int = 0
 	for one: Player in all_players():
 		one.health.reset()
@@ -204,8 +218,11 @@ func request_world() -> void:
 		one.health.send_state_to(id)
 	spawner.send_world_to(id)
 	waves.send_state_to(id)
-	# CHUNK 2: tell the newcomer the health of every City/Barricade<n> (call
-	# its Health.send_state_to(id)), so one already shot down is gone for them too.
+	# Barricades too, before the newcomer's own player exists anywhere: the
+	# messages share one ordered channel, so on the newcomer a barricade shot
+	# down earlier is already gone when its player is created.
+	for barricade: Barricade in all_barricades():
+		barricade.health.send_state_to(id)
 	# ...then the newcomer's own player, created on every machine.
 	Net.ready_peers.append(id)
 	_create_player_everywhere(id)
@@ -335,6 +352,11 @@ func _receive_round_restarted() -> void:
 func _round_restarted() -> void:
 	hud.hide_message()
 	hud.set_reloading(false)
+	# On the host this resets each barricade's Health, which also tells the
+	# other machines; a client mends its own copy as well, so the two messages
+	# may arrive in either order.
+	for barricade: Barricade in all_barricades():
+		barricade.restore()
 
 
 # --- The level's surroundings, and the test room ----------------------------

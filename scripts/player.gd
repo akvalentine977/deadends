@@ -15,7 +15,8 @@ extends CharacterBody3D
 ## Side effects: moves its own body, captures the mouse pointer while playing,
 ## adds short-lived tracer meshes to the scene when anyone shoots, and sends
 ## the network messages above. On its owner's machine, with a window, it adds
-## the pistol model from PISTOL_MODEL_PATH to the camera (nothing headless).
+## the gun model (PISTOL_MODEL_PATH, or the rifle with `--gun-model=rifle`) to
+## the camera (nothing headless).
 ## Scope: one weapon, no crouch, no inventory yet.
 
 ## Emitted once when health reaches zero.
@@ -24,6 +25,16 @@ signal died
 ## The pistol the owner sees: replace this scene to change the model. Grip at
 ## the scene's origin, barrel along -Z.
 const PISTOL_MODEL_PATH: String = "res://scenes/models/pistol_model.tscn"
+## The rifle, shown instead of the pistol with `--gun-model=rifle`. Looks only:
+## the weapon stays the pistol's. Grip at the scene's origin, barrel along -Z.
+const RIFLE_MODEL_PATH: String = "res://scenes/models/rifle_model.tscn"
+## Where the rifle is held, in the camera's space: lower and further right
+## than the pistol, so its stock stays out of the middle of the view.
+const RIFLE_HELD_AT: Vector3 = Vector3(0.3, -0.3, -0.55)
+
+## The wrapper scene held in the hand. Set once at start-up by scripts/boot.gd
+## (`--gun-model=rifle`); the pistol otherwise.
+static var gun_model_path: String = PISTOL_MODEL_PATH
 
 ## Physics steps between position messages: 2 is 30 a second.
 const SEND_EVERY: int = 2
@@ -314,15 +325,15 @@ func _is_headless() -> bool:
 	return DisplayServer.get_name() == "headless"
 
 
-## The pistol model, low in the lower right of the view with its grip held
+## The gun model, low in the lower right of the view with its grip held
 ## there. Called only with a window.
 func _add_gun_model() -> void:
-	var scene: PackedScene = load(PISTOL_MODEL_PATH) as PackedScene
+	var scene: PackedScene = load(gun_model_path) as PackedScene
 	if scene == null:
 		return
 	var gun: Node3D = scene.instantiate() as Node3D
 	gun.name = "GunModel"
-	gun.position = Vector3(0.22, -0.28, -0.45)
+	gun.position = RIFLE_HELD_AT if gun_model_path == RIFLE_MODEL_PATH else Vector3(0.22, -0.28, -0.45)
 	camera.add_child(gun)
 	# The gun is a held prop: it must not throw a shadow on the world.
 	for node: Node in gun.find_children("*", "GeometryInstance3D", true, false):

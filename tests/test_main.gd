@@ -1,10 +1,13 @@
 extends TestCase
 ## End-to-end check of the milestone-1 level: the room loads, zombies spawn and
 ## reach the player, the HUD follows, the player can kill a zombie, and an idle
-## player eventually dies and gets the restart message.
+## player eventually dies and gets the restart message. Before that: the AI-made
+## model wrappers load with the right collision, and the asset bench exists only
+## when asked for.
 
 
 func run() -> void:
+	await _check_models_and_bench()
 	var main: Node3D = (load("res://scenes/main.tscn") as PackedScene).instantiate()
 	root.add_child(main)
 	await physics_frames(30)
@@ -85,3 +88,57 @@ func run() -> void:
 	check(hud.message_label.visible and hud.message_label.text.contains("You died"),
 		"HUD shows the death message: '%s'" % hud.message_label.text.replace("\n", " | "))
 	check(not spawner.enabled, "spawning stops when the player dies")
+
+
+## The rifle and couch wrapper scenes, and the bench (scripts/dev_bench.gd).
+func _check_models_and_bench() -> void:
+	var rifle: Node3D = _load_scene("res://scenes/models/rifle_model.tscn")
+	var couch: Node3D = _load_scene("res://scenes/models/couch_model.tscn")
+	check(rifle != null, "the rifle wrapper scene loads")
+	check(couch != null, "the couch wrapper scene loads")
+	if rifle == null or couch == null:
+		return
+	var rifle_shapes: Array[Node] = rifle.find_children("*", "CollisionShape3D", true, false)
+	var couch_shapes: Array[Node] = couch.find_children("*", "CollisionShape3D", true, false)
+	check(rifle_shapes.is_empty(), "the rifle has no collision shape, found %d" % rifle_shapes.size())
+	check(couch_shapes.size() == 1, "the couch has exactly one collision shape, found %d" % couch_shapes.size())
+	if couch_shapes.size() == 1:
+		var body := couch_shapes[0].get_parent() as StaticBody3D
+		check(body != null and body.collision_layer == 1, "the couch's box is a static body on the world layer")
+		var box := (couch_shapes[0] as CollisionShape3D).shape as BoxShape3D
+		check(box != null and absf(box.size.x - 2.1) < 0.1, "the couch's box is about 2.1 m wide")
+	rifle.free()
+	couch.free()
+
+	# Without --bench nothing of the bench exists.
+	var main: Node3D = (load("res://scenes/main.tscn") as PackedScene).instantiate()
+	root.add_child(main)
+	await physics_frames(5)
+	check(main.get_node_or_null("AssetBench") == null and main.get_tree().get_nodes_in_group("asset_bench").is_empty(),
+		"the normal room contains no bench nodes")
+	check(main.get_tree().root.get_node_or_null("DevBench") == null, "no DevBench node without --bench")
+	check(main.spawner.max_alive > 0, "zombie spawning stays on without --bench")
+
+	# Asked for, the bench stands one thing per wrapper scene plus the 1.8 m box.
+	var bench: Node = (load("res://scripts/dev_bench.gd") as GDScript).new() as Node
+	root.add_child(bench)
+	bench.build(main)
+	var files: Array[String] = bench.scene_files()
+	check(files.has("rifle_model.tscn") and files.has("couch_model.tscn"), "the bench finds the new wrappers: %s" % [files])
+	var holders: int = 0
+	for child: Node in bench.bench.get_children():
+		if child is Node3D and not (child is Label3D) and child.name != &"Reference":
+			holders += 1
+	check(holders == files.size(), "the bench holds one thing per wrapper scene, %d of %d" % [holders, files.size()])
+	var reference: MeshInstance3D = bench.bench.get_node_or_null("Reference") as MeshInstance3D
+	check(reference != null and absf(reference.get_aabb().size.y - 1.8) < 0.001, "the bench has a 1.8 m reference box")
+	check(main.spawner.max_alive == 0, "the bench turns zombie spawning off")
+	check(absf(main.player.position.z - 6.0) < 0.001, "the bench puts the player 6 m back, z=%.2f" % main.player.position.z)
+	bench.free()
+	main.queue_free()
+	await physics_frames(2)
+
+
+func _load_scene(path: String) -> Node3D:
+	var scene: PackedScene = load(path) as PackedScene
+	return scene.instantiate() as Node3D if scene != null else null

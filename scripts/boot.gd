@@ -13,6 +13,9 @@ extends Control
 ##     --screenshot-overview  with --screenshot: look straight down on the map
 ##     --driver=res://x.gd    add that script as a node under the scene root;
 ##                            the headless network test uses this to play
+##     --bench                with --solo: the asset bench (scripts/dev_bench.gd), every
+##                            model wrapper in a row in the old room; development aid
+##     --gun-model=rifle      show the rifle in the player's hand (looks only; default pistol)
 ##     --screenshot=FILE.png  save one picture and quit (scripts/dev_screenshot.gd);
 ##     --screenshot-seconds=N how long to run first (default 4)
 ## They go after a bare `--`, e.g. `godot --path . -- --host --port=24600`.
@@ -88,6 +91,7 @@ func _apply_launch_arguments() -> void:
 	var screenshot_path: String = ""
 	var screenshot_seconds: float = 4.0
 	var screenshot_overview: bool = false
+	var bench: bool = false
 	for argument: String in OS.get_cmdline_user_args():
 		if argument == "--solo":
 			action = "solo"
@@ -104,6 +108,10 @@ func _apply_launch_arguments() -> void:
 			Net.next_level = Net.Level.ROOM
 		elif argument == "--level=city":
 			Net.next_level = Net.Level.CITY
+		elif argument == "--bench":
+			bench = true
+		elif argument == "--gun-model=rifle":
+			Player.gun_model_path = Player.RIFLE_MODEL_PATH
 		elif argument == "--screenshot-overview":
 			screenshot_overview = true
 		elif argument.begins_with("--driver="):
@@ -119,6 +127,14 @@ func _apply_launch_arguments() -> void:
 		shooter.seconds = screenshot_seconds
 		shooter.overview = screenshot_overview
 		get_tree().root.add_child(shooter)
+	if bench and action == "solo":
+		# The bench is the old room; Net.level reads this when the session starts.
+		Net.next_level = Net.Level.ROOM
+		var bench_node: Node = (load("res://scripts/dev_bench.gd") as GDScript).new() as Node
+		bench_node.name = "DevBench"
+		get_tree().root.add_child(bench_node)
+	elif bench:
+		push_warning("--bench needs --solo; ignored")
 	match action:
 		"solo":
 			_on_solo_pressed()

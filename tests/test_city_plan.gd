@@ -7,6 +7,8 @@ extends TestCase
 const SAMPLE_SEEDS: int = 500
 ## Most barricades one map may have.
 const MAX_BARRICADES_EXPECTED: int = 2
+## Barricades that may be walked round: none.
+const MOST_BYPASSABLE: int = 0
 ## First route steps that get no barricade.
 const PROTECTED_FIRST_STEPS: int = 2
 ## Steps at the end of the route that get no barricade.
@@ -302,6 +304,8 @@ func _test_barricades() -> void:
 	var bad_reach := 0
 	var bad_text := 0
 	var cut_by_barricade := 0
+	var bypassable := 0
+	var first_bypass := 0
 	var first: String = ""
 	for seed: int in range(1, SAMPLE_SEEDS + 1):
 		var plan := CityPlan.generate(seed)
@@ -324,6 +328,10 @@ func _test_barricades() -> void:
 			bad_text += 1
 		var steps: Array[int] = []
 		for pair: Array in found:
+			if _can_walk_round(plan, pair[0], pair[1]):
+				bypassable += 1
+				if first_bypass == 0:
+					first_bypass = seed
 			var c: Vector2i = pair[0]
 			var other: Vector2i = c + CityPlan.DIRS[pair[1]]
 			var i: int = plan.route.find(c)
@@ -359,3 +367,31 @@ func _test_barricades() -> void:
 	check(bad_reach == 0, "every street square is still reachable with barricades counted as passable, %d bad" % bad_reach)
 	check(cut_by_barricade > 0, "without breaking barricades some streets are cut off (%d of %d seeds)" % [cut_by_barricade, SAMPLE_SEEDS])
 	check(bad_text == 0, "to_text() shows a b exactly on maps with a barricade, %d bad" % bad_text)
+	check(bypassable == 0, "no barricade can be walked round in %d seeds (expected %d bypassable, got %d; first bad seed %d)" % [SAMPLE_SEEDS, MOST_BYPASSABLE, bypassable, first_bypass])
+
+
+## True if the finish can be reached from the start without crossing the one
+## edge from `blocked_square` in direction `blocked_dir`, never crossing
+## rubble, and crossing every other barricade (they can be shot down). It does
+## its own flood fill on edge(), so it does not trust CityPlan's own gate test.
+func _can_walk_round(plan: CityPlan, blocked_square: Vector2i, blocked_dir: int) -> bool:
+	var blocked_other: Vector2i = blocked_square + CityPlan.DIRS[blocked_dir]
+	var seen: Dictionary[Vector2i, bool] = {plan.start: true}
+	var queue: Array[Vector2i] = [plan.start]
+	var next: int = 0
+	while next < queue.size():
+		var c: Vector2i = queue[next]
+		next += 1
+		for dir in 4:
+			var other: Vector2i = c + CityPlan.DIRS[dir]
+			if not plan.is_road(other) or seen.has(other):
+				continue
+			var kind: CityPlan.Edge = plan.edge(c, dir)
+			if kind == CityPlan.Edge.RUBBLE:
+				continue
+			if (c == blocked_square and other == blocked_other) or (c == blocked_other and other == blocked_square):
+				continue
+			if kind == CityPlan.Edge.OPEN or kind == CityPlan.Edge.BARRICADE:
+				seen[other] = true
+				queue.append(other)
+	return seen.has(plan.finish)

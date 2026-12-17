@@ -167,6 +167,8 @@ func restart_round() -> void:
 		return
 	spawner.reset()
 	waves.reset()
+	# CHUNK 2: restore() every City/Barricade<n> here and on every client
+	# (Net.send_ready to _receive_round_restarted), so a new round has them back.
 	var slot: int = 0
 	for one: Player in all_players():
 		one.health.reset()
@@ -202,6 +204,8 @@ func request_world() -> void:
 		one.health.send_state_to(id)
 	spawner.send_world_to(id)
 	waves.send_state_to(id)
+	# CHUNK 2: tell the newcomer the health of every City/Barricade<n> (call
+	# its Health.send_state_to(id)), so one already shot down is gone for them too.
 	# ...then the newcomer's own player, created on every machine.
 	Net.ready_peers.append(id)
 	_create_player_everywhere(id)

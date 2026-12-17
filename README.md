@@ -101,9 +101,17 @@ take it off-screen instead, with nothing appearing on the desktop:
 
 ## Conventions the code already depends on
 
-- Physics layers: 1 world, 2 players, 3 zombies.
+- Physics layers: 1 world, 2 players, 3 zombies, 4 barricades. Barricades
+  (`scripts/barricade.gd`, breakable, shot down) are deliberately NOT on layer 1:
+  the navmesh bake reads only layer 1 and zombie masks leave out layer 4, so
+  zombies path and walk straight through them. Players' masks and the weapon's
+  ray (`Weapon.HIT_MASK`) include layer 4, so players and bullets are stopped.
+  Rubble stays on layer 1: it is the indestructible kind, and zombies go round.
 - Anything that can be hurt has a child node named `Health` (`scripts/health.gd`);
   all damage goes through `Health.apply_damage()`.
+- Damage has a kind: `apply_damage(amount, source, kind)`, kind defaulting to
+  `Health.KIND_BULLET` (zombies use `KIND_MELEE`). `Health.accepts` lists the
+  kinds that hurt; empty means all.
 - Players are in group `players`, zombies in group `zombies`; both have `is_alive()`.
 - A character acts on *intent* variables (`Player.move_intent`, `wants_fire`, ...).
   The keyboard is one source of intent; tests and bots are others.
@@ -128,7 +136,7 @@ take it off-screen instead, with nothing appearing on the desktop:
   or zombies walk in straight lines.
 - The city (`scripts/map/`): `city_plan.gd` works the layout out from the
   seed as plain data (which squares are street, the buildings, what each
-  building side is, rubble, start, finish, route) and `city_builder.gd` turns
+  building side is, rubble, 0 to 2 barricades on the route, start, finish, route) and `city_builder.gd` turns
   it into boxes, one function per kind of piece. Neither may use the global
   random numbers: every machine has to build the same solid shapes.
   `Net.level` says whether a session is the city or the room; tests that

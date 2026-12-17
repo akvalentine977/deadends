@@ -5,8 +5,9 @@ extends RefCounted
 ## Purpose: build() adds, under one new node named "City", a ground slab, a
 ## wall round the edge of the map, one box per building, a dark panel where a
 ## building side has doors (a door model with a window, a dark panel headless),
-## a pile of boxes where rubble closes a street, and
-## a green pillar of light on the finish square. It also answers where things
+## a pile of boxes where rubble closes a street, a Barricade (scripts/barricade.gd,
+## named Barricade0, Barricade1, ... in barricade_edges() order) where the plan
+## has one, and a green pillar of light on the finish square. It also answers where things
 ## go in the world: cell_center(), player_spawns(), zombie_spawn_points().
 ## Every machine must end up with the same solid shapes, because each player
 ## collides with its own copy: nothing here uses the global random numbers,
@@ -14,7 +15,7 @@ extends RefCounted
 ## Side effects: adds that node and its children to the level it is given.
 ## No files, no network.
 ## Scope: grey boxes, and a door model. Each kind of piece is made by one function below
-## (_add_building, _add_doors, _add_rubble), which is where a real model
+## (_add_building, _add_doors, _add_rubble, _add_barricade), which is where a real model
 ## replaces a box later. Doors do not open and no building can be entered.
 
 ## The door shown on a building side that has doors: replace this scene to
@@ -62,6 +63,10 @@ static func build(level: Node3D, city_plan: CityPlan) -> CityBuilder:
 		var c: Vector2i = pair[0]
 		var dir: int = pair[1]
 		builder._add_rubble(c, dir)
+	var number: int = 0
+	for pair: Array in city_plan.barricade_edges():
+		builder._add_barricade(pair[0], pair[1], number)
+		number += 1
 	builder._add_finish_marker()
 	return builder
 
@@ -229,6 +234,18 @@ func _add_rubble(c: Vector2i, dir: int) -> void:
 		var body: StaticBody3D = _add_box(size, at, Color(shade, shade * 0.95, shade * 0.88), true, pile)
 		body.name = "Chunk"
 		done += wide
+
+
+## A breakable barricade across the street between square `c` and the one on
+## its `dir` side (EAST or SOUTH), wall to wall, named Barricade<number> so its
+## path is the same on every machine.
+func _add_barricade(c: Vector2i, dir: int, number: int) -> void:
+	var step: Vector2i = CityPlan.DIRS[dir]
+	# It runs across the street: along Z for an east side, X for a south one.
+	var barricade: Barricade = Barricade.create(CELL_SIZE, step.x == 0, _piece_rng(50000 + number).randi())
+	barricade.name = "Barricade%d" % number
+	barricade.position = cell_center(c) + Vector3(step.x, 0.0, step.y) * (CELL_SIZE / 2.0)
+	root.add_child(barricade)
 
 
 ## A tall green light on the finish square, so players can see where to go.

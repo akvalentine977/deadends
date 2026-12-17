@@ -11,7 +11,9 @@ extends RefCounted
 ## Side effects: bake() adds one NavigationRegion3D child named "Navigation" to
 ## the node it is given. Nothing else; no files.
 ## Scope: one bake per level, done once after the level is built. Geometry that
-## changes later (doors, barricades) is not handled yet.
+## changes later (doors) is not handled yet. Barricades are left out on
+## purpose: they are on physics layer 4, which the bake does not read, so zombies
+## path straight through them.
 
 ## Extra room kept between a path and any wall, in metres. A little more than
 ## the zombie's own radius (0.4) so it does not scrape round corners.

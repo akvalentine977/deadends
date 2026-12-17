@@ -135,3 +135,21 @@ take it off-screen instead, with nothing appearing on the desktop:
   2.4 m wide and tall, in the XY plane, front toward +Z. For the zombie also
   edit the four `ANIM_*` names at the top of `scripts/zombie_model.gd`.
 - Every script opens with a `##` block: purpose, side effects, scope.
+
+## Licence
+
+Copyright (C) 2026 Anthony Valentine
+
+This program is free software: you can redistribute it and/or modify it
+under the terms of the GNU General Public License as published by the Free
+Software Foundation, version 3. It is distributed in the hope that it will
+be useful, but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. The full text is in
+`LICENSE`.
+
+In short: you may use, change and share this game, but any version you
+pass on must come with its source under the same licence.
+
+The models under `assets/models/` are other people's work, released by
+them into the public domain (CC0). They are listed with their sources in
+`assets/models/CREDITS.md` and stay CC0.

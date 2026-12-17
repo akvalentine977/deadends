@@ -47,6 +47,22 @@ const PLANK_MAX_WIDTH: float = 0.5
 const GAP_MIN: float = 0.03
 const GAP_MAX: float = 0.12
 const FLASH_TIME: float = 0.08
+## How much of its colour a plank loses at zero health (fraction darkened).
+const DAMAGE_DARKEN: float = 0.55
+## How much lighter a hit makes the planks for a moment (fraction lightened).
+const FLASH_LIGHTEN: float = 0.6
+## Metres a plank may be shorter than HEIGHT.
+const PLANK_HEIGHT_VARIATION: float = 0.15
+## The brightness range each plank's colour is scaled by.
+const SHADE_MIN: float = 0.8
+const SHADE_MAX: float = 1.0
+## The plank colour before shading: red, green and blue fractions.
+const BASE_COLOR_RED: float = 0.5
+const BASE_COLOR_GREEN: float = 0.32
+const BASE_COLOR_BLUE: float = 0.16
+## The range a plank's depth is scaled by, as a fraction of DEPTH.
+const DEPTH_SCALE_MIN: float = 0.6
+const DEPTH_SCALE_MAX: float = 1.0
 
 var health: Health
 var _destroyed: bool = false
@@ -209,8 +225,8 @@ func _set_solid(solid: bool) -> void:
 func _apply_looks(flash: bool) -> void:
 	var fraction: float = clampf(health.health / health.max_health, 0.0, 1.0)
 	for i in _materials.size():
-		var color: Color = _base_colors[i].darkened(0.55 * (1.0 - fraction))
-		_materials[i].albedo_color = color.lightened(0.6) if flash else color
+		var color: Color = _base_colors[i].darkened(DAMAGE_DARKEN * (1.0 - fraction))
+		_materials[i].albedo_color = color.lightened(FLASH_LIGHTEN) if flash else color
 
 
 func _build_planks(width: float, along_x: bool, plank_seed: int) -> void:
@@ -224,14 +240,14 @@ func _build_planks(width: float, along_x: bool, plank_seed: int) -> void:
 		var wide: float = minf(rng.randf_range(PLANK_MIN_WIDTH, PLANK_MAX_WIDTH), width - done)
 		if width - done - wide < PLANK_MIN_WIDTH:
 			wide = width - done
-		var tall: float = rng.randf_range(HEIGHT - 0.15, HEIGHT)
-		var shade: float = rng.randf_range(0.8, 1.0)
-		var color := Color(0.5 * shade, 0.32 * shade, 0.16 * shade)
+		var tall: float = rng.randf_range(HEIGHT - PLANK_HEIGHT_VARIATION, HEIGHT)
+		var shade: float = rng.randf_range(SHADE_MIN, SHADE_MAX)
+		var color := Color(BASE_COLOR_RED * shade, BASE_COLOR_GREEN * shade, BASE_COLOR_BLUE * shade)
 		var material := StandardMaterial3D.new()
 		material.albedo_color = color
 		var box := BoxMesh.new()
-		box.size = Vector3(wide, tall, DEPTH * rng.randf_range(0.6, 1.0)) if along_x \
-				else Vector3(DEPTH * rng.randf_range(0.6, 1.0), tall, wide)
+		box.size = Vector3(wide, tall, DEPTH * rng.randf_range(DEPTH_SCALE_MIN, DEPTH_SCALE_MAX)) if along_x \
+				else Vector3(DEPTH * rng.randf_range(DEPTH_SCALE_MIN, DEPTH_SCALE_MAX), tall, wide)
 		box.material = material
 		var mesh := MeshInstance3D.new()
 		mesh.mesh = box

@@ -52,6 +52,14 @@ const DEFAULT_HEIGHT: int = 10
 const STOREY: float = 3.0
 ## Most barricades on one map.
 const MAX_BARRICADES: int = 2
+## The first steps of the route that get no barricade: the players must not
+## start against one.
+const BARRICADE_PROTECTED_FIRST_STEPS: int = 2
+## Subtracted from route.size() as the exclusive upper bound of candidate
+## steps, so the last step of the route gets no barricade.
+const BARRICADE_EXCLUDED_LAST_STEPS: int = 2
+## Two barricades must be at least this many route steps apart.
+const BARRICADE_MIN_STEPS_APART: int = 2
 
 var seed_value: int = 0
 var width: int = 0
@@ -404,7 +412,7 @@ func _place_barricades() -> void:
 	var wanted: int = _rng.randi_range(0, MAX_BARRICADES)
 	# Step k joins route[k] and route[k + 1].
 	var steps: Array[int] = []
-	for k in range(2, route.size() - 2):
+	for k in range(BARRICADE_PROTECTED_FIRST_STEPS, route.size() - BARRICADE_EXCLUDED_LAST_STEPS):
 		steps.append(k)
 	var chosen: Array[int] = []
 	while chosen.size() < wanted:
@@ -412,7 +420,7 @@ func _place_barricades() -> void:
 		for k: int in steps:
 			var clear: bool = true
 			for other: int in chosen:
-				if absi(other - k) < 2:
+				if absi(other - k) < BARRICADE_MIN_STEPS_APART:
 					clear = false
 			if clear and _route_step_edge(k) == Edge.OPEN:
 				free.append(k)

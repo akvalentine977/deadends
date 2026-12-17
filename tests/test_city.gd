@@ -9,6 +9,24 @@ extends TestCase
 ## tests/test_city_plan.gd checks the plan itself; this checks what is built.
 
 const SEED: int = 424242
+## Physics steps per second the tests wait in.
+const PHYSICS_FPS: int = 60
+## Seconds a zombie is given to walk round and hurt the player.
+const ZOMBIE_WALK_SECONDS: int = 25
+## Seconds the player walks into a standing barricade.
+const PLAYER_WALK_SECONDS: int = 3
+## Seconds the player walks through a gone or restored barricade.
+const WALK_THROUGH_SECONDS: int = 2
+## Physics frames a shot is given to land and settle.
+const SHOT_SETTLE_FRAMES: int = 9
+## Physics frames the trigger is held for one shot.
+const TRIGGER_HOLD_FRAMES: int = 1
+## Pistol shots that hit the barricade and leave it standing (the 18th, one
+## more, destroys it).
+const SHOTS_TO_STAND: int = 17
+## A zombie's collision mask: the first three physics layers (1 + 2 + 4).
+## Barricades sit on the fourth (bit 8), so they are not in it.
+const ZOMBIE_LAYER_MASK: int = 7
 
 
 func run() -> void:
@@ -83,7 +101,7 @@ func run() -> void:
 	var bd: int = barricades[0][1]
 	var bn: Vector2i = bc + CityPlan.DIRS[bd]
 	query = PhysicsRayQueryParameters3D.create(builder.cell_center(bc) + up, builder.cell_center(bn) + up, 1)
-	check(first.get_world_3d().direct_space_state.intersect_ray(query).is_empty(), "a line across the barricade on the world layer alone hits nothing")
+	check(first.get_world_3d().direct_space_state.intersect_ray(query).is_empty(), "a line across the barricade on the world layer alone hits nothing, got %s" % str(first.get_world_3d().direct_space_state.intersect_ray(query).is_empty()))
 	var straight: PackedVector3Array = LevelNav.path(first, builder.cell_center(bc), builder.cell_center(bn))
 	var straight_length: float = 0.0
 	for i in range(1, straight.size()):
@@ -158,17 +176,17 @@ func _test_barricade(plan: CityPlan) -> void:
 	var step := Vector3(CityPlan.DIRS[pair[1]].x, 0.0, CityPlan.DIRS[pair[1]].y)
 	var up := Vector3(0.0, 1.0, 0.0)
 	var barricade: Barricade = main.get_node_or_null("City/Barricade0") as Barricade
-	check(barricade != null, "City/Barricade0 exists")
+	check(barricade != null, "City/Barricade0 exists, got %s" % str(barricade != null))
 	if barricade == null:
 		main.queue_free()
 		return
 	var expected: Vector3 = city.cell_center(near) + step * (CityBuilder.CELL_SIZE / 2.0)
-	check(barricade.global_position.distance_to(expected) < 0.01, "Barricade0 stands on the street edge between its two squares")
+	check(barricade.global_position.distance_to(expected) < 0.01, "Barricade0 stands on the street edge between its two squares, %.3f m from its middle" % barricade.global_position.distance_to(expected))
 	check(main.get_node_or_null("City/Barricade%d" % (plan.barricade_edges().size() - 1)) != null
 			and main.get_node_or_null("City/Barricade%d" % plan.barricade_edges().size()) == null,
 		"there is one Barricade<n> for each barricade of the plan, %d" % plan.barricade_edges().size())
 	check(barricade.collision_layer == 8 and barricade.collision_mask == 0 and not barricade.is_destroyed(),
-		"it is on physics layer 4 only and starts whole")
+		"it is on physics layer 4 only and starts whole, layer=%d, mask=%d, destroyed=%s" % [barricade.collision_layer, barricade.collision_mask, str(barricade.is_destroyed())])
 	var hit_damage: float = (load("res://data/weapons/pistol.tres") as WeaponData).damage
 	var health: Health = Health.find_on(barricade)
 	check(health != null and is_equal_approx(health.max_health, hit_damage * 18.0), "its Health holds 18 pistol hits, %.0f" % health.max_health)
@@ -180,14 +198,14 @@ func _test_barricade(plan: CityPlan) -> void:
 		if LevelNav.path(main, city.cell_center(near), city.cell_center(far)).size() >= 2:
 			ready = true
 			break
-	check(ready, "the walkable-area map is ready in the barricade level")
+	check(ready, "the walkable-area map is ready in the barricade level, got %s" % str(ready))
 	var space: PhysicsDirectSpaceState3D = main.get_world_3d().direct_space_state
 
 	# Rays: the player's layers hit it, the navmesh and a zombie's layers do not.
 	var along: PhysicsRayQueryParameters3D = PhysicsRayQueryParameters3D.create(city.cell_center(near) + up, city.cell_center(far) + up, player.collision_mask)
-	check(space.intersect_ray(along).get("collider") == barricade, "a ray along the street on the player's layers hits the barricade")
-	along.collision_mask = 7
-	check(space.intersect_ray(along).is_empty(), "a ray on the zombies' layers does not")
+	check(space.intersect_ray(along).get("collider") == barricade, "a ray along the street on the player's layers hits the barricade, got %s" % str(space.intersect_ray(along).get("collider") == barricade))
+	along.collision_mask = ZOMBIE_LAYER_MASK
+	check(space.intersect_ray(along).is_empty(), "a ray on the zombies' layers does not, got %s" % str(space.intersect_ray(along).is_empty()))
 	var walk: PackedVector3Array = LevelNav.path(main, city.cell_center(near), city.cell_center(far))
 	var length: float = 0.0
 	for i in range(1, walk.size()):
@@ -198,12 +216,12 @@ func _test_barricade(plan: CityPlan) -> void:
 	_stand(player, city.cell_center(far))
 	var zombie: Zombie = main.spawner.spawn_at(city.cell_center(near))
 	var frames: int = 0
-	while frames < 60 * 25 and is_equal_approx(player.health.health, 100.0):
+	while frames < int(ZOMBIE_WALK_SECONDS * PHYSICS_FPS) and is_equal_approx(player.health.health, 100.0):
 		await physics_frames(10)
 		frames += 10
-	check(zombie != null and player.health.health < 100.0, "a zombie on one side reaches and hurts a player on the other side, after %.1f s" % (frames / 60.0))
+	check(zombie != null and player.health.health < 100.0, "a zombie on one side reaches and hurts a player on the other side, after %.1f s" % (frames / float(PHYSICS_FPS)))
 	check(is_instance_valid(zombie) and (zombie.global_position - barricade.global_position).dot(step) > 0.0,
-		"the zombie is on the far side of the barricade")
+		"the zombie is on the far side of the barricade, got %s" % str(is_instance_valid(zombie) and (zombie.global_position - barricade.global_position).dot(step) > 0.0))
 	if is_instance_valid(zombie):
 		Health.find_on(zombie).apply_damage(1000.0)
 	player.health.reset()
@@ -213,7 +231,7 @@ func _test_barricade(plan: CityPlan) -> void:
 	player.aim_at(barricade.global_position + up)
 	await physics_frames(10)
 	player.move_intent = Vector2(0.0, 1.0)
-	await physics_frames(60 * 3)
+	await physics_frames(int(PLAYER_WALK_SECONDS * PHYSICS_FPS))
 	player.move_intent = Vector2.ZERO
 	var depth: float = (player.global_position - barricade.global_position).dot(step)
 	check(depth < -0.5 and depth > -1.5, "a player walking at the barricade for 3 s stands against it, %.2f m before its middle" % depth)
@@ -226,22 +244,23 @@ func _test_barricade(plan: CityPlan) -> void:
 			shots[0] += 1)
 	barricade.destroyed.connect(func() -> void: fell[0] += 1)
 	player.aim_at(barricade.global_position + up * 1.2)
-	for i in 17:
+	for i in SHOTS_TO_STAND:
 		await _fire(player)
-	check(shots[0] == 17 and not barricade.is_destroyed() and fell[0] == 0 and is_equal_approx(health.health, health.max_health - 17.0 * hit_damage),
-		"17 pistol shots hit it and leave it standing with %.0f health" % health.health)
+	check(shots[0] == SHOTS_TO_STAND and not barricade.is_destroyed() and fell[0] == 0 and is_equal_approx(health.health, health.max_health - float(SHOTS_TO_STAND) * hit_damage),
+		"%d pistol shots hit it and leave it standing with %.0f health" % [SHOTS_TO_STAND, health.health])
 	await _fire(player)
-	check(shots[0] == 18 and barricade.is_destroyed() and fell[0] == 1 and health.health == 0.0, "the 18th shot destroys it, and `destroyed` came once")
+	check(shots[0] == SHOTS_TO_STAND + 1 and barricade.is_destroyed() and fell[0] == 1 and health.health == 0.0,
+		"the %dth shot destroys it, and `destroyed` came once: shots=%d, destroyed=%s, fell=%d, health=%.0f" % [SHOTS_TO_STAND + 1, shots[0], str(barricade.is_destroyed()), fell[0], health.health])
 
 	# Gone: a ray passes, the player walks through.
 	along.collision_mask = player.collision_mask
-	check(barricade.collision_layer == 0, "once destroyed it is on no layer")
-	check(space.intersect_ray(along).is_empty(), "a ray along the street passes")
+	check(barricade.collision_layer == 0, "once destroyed it is on no layer, layer=%d" % barricade.collision_layer)
+	check(space.intersect_ray(along).is_empty(), "a ray along the street passes, got %s" % str(space.intersect_ray(along).is_empty()))
 	_stand(player, barricade.global_position - step * 3.0)
 	player.aim_at(barricade.global_position + up)
 	await physics_frames(10)
 	player.move_intent = Vector2(0.0, 1.0)
-	await physics_frames(60 * 2)
+	await physics_frames(int(WALK_THROUGH_SECONDS * PHYSICS_FPS))
 	player.move_intent = Vector2.ZERO
 	depth = (player.global_position - barricade.global_position).dot(step)
 	check(depth > 1.0, "after it is destroyed the player walks through, %.2f m beyond its middle" % depth)
@@ -250,12 +269,13 @@ func _test_barricade(plan: CityPlan) -> void:
 	barricade.restore()
 	await physics_frames(2)
 	check(not barricade.is_destroyed() and health.health == health.max_health and barricade.collision_layer == 8
-			and space.intersect_ray(along).get("collider") == barricade, "restore() makes it whole and solid again")
+			and space.intersect_ray(along).get("collider") == barricade,
+		"restore() makes it whole and solid again, health=%.0f of %.0f, layer=%d, ray hits it=%s" % [health.health, health.max_health, barricade.collision_layer, str(space.intersect_ray(along).get("collider") == barricade)])
 	_stand(player, barricade.global_position - step * 3.0)
 	player.aim_at(barricade.global_position + up)
 	await physics_frames(10)
 	player.move_intent = Vector2(0.0, 1.0)
-	await physics_frames(60 * 2)
+	await physics_frames(int(WALK_THROUGH_SECONDS * PHYSICS_FPS))
 	player.move_intent = Vector2.ZERO
 	depth = (player.global_position - barricade.global_position).dot(step)
 	check(depth < -0.5, "and it stops the player again, %.2f m" % depth)
@@ -274,9 +294,9 @@ func _fire(player: Player) -> void:
 	if player.weapon.in_magazine == 0:
 		player.weapon.refill()
 	player.wants_fire = true
-	await physics_frames(1)
+	await physics_frames(TRIGGER_HOLD_FRAMES)
 	player.wants_fire = false
-	await physics_frames(9)
+	await physics_frames(SHOT_SETTLE_FRAMES)
 
 
 ## Every solid box under `node` as text: where it is and how big.

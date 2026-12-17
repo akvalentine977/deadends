@@ -22,6 +22,11 @@ const BURST_EXTRA_SHOTS: float = 1.0
 ## Metres a client's player may be further than the weapon's range, because
 ## the host's copy of it lags the real one by a few network updates.
 const RANGE_SLACK: float = 3.0
+## The smallest fire interval (seconds) the token rate is computed from, so a
+## weapon with a zero or tiny interval cannot divide by it.
+const MIN_FIRE_INTERVAL: float = 0.001
+## Milliseconds in one second: the bucket's clock is in ms, the rate per s.
+const MSEC_PER_SEC: float = 1000.0
 
 ## [tokens left, time of the last hit in milliseconds], per sending machine.
 static var _buckets: Dictionary = {}
@@ -44,9 +49,9 @@ static func shooter_of(tree: SceneTree, sender: int) -> Player:
 static func spend_token(sender: int, data: WeaponData, now_msec: int) -> bool:
 	var pellets: float = maxf(float(data.pellets), 1.0)
 	var capacity: float = pellets * (1.0 + BURST_EXTRA_SHOTS)
-	var rate: float = pellets / maxf(data.fire_interval, 0.001)
+	var rate: float = pellets / maxf(data.fire_interval, MIN_FIRE_INTERVAL)
 	var bucket: Array = _buckets.get(sender, [capacity, now_msec])
-	var tokens: float = minf(capacity, float(bucket[0]) + rate * maxf(float(now_msec - int(bucket[1])), 0.0) / 1000.0)
+	var tokens: float = minf(capacity, float(bucket[0]) + rate * maxf(float(now_msec - int(bucket[1])), 0.0) / MSEC_PER_SEC)
 	var paid: bool = tokens >= 1.0
 	if paid:
 		tokens -= 1.0

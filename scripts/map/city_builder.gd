@@ -35,6 +35,9 @@ const EDGE_WALL_THICKNESS: float = 1.0
 const RUBBLE_MIN_HEIGHT: float = 2.4
 const RUBBLE_MAX_HEIGHT: float = 3.8
 const RUBBLE_DEPTH: float = 3.0
+## Added to a barricade's number to seed its plank generator. Changing this
+## value changes the plank layout of every existing map seed.
+const BARRICADE_SEED_SALT: int = 50000
 ## Where the four players stand, measured from the middle of the start
 ## square when the route leaves it northwards (-Z).
 const PLAYER_OFFSETS: Array[Vector3] = [
@@ -242,7 +245,7 @@ func _add_rubble(c: Vector2i, dir: int) -> void:
 func _add_barricade(c: Vector2i, dir: int, number: int) -> void:
 	var step: Vector2i = CityPlan.DIRS[dir]
 	# It runs across the street: along Z for an east side, X for a south one.
-	var barricade: Barricade = Barricade.create(CELL_SIZE, step.x == 0, _piece_rng(50000 + number).randi())
+	var barricade: Barricade = Barricade.create(CELL_SIZE, step.x == 0, _piece_rng(BARRICADE_SEED_SALT + number).randi())
 	barricade.name = "Barricade%d" % number
 	barricade.position = cell_center(c) + Vector3(step.x, 0.0, step.y) * (CELL_SIZE / 2.0)
 	root.add_child(barricade)

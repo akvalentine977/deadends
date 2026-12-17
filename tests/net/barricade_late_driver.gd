@@ -154,17 +154,19 @@ func _run_client() -> void:
 	var first: Barricade = barricades[0]
 	var second: Barricade = barricades[1]
 	# The snapshot was taken in the call that created this machine's player.
-	check(_player_seen and _at_player.size() == 2, "a snapshot of both barricades was taken as the client's own player entered the tree")
+	check(_player_seen and _at_player.size() == 2, "a snapshot of both barricades was taken as the client's own player entered the tree, snapshotted %d of 2" % _at_player.size())
 	var s0: Dictionary = _at_player.get(String(first.name), {})
 	var s1: Dictionary = _at_player.get(String(second.name), {})
 	if s0.is_empty() or s1.is_empty():
 		return
 	check(is_equal_approx(s0["health"], first.health.max_health - hit * HITS) and not s0["destroyed"],
 		"when its player entered the tree the client already had Barricade0 at %.0f of %.0f" % [s0["health"], first.health.max_health])
-	check(s0["layer"] == Barricade.LAYER_BIT and not s0["shape_off"] and s0["planks"], "and it was solid and visible then")
+	check(s0["layer"] == Barricade.LAYER_BIT and not s0["shape_off"] and s0["planks"],
+		"and it was solid and visible then, layer=%d of %d expected, shape_off=%s, planks=%s" % [s0["layer"], Barricade.LAYER_BIT, str(s0["shape_off"]), str(s0["planks"])])
 	check(s1["destroyed"] and s1["health"] == 0.0 and s1["is_dead"],
-		"when its player entered the tree the client already had Barricade1 destroyed")
-	check(s1["layer"] == 0 and s1["shape_off"] and not s1["planks"], "and it was not solid and hidden then")
+		"when its player entered the tree the client already had Barricade1 destroyed, destroyed=%s, health=%.0f, is_dead=%s" % [str(s1["destroyed"]), s1["health"], str(s1["is_dead"])])
+	check(s1["layer"] == 0 and s1["shape_off"] and not s1["planks"],
+		"and it was not solid and hidden then, layer=%d, shape_off=%s, planks=%s" % [s1["layer"], str(s1["shape_off"]), str(s1["planks"])])
 	check(is_equal_approx(first.health.health, first.health.max_health - hit * HITS) and not first.is_destroyed(),
 		"the moment its player exists the client sees Barricade0 at %.0f of %.0f" % [first.health.health, first.health.max_health])
 	check(first.collision_layer == Barricade.LAYER_BIT and (first.get_node("Planks") as Node3D).visible,

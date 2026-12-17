@@ -68,17 +68,22 @@ func _run_in_city() -> void:
 	# A good hit from a client: the damage is the sender's weapon's.
 	data.damage = 10.0
 	var clock: int = T0
-	check(first.host_apply_hit(CLIENT_ID, clock) and is_equal_approx(first.health.health, first.health.max_health - 10.0),
-		"a client's hit takes the damage from the client's weapon data (10), not from the message")
+	var first_hit: bool = first.host_apply_hit(CLIENT_ID, clock)
+	check(first_hit and is_equal_approx(first.health.health, first.health.max_health - 10.0),
+		"a client's hit takes the damage from the client's weapon data (10), not from the message, got %s, health=%.0f" % [str(first_hit), first.health.health])
 	data.damage = damage
 
 	# Rate: one more at once passes (a little tolerance), the third does not.
-	check(first.host_apply_hit(CLIENT_ID, clock), "a second hit at the same instant is let through (tolerance for network jitter)")
-	check(not first.host_apply_hit(CLIENT_ID, clock), "a third at the same instant is refused")
+	var second_hit: bool = first.host_apply_hit(CLIENT_ID, clock)
+	check(second_hit, "a second hit at the same instant is let through (tolerance for network jitter), got %s" % str(second_hit))
+	var third_hit: bool = first.host_apply_hit(CLIENT_ID, clock)
+	check(not third_hit, "a third at the same instant is refused, got %s" % str(third_hit))
 	var before: float = first.health.health
-	check(not first.host_apply_hit(CLIENT_ID, clock + 50), "a hit 50 ms later, inside the 120 ms fire interval, is refused")
-	check(first.host_apply_hit(CLIENT_ID, clock + 400), "a hit 400 ms later is allowed")
-	check(is_equal_approx(first.health.health, before - damage), "and costs one weapon's damage")
+	var soon_hit: bool = first.host_apply_hit(CLIENT_ID, clock + 50)
+	check(not soon_hit, "a hit 50 ms later, inside the 120 ms fire interval, is refused, got %s" % str(soon_hit))
+	var later_hit: bool = first.host_apply_hit(CLIENT_ID, clock + 400)
+	check(later_hit, "a hit 400 ms later is allowed, got %s" % str(later_hit))
+	check(is_equal_approx(first.health.health, before - damage), "and costs one weapon's damage, health=%.0f, expected %.0f" % [first.health.health, before - damage])
 
 	# A flood: fifty in one instant after a rest costs at most the burst.
 	first.health.reset()
@@ -112,43 +117,51 @@ func _run_in_city() -> void:
 	data.damage = damage
 	first.health.reset()
 	clock += 10_000
-	check(not first.host_apply_hit(999, clock), "a sender with no player is refused")
-	check(not first.host_apply_hit(0, clock), "id 0 (a local call, not a message) is refused")
-	check(not first.host_apply_hit(1, clock), "id 1 (the host's own shots do not come this way) is refused")
+	var no_player_hit: bool = first.host_apply_hit(999, clock)
+	check(not no_player_hit, "a sender with no player is refused, got %s" % str(no_player_hit))
+	var zero_hit: bool = first.host_apply_hit(0, clock)
+	check(not zero_hit, "id 0 (a local call, not a message) is refused, got %s" % str(zero_hit))
+	var host_id_hit: bool = first.host_apply_hit(1, clock)
+	check(not host_id_hit, "id 1 (the host's own shots do not come this way) is refused, got %s" % str(host_id_hit))
 	client.health.apply_damage(1000.0)
-	check(not first.host_apply_hit(CLIENT_ID, clock), "a dead player's hit is refused")
+	var dead_player_hit: bool = first.host_apply_hit(CLIENT_ID, clock)
+	check(not dead_player_hit, "a dead player's hit is refused, got %s" % str(dead_player_hit))
 	client.health.reset()
-	check(is_equal_approx(first.health.health, first.health.max_health), "none of those took any health")
+	check(is_equal_approx(first.health.health, first.health.max_health), "none of those took any health, health=%.0f" % first.health.health)
 
 	# A kind the barricade's Health does not take: refused, nothing lost.
 	first.health.accepts = [&"melee"]
 	var took: bool = first.host_apply_hit(CLIENT_ID, clock)
-	check(not took, "a barricade that takes only melee refuses a bullet hit (returns false)")
-	check(is_equal_approx(first.health.health, first.health.max_health), "and loses no health")
+	check(not took, "a barricade that takes only melee refuses a bullet hit (returns false), got %s" % str(took))
+	check(is_equal_approx(first.health.health, first.health.max_health), "and loses no health, health=%.0f, expected %.0f" % [first.health.health, first.health.max_health])
 	first.health.accepts = []
 	HitRules.reset()
 
 	# Range: the weapon's own, measured to the barricade's near face.
 	data.max_range = 5.0
-	check(first.host_apply_hit(CLIENT_ID, clock + 1000), "a client 3 m away with a 5 m weapon is in range")
+	var near_hit: bool = first.host_apply_hit(CLIENT_ID, clock + 1000)
+	check(near_hit, "a client 3 m away with a 5 m weapon is in range, got %s" % str(near_hit))
 	client.position = first.global_position + _across(first) * 30.0 + Vector3(0.0, 0.05, 0.0)
 	client._set_network_target(client.position, 0.0, 0.0)
 	await physics_frames(2)
 	before = first.health.health
-	check(not first.host_apply_hit(CLIENT_ID, clock + 3000), "a client 30 m away with a 5 m weapon is refused")
-	check(first.health.health == before, "and it costs nothing")
+	var far_hit: bool = first.host_apply_hit(CLIENT_ID, clock + 3000)
+	check(not far_hit, "a client 30 m away with a 5 m weapon is refused, got %s" % str(far_hit))
+	check(first.health.health == before, "and it costs nothing, health=%.0f" % first.health.health)
 	data.max_range = 100.0
-	check(first.host_apply_hit(CLIENT_ID, clock + 5000), "with the real 100 m range the same spot is in range")
+	var real_hit: bool = first.host_apply_hit(CLIENT_ID, clock + 5000)
+	check(real_hit, "with the real 100 m range the same spot is in range, got %s" % str(real_hit))
 
 	# A barricade already gone takes nothing, and cannot be hit by the generic request.
 	first.health.reset()
 	second.health.apply_damage(100000.0)
-	check(second.is_destroyed() and second.health.health == 0.0, "the second barricade is destroyed by the host")
+	check(second.is_destroyed() and second.health.health == 0.0, "the second barricade is destroyed by the host, health=%.0f, got %s" % [second.health.health, str(second.is_destroyed())])
 	client.position = second.global_position + Vector3(0.0, 0.05, 0.0)
-	check(not second.host_apply_hit(CLIENT_ID, clock + 20_000), "a hit on a destroyed barricade is refused")
+	var gone_hit: bool = second.host_apply_hit(CLIENT_ID, clock + 20_000)
+	check(not gone_hit, "a hit on a destroyed barricade is refused, got %s" % str(gone_hit))
 	var level: float = first.health.health
 	first.health._request_damage(500.0)
-	check(first.health.health == level, "the generic Health request (client-chosen amount) does nothing to a barricade")
+	check(first.health.health == level, "the generic Health request (client-chosen amount) does nothing to a barricade, health=%.0f, expected %.0f" % [first.health.health, level])
 
 	# Round restart: both back, whole, solid and visible.
 	first.health.apply_damage(3 * damage)

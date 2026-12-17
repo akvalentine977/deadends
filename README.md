@@ -25,6 +25,12 @@ To try it alone on one PC, start the game twice: host in one window, join
     godot --path . -- --host
     godot --path . -- --join=127.0.0.1
 
+To test a two-PC game alone, start the second PC with a window and let it
+play by itself with the wander driver. It is a development aid for testing
+alone on two PCs, not a game feature:
+
+    godot --path . -- --join=ADDRESS --driver=res://tests/dev/wander_driver.gd
+
 `--solo` starts a game alone; `--port=N` changes the port; `--seed=N` fixes
 the map seed of a solo or hosted game (default: a random one), so the same
 city comes back; `--level=room` plays in the old single room instead of a

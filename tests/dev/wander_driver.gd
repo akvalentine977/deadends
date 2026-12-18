@@ -14,6 +14,18 @@ extends NetDriver
 ## every 10 s. When the player dies it releases every intent and waits for the
 ## round to bring it back; when the level goes away and comes back (a new
 ## session) it starts again from the top.
+##
+## Follow mode (launch argument `--follow`, after the bare `--`, next to
+## --driver=...): instead of wandering, the player follows the nearest OTHER
+## living player along the navmesh (LevelNav.path, recomputed twice a second;
+## straight at the leader while there is no navmesh): sprints beyond 12 m, stands
+## inside 3 m looking the way the leader looks, steps away when closer than
+## 1.5 m, and shoots down a standing barricade (about 1.2 m up its middle) that
+## lies within 6 m ahead on its way. Zombies within 25 m still come first. With
+## no other living player it wanders as before until one exists. It never
+## teleports; an intact barricade blocks it like any player. Still intent
+## variables and look/aim only. boot.gd ignores the argument; this script reads
+## OS.get_cmdline_user_args() itself.
 ## Side effects: prints "[wander]" lines to standard output and moves and shoots
 ## the player on this machine only. It never calls finish() and never quits the
 ## game; the test driver machinery of NetDriver is not used beyond level().
@@ -42,6 +54,30 @@ const FIGHT_RANGE: float = 25.0
 const RESTART_EVERY: float = 5.0
 ## Status line every this many seconds.
 const STATUS_INTERVAL: float = 10.0
+
+## Follow mode: the launch argument, and the distances (metres) it works by.
+const FOLLOW_ARGUMENT: String = "--follow"
+const SPRINT_DISTANCE: float = 12.0
+const STOP_DISTANCE: float = 3.0
+## After standing, walk again only beyond this (stops flip-flopping at 3 m).
+const RESUME_DISTANCE: float = 3.5
+const TOO_CLOSE: float = 1.5
+## Seconds between two path requests.
+const REPATH_INTERVAL: float = 0.5
+## A path corner nearer than this (flat) counts as reached.
+const CORNER_REACHED: float = 0.5
+## A barricade this close ahead is shot down; its middle is aimed at this high.
+const BARRICADE_RANGE: float = 6.0
+const BARRICADE_AIM_HEIGHT: float = 1.2
+## Near a barricade being shot the bot stands still within this distance.
+const BARRICADE_STAND: float = 4.0
+## Physics layer bit of barricades (Barricade.LAYER_BIT).
+const BARRICADE_MASK: int = 8
+## "Hopelessly separated": beyond this for longer than this many seconds.
+const FAR_DISTANCE: float = 60.0
+const FAR_SECONDS: float = 20.0
+## After a stuck turn, walk straight ahead this long before pathing again.
+const UNSTICK_SECONDS: float = 0.7
 
 ## This script's own random numbers, randomised at start.
 var _rng := RandomNumberGenerator.new()
@@ -77,9 +113,25 @@ var _status_left: float = STATUS_INTERVAL
 ## Countdown to the next "may I start a new round?" ask while dead.
 var _restart_left: float = 0.0
 
+## Follow mode: set once from the launch arguments.
+var _follow: bool = false
+## True while a leader exists and the follow rules (not the wandering) drive.
+var _following: bool = false
+var _leader: Player = null
+var _path: PackedVector3Array = PackedVector3Array()
+var _path_left: float = 0.0
+## Where the bot is walking to this frame (next corner, else the leader).
+var _next_point: Vector3 = Vector3.ZERO
+## Standing near the leader (with the hysteresis of RESUME_DISTANCE).
+var _standing: bool = false
+var _far_left: float = FAR_SECONDS
+var _far_noted: bool = false
+var _unstick_left: float = 0.0
+
 
 func _ready() -> void:
 	_rng.randomize()
+	_follow = OS.get_cmdline_user_args().has(FOLLOW_ARGUMENT)
 	# Endless: waits for the level, drives the player, starts again on a new
 	# session. Never finishes, never quits.
 	_run()
@@ -123,6 +175,7 @@ func _take_over() -> void:
 	_target = null
 	_status_left = STATUS_INTERVAL
 	_restart_left = RESTART_EVERY
+	_reset_follow()
 	_release_intents()
 	print("[wander] took over the player at ", _rounded_position())
 
@@ -166,7 +219,8 @@ func _step(delta: float) -> void:
 	_tick_status(delta)
 	_tick_combat(delta)
 	_tick_fire_hold()
-	_tick_interval(delta)
+	if not (_follow and _tick_follow(delta)):
+		_tick_interval(delta)
 	_tick_jump(delta)
 	_tick_stuck(delta)
 	# Empty magazine: the reload intent exists and the weapon says so.
@@ -189,7 +243,14 @@ func _tick_status(delta: float) -> void:
 		if spawner_node != null and "kills" in spawner_node:
 			kills = int(spawner_node.get("kills"))
 	var kills_text: String = "kills %d" % kills if kills >= 0 else "kills ?"
-	print("[wander] ", _rounded_position(), "  health ", int(_me.health.health),
+	var mode_text: String = ""
+	if _follow:
+		mode_text = "follow  "
+		if _following and is_instance_valid(_leader):
+			mode_text += "leader %.1f m  " % _leader.global_position.distance_to(_me.global_position)
+		else:
+			mode_text += "no leader  "
+	print("[wander] ", mode_text, _rounded_position(), "  health ", int(_me.health.health),
 			"  ", kills_text, "  zombies alive ", _alive_zombies())
 
 
@@ -209,9 +270,11 @@ func _tick_combat(delta: float) -> void:
 		return
 	_combat_left += COMBAT_INTERVAL
 	_target = _nearest_zombie()
+	if _target == null and _following:
+		_target = _barricade_ahead()
 	_me.wants_fire = false
 	if _target != null:
-		_me.aim_at(_target.global_position + Vector3(0.0, 1.0, 0.0))
+		_me.aim_at(_aim_point(_target))
 		_fire_hold = 2
 
 
@@ -315,6 +378,10 @@ func _tick_stuck(delta: float) -> void:
 		if _rng.randf() < 0.5:
 			turn = -turn
 		_me.look_by(turn, 0.0)
+		if _following:
+			# Walk off in the new direction for a moment, then path again.
+			_unstick_left = UNSTICK_SECONDS
+			_path_left = 0.0
 
 
 ## The player is dead: release every intent, print once, and wait (without a
@@ -340,6 +407,7 @@ func _wait_for_respawn() -> void:
 			_stuck_from = _me.position
 			_combat_left = 0.0
 			_target = null
+			_reset_follow()
 			print("[wander] the player is back at ", _rounded_position())
 			return
 		_release_intents()
@@ -362,3 +430,193 @@ func _ask_for_restart() -> void:
 	if bool(_main.call("anyone_alive")):
 		return
 	_main.call("restart_round")
+
+# --- Follow mode --------------------------------------------------------------
+
+## Forgets everything follow mode knew (new session, new life).
+func _reset_follow() -> void:
+	_following = false
+	_leader = null
+	_path = PackedVector3Array()
+	_path_left = 0.0
+	_standing = false
+	_far_left = FAR_SECONDS
+	_far_noted = false
+	_unstick_left = 0.0
+
+
+## The nearest living player that is not this machine's own, else null.
+func _nearest_other_player() -> Player:
+	if _main == null or not _main.has_method("all_players"):
+		return null
+	var best: Player = null
+	var best_distance: float = INF
+	for one: Player in _main.call("all_players"):
+		if one == _me or not is_instance_valid(one) or not one.is_alive():
+			continue
+		var distance: float = one.global_position.distance_to(_me.global_position)
+		if distance < best_distance:
+			best_distance = distance
+			best = one
+	return best
+
+
+## One physics frame of following. Returns false when there is no leader, in
+## which case the caller wanders as usual.
+func _tick_follow(delta: float) -> bool:
+	var leader: Player = _nearest_other_player()
+	if leader == null:
+		if _following:
+			_following = false
+			_leader = null
+			_interval_left = 0.0
+			_release_intents()
+			print("[wander] follow: no leader any more; wandering")
+		return false
+	if not _following or leader != _leader:
+		print("[wander] follow: leader is player ", leader.peer_id)
+		if not _following:
+			_release_intents()
+			_path_left = 0.0
+	_following = true
+	_leader = leader
+	var to_leader: Vector3 = leader.global_position - _me.global_position
+	var distance: float = to_leader.length()
+	_tick_far(delta, distance)
+
+	# Where to: the next path corner, else straight at the leader.
+	_path_left -= delta
+	if _path_left <= 0.0:
+		_path_left = REPATH_INTERVAL
+		_path = LevelNav.path(_me, _me.global_position, leader.global_position)
+	_next_point = _next_corner(leader.global_position)
+
+	# What to look at: a target (zombie or barricade) first, else the way we go.
+	var aim_target: bool = _target != null and is_instance_valid(_target) and _target_is_live(_target)
+	var flat_to_leader := Vector3(to_leader.x, 0.0, to_leader.z)
+	var blocking: bool = aim_target and _target is Barricade \
+			and _flat_distance(_target.global_position) < BARRICADE_STAND
+
+	if distance < STOP_DISTANCE:
+		_standing = true
+	elif distance > RESUME_DISTANCE:
+		_standing = false
+
+	if aim_target:
+		_me.aim_at(_aim_point(_target))
+	if _unstick_left > 0.0:
+		_unstick_left -= delta
+		_mode = "walk"
+		_me.move_intent = Vector2(0.0, 1.0)
+		_me.wants_sprint = false
+		return true
+	if distance < TOO_CLOSE:
+		# In the leader's way: step straight away from them.
+		_mode = "walk"
+		if not aim_target:
+			_me.aim_at(leader.global_position + Vector3(0.0, 1.0, 0.0))
+		_walk_world(-flat_to_leader, false)
+	elif blocking or _standing:
+		_mode = "stand"
+		_me.move_intent = Vector2.ZERO
+		_me.wants_sprint = false
+		if not aim_target:
+			var ahead: Vector3 = -leader.global_transform.basis.z
+			ahead.y = 0.0
+			if ahead.length() < 0.1:
+				ahead = flat_to_leader
+			_me.aim_at(_me.head.global_position + ahead.normalized() * 10.0)
+	else:
+		_mode = "sprint" if distance > SPRINT_DISTANCE else "walk"
+		var heading: Vector3 = _next_point - _me.global_position
+		if not aim_target:
+			_me.aim_at(Vector3(_next_point.x, _me.head.global_position.y, _next_point.z))
+		_walk_world(heading, _mode == "sprint")
+	return true
+
+
+## Counts the seconds spent beyond FAR_DISTANCE and says so once; nothing else
+## changes (no teleport: the bot just keeps pathing).
+func _tick_far(delta: float, distance: float) -> void:
+	if distance <= FAR_DISTANCE:
+		_far_left = FAR_SECONDS
+		_far_noted = false
+		return
+	_far_left -= delta
+	if _far_left <= 0.0 and not _far_noted:
+		_far_noted = true
+		print("[wander] follow: %.0f m from the leader for over %.0f s; still pathing" % [distance, FAR_SECONDS])
+
+
+## The first path corner not yet reached (flat distance), else the leader.
+func _next_corner(leader_at: Vector3) -> Vector3:
+	for index: int in range(1, _path.size()):
+		var corner: Vector3 = _path[index]
+		if _flat_distance(corner) > CORNER_REACHED:
+			return corner
+	return leader_at
+
+
+func _flat_distance(point: Vector3) -> float:
+	var here: Vector3 = _me.global_position
+	return Vector2(point.x - here.x, point.z - here.z).length()
+
+
+## Sets move_intent so that the player walks in world direction `heading`
+## whichever way its body faces (so it can look at a target and still go).
+func _walk_world(heading: Vector3, sprint: bool) -> void:
+	heading.y = 0.0
+	if heading.length() < 0.01:
+		_me.move_intent = Vector2.ZERO
+		_me.wants_sprint = false
+		return
+	var wish: Vector3 = heading.normalized()
+	var basis: Basis = _me.global_transform.basis
+	_me.move_intent = Vector2(wish.dot(basis.x), wish.dot(-basis.z))
+	_me.wants_sprint = sprint
+
+
+## The point to shoot at: a barricade's middle, else a zombie 1 m up.
+func _aim_point(node: Node3D) -> Vector3:
+	var height: float = BARRICADE_AIM_HEIGHT if node is Barricade else 1.0
+	return node.global_position + Vector3(0.0, height, 0.0)
+
+
+## True while the aim target is still worth shooting.
+func _target_is_live(node: Node3D) -> bool:
+	var barricade := node as Barricade
+	if barricade != null:
+		return not barricade.is_destroyed()
+	return node.has_method("is_alive") and bool(node.call("is_alive"))
+
+
+## A standing barricade ahead, else null: within BARRICADE_RANGE on the way to
+## the next path corner or to the leader, or in front of the leader (who has
+## stopped at it, perhaps with this bot behind them) and not over
+## BARRICADE_RANGE + 4 m from this bot. Level rays at 1.2 m height against the
+## barricade layer.
+func _barricade_ahead() -> Barricade:
+	if _leader == null or not is_instance_valid(_leader):
+		return null
+	var space: PhysicsDirectSpaceState3D = _me.get_world_3d().direct_space_state
+	var here: Vector3 = _me.global_position + Vector3(0.0, BARRICADE_AIM_HEIGHT, 0.0)
+	var lead: Vector3 = _leader.global_position + Vector3(0.0, BARRICADE_AIM_HEIGHT, 0.0)
+	var leader_way: Vector3 = -_leader.global_transform.basis.z
+	var rays: Array[Array] = [
+		[here, _next_point - here, BARRICADE_RANGE],
+		[here, _leader.global_position - here, minf(BARRICADE_RANGE, _leader.global_position.distance_to(_me.global_position))],
+		[lead, leader_way, BARRICADE_RANGE],
+	]
+	for ray: Array in rays:
+		var origin: Vector3 = ray[0]
+		var way: Vector3 = ray[1]
+		way.y = 0.0
+		if way.length() < 0.1:
+			continue
+		var query := PhysicsRayQueryParameters3D.create(origin, origin + way.normalized() * float(ray[2]), BARRICADE_MASK)
+		var hit: Dictionary = space.intersect_ray(query)
+		var barricade := hit.get("collider") as Barricade
+		if barricade != null and not barricade.is_destroyed() \
+				and _flat_distance(barricade.global_position) <= BARRICADE_RANGE + 4.0:
+			return barricade
+	return null

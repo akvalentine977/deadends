@@ -31,6 +31,12 @@ alone on two PCs, not a game feature:
 
     godot --path . -- --join=ADDRESS --driver=res://tests/dev/wander_driver.gd
 
+Add `--follow` and that second player follows you instead of wandering: it
+walks to you along the streets, stays within a few metres, and shoots barricades
+down with you (without another living player it wanders as before):
+
+    godot --path . -- --join=ADDRESS --driver=res://tests/dev/wander_driver.gd --follow
+
 `--solo` starts a game alone; `--port=N` changes the port; `--seed=N` fixes
 the map seed of a solo or hosted game (default: a random one), so the same
 city comes back; `--level=room` plays in the old single room instead of a

@@ -201,8 +201,22 @@ func barricade_edges() -> Array[Array]:
 ## A short fixed-length text that is the same for two plans exactly when the
 ## plans are the same. Used to check two machines built the same map.
 func signature() -> String:
+	return _signature(true)
+
+
+## The same as signature() but without the seed: equal for two plans with the
+## same layout (streets, buildings, edges, route) even when their seeds differ.
+## Used to check that two sections of a run are really different maps.
+func layout_signature() -> String:
+	return _signature(false)
+
+
+func _signature(with_seed: bool) -> String:
 	var parts := PackedStringArray()
-	parts.append("%d,%d,%d,%s,%s" % [seed_value, width, height, start, finish])
+	if with_seed:
+		parts.append("%d,%d,%d,%s,%s" % [seed_value, width, height, start, finish])
+	else:
+		parts.append("%d,%d,%s,%s" % [width, height, start, finish])
 	parts.append(cells.hex_encode())
 	for i in lots.size():
 		parts.append("%s=%.1f" % [lots[i], lot_heights[i]])

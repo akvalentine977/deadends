@@ -17,10 +17,30 @@ extends Node3D
 ## the newcomer's player. When a machine leaves, the host removes its player.
 ## Barricades: a newcomer is sent every barricade's health with the rest of the
 ## world, and a round restart mends them all on every machine.
+## Runs and sections (city only; rules in scripts/sections.gd): the host
+## checks every physics step whether every living player stands at the
+## finish. When they do the section is complete: zombies are cleared from
+## every machine and spawning stops (nothing can hurt anyone during the
+## message), every machine shows "Section n of N complete", and after
+## SECTION_PAUSE seconds the host loads the next section everywhere
+## (_receive_section). Loading a section, on every machine, TEARS DOWN the
+## City node (buildings, rubble, barricades, the finish pillar) and the
+## Navigation node, and builds both again from the new section's seed; the
+## host also clears the zombies and kills, resets the waves, brings every
+## player back alive with full health and a full gun at the new start. What
+## SURVIVES is this node and everything else under it: the network session,
+## the Player nodes (same names, so messages still find them), the HUD, the
+## spawner and waves nodes, and the hit-rate buckets (scripts/hit_rules.gd).
+## After the last section the run is over (RUN_OVER): the run-complete
+## message stays until the host presses Enter, which starts a new run. Everyone
+## dying restarts the same section, as before. A late joiner is sent the
+## section first thing in request_world, and rebuilds if the host moved on
+## while it was loading. The test room has no finish and no sections.
 ## Side effects: adds all of those as child nodes, sends the messages above,
 ## and returns to the menu scene when the session ends. Writes no files.
-## Scope: one level per session, built once. Reaching the city's finish
-## square does nothing yet; the rules are still waves until everyone is dead.
+## Scope: one level scene per session; the city inside it is rebuilt for each
+## section. No safe room, score or loot between sections (load_section is the
+## place for them).
 
 const PLAYER_SCENE: PackedScene = preload("res://scenes/player.tscn")
 const ZOMBIE_SCENE: PackedScene = preload("res://scenes/zombie.tscn")
@@ -64,9 +84,26 @@ const CRATES: Array[Array] = [
 	[0.0, -10.0, 1.2, 1.2, 3.0],
 ]
 
-## The number this level is built from, the same on every machine. The test
-## room ignores it.
+## What the section is doing. PLAYING: the finish is watched. COMPLETE: the
+## message is up and the next section loads soon. RUN_OVER: the last section
+## is done and the host's Enter starts a new run. The host decides it; the
+## other machines are told. The test room is always PLAYING.
+enum SectionState { PLAYING, COMPLETE, RUN_OVER }
+## Seconds the "Section n of N complete" message shows before the next
+## section loads.
+const SECTION_PAUSE: float = 4.0
+## Seconds after a section starts before the finish is watched: a client's
+## position sent before it was moved to the new start may still arrive, and
+## must not count as standing at the new finish.
+const SECTION_SETTLE: float = 1.0
+
+## The number this level is built from, the same on every machine: the
+## current section's map seed. The test room ignores it.
 var map_seed: int = 0
+var section_state: SectionState = SectionState.PLAYING
+## Host only: seconds left of the completion message (COMPLETE), or of the
+## settling time after a section starts (PLAYING).
+var _section_timer: float = 0.0
 ## The generated city, or null in the test room.
 var city: CityBuilder
 ## Where players start in this level, one per person.
@@ -94,10 +131,8 @@ func _ready() -> void:
 	var zombie_points: Array[Vector3] = []
 	# After the level, the map of where zombies can walk, worked out from it.
 	if Net.level == Net.Level.CITY:
-		city = CityBuilder.build(self, CityPlan.generate(map_seed))
-		player_spawns = city.player_spawns()
+		_build_city(map_seed)
 		zombie_points = city.zombie_spawn_points()
-		LevelNav.bake(self, city.walkable_bounds())
 	else:
 		build_room()
 		player_spawns = PLAYER_SPAWNS.duplicate()
@@ -132,6 +167,8 @@ func _ready() -> void:
 	hud.set_wave(waves.status_text())
 	waves.wave_changed.connect(func() -> void: hud.set_wave(waves.status_text()))
 	waves.wave_finished.connect(_on_wave_finished)
+	_show_section_line()
+	_section_timer = SECTION_SETTLE
 
 	Net.peer_left.connect(_on_peer_left)
 	Net.session_ended.connect(_on_session_ended)
@@ -176,10 +213,26 @@ func all_barricades() -> Array[Barricade]:
 	return result
 
 
+## True when the host may start again now (Enter, or a bot asking): everyone
+## is dead in a section being played, or the run is over. Never during the
+## pause between two sections.
+func can_restart() -> bool:
+	if all_players().is_empty() or section_state == SectionState.COMPLETE:
+		return false
+	return section_state == SectionState.RUN_OVER or not anyone_alive()
+
+
 ## Host only: starts a new round. Removes the zombies, zeroes the kills, and
 ## puts every player back at a start point with full health and ammunition.
+## The same section is played again, on the same map. Once the run is over it
+## starts a new run instead (start_new_run); between sections it does nothing.
 func restart_round() -> void:
 	if not multiplayer.is_server():
+		return
+	if section_state == SectionState.RUN_OVER:
+		start_new_run()
+		return
+	if section_state == SectionState.COMPLETE:
 		return
 	spawner.reset()
 	waves.reset()
@@ -202,6 +255,150 @@ func _on_wave_finished(_finished: int) -> void:
 			one.respawn(_free_spawn_point())
 
 
+# --- Sections ------------------------------------------------------------------
+
+func _physics_process(delta: float) -> void:
+	if not multiplayer.is_server() or city == null:
+		return
+	_section_timer -= delta
+	if section_state == SectionState.COMPLETE:
+		if _section_timer <= 0.0:
+			load_section(Net.section + 1)
+	elif section_state == SectionState.PLAYING and _section_timer <= 0.0 and finish_reached():
+		_complete_section()
+
+
+## True when the section's completion rule holds now (Sections.is_complete)
+## for the players in the game; false in the test room. Host's view: a
+## client's player is where its last position message put it.
+func finish_reached() -> bool:
+	if city == null:
+		return false
+	var positions: Array[Vector3] = []
+	var alive: Array[bool] = []
+	for one: Player in all_players():
+		positions.append(one.global_position)
+		alive.append(one.is_alive())
+	return Sections.is_complete(positions, alive, city.cell_center(city.plan.finish))
+
+
+## Host only: loads section `section_number` of the current run on every
+## machine (see the header for what is rebuilt and what survives).
+func load_section(section_number: int) -> void:
+	if not multiplayer.is_server() or Net.level != Net.Level.CITY:
+		return
+	Net.begin_section(Net.run_seed, section_number, Net.section_count)
+	_start_section_everywhere()
+
+
+## Host only: a new run from its first section, on a new seed (the same one
+## again under --seed), on every machine.
+func start_new_run() -> void:
+	if not multiplayer.is_server() or Net.level != Net.Level.CITY:
+		return
+	Net.new_run()
+	_start_section_everywhere()
+
+
+## Host: the section in Net is the one to play. Clears the zombies and the
+## waves everywhere, rebuilds the map here and on every ready machine, then
+## brings every player back alive at the new start. The messages share one
+## ordered channel, so a client has the new map before its player is moved.
+func _start_section_everywhere() -> void:
+	spawner.reset()
+	waves.reset()
+	_load_section_here()
+	Net.send_ready(self, &"_receive_section", [Net.run_seed, Net.section, Net.section_count, true])
+	var slot: int = 0
+	for one: Player in all_players():
+		one.health.reset()
+		one.respawn(player_spawns[slot % player_spawns.size()])
+		slot += 1
+	_section_timer = SECTION_SETTLE
+	_refresh_round()
+
+
+## Host only: everyone living is at the finish. Clears the zombies and stops
+## spawning (so nobody can be hurt while the message shows), tells every
+## machine, and starts the pause before the next section, or ends the run.
+func _complete_section() -> void:
+	section_state = SectionState.RUN_OVER if Sections.is_last(Net.section, Net.section_count) else SectionState.COMPLETE
+	_section_timer = SECTION_PAUSE
+	spawner.reset()
+	waves.reset()
+	_refresh_round()
+	_show_completion()
+	Net.send_ready(self, &"_receive_section_complete", [Net.section, Net.section_count])
+
+
+## Every machine: removes this section's map (the City node and the
+## navigation map) and builds the one for Net.map_seed in its place. The old
+## nodes leave the tree at once, so the new ones take their names and paths.
+func _load_section_here() -> void:
+	for old_name: String in ["City", "Navigation"]:
+		var old: Node = get_node_or_null(old_name)
+		if old != null:
+			remove_child(old)
+			old.queue_free()
+	city = null
+	_build_city(Net.map_seed)
+	spawner.spawn_points = city.zombie_spawn_points()
+	section_state = SectionState.PLAYING
+	hud.hide_message()
+	hud.set_reloading(false)
+	_show_section_line()
+	if player != null:
+		player.rotation.y = city.start_yaw()
+
+
+## Builds the city for `seed_value` under this node, with its navigation map.
+func _build_city(seed_value: int) -> void:
+	map_seed = seed_value
+	city = CityBuilder.build(self, CityPlan.generate(seed_value))
+	player_spawns = city.player_spawns()
+	LevelNav.bake(self, city.walkable_bounds())
+
+
+func _show_section_line() -> void:
+	hud.set_section(Sections.status_text(Net.section, Net.section_count) if city != null else "")
+
+
+## The completion message for this machine.
+func _show_completion() -> void:
+	var text: String = Sections.complete_text(Net.section, Net.section_count)
+	if section_state == SectionState.RUN_OVER:
+		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+		text += "\nPress Enter to start a new run" if multiplayer.is_server() else "\nWaiting for the host to start a new run"
+	else:
+		text += "\nNext section in %d s" % ceili(SECTION_PAUSE)
+	hud.show_message(text)
+
+
+## Runs on a client: the host says which section is being played. `rebuild`
+## true: a new section (or a new run) has started, so the map is built again
+## even if its seed is unchanged. False (sent to a newcomer): rebuild only if
+## the host moved on since the welcome this machine loaded from.
+@rpc("authority", "call_remote", "reliable")
+func _receive_section(first_seed: int, section_number: int, count: int, rebuild: bool) -> void:
+	if Net.level != Net.Level.CITY:
+		return
+	var moved_on: bool = first_seed != Net.run_seed or section_number != Net.section
+	Net.begin_section(first_seed, section_number, count)
+	if rebuild or moved_on or city == null:
+		_load_section_here()
+	else:
+		_show_section_line()
+
+
+## Runs on a client: the host says section `section_number` of `count` is complete.
+@rpc("authority", "call_remote", "reliable")
+func _receive_section_complete(section_number: int, count: int) -> void:
+	if section_number != Net.section:
+		return
+	section_state = SectionState.RUN_OVER if Sections.is_last(section_number, count) else SectionState.COMPLETE
+	_show_completion()
+
+
 # --- Players joining and leaving -------------------------------------------
 
 ## Runs on the host: a machine has loaded this scene and wants the world.
@@ -212,7 +409,13 @@ func request_world() -> void:
 	var id: int = multiplayer.get_remote_sender_id()
 	if Net.ready_peers.has(id):
 		return
-	# First what already exists, sent to the newcomer only...
+	# First which section is being played: the host may have moved on since
+	# the welcome the newcomer loaded from, and then it rebuilds here.
+	if city != null:
+		_receive_section.rpc_id(id, Net.run_seed, Net.section, Net.section_count, false)
+		if section_state != SectionState.PLAYING:
+			_receive_section_complete.rpc_id(id, Net.section, Net.section_count)
+	# Then what already exists, sent to the newcomer only...
 	for one: Player in all_players():
 		_receive_player.rpc_id(id, one.peer_id, one.position)
 		one.health.send_state_to(id)
@@ -229,11 +432,13 @@ func request_world() -> void:
 	_refresh_round()
 
 
-## Host only: zombies spawn exactly while somebody is alive. Called whenever
-## that can have changed: a death, a join, a player leaving.
+## Host only: zombies spawn exactly while somebody is alive and the section
+## is being played (not during the completion message or after the run).
+## Called whenever that can have changed: a death, a join, a player leaving,
+## a section completed or started.
 func _refresh_round() -> void:
 	if multiplayer.is_server():
-		spawner.enabled = anyone_alive()
+		spawner.enabled = anyone_alive() and section_state == SectionState.PLAYING
 
 
 ## Host only: creates the player for `id` here and on every ready machine.
@@ -321,8 +526,7 @@ func _wire_hud(local: Player) -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	if event.is_action_pressed("restart") and multiplayer.is_server() \
-			and not all_players().is_empty() and not anyone_alive():
+	if event.is_action_pressed("restart") and multiplayer.is_server() and can_restart():
 		restart_round()
 
 
@@ -333,7 +537,7 @@ func _on_any_player_died() -> void:
 
 ## Shows the right words for a dead local player, or nothing for a live one.
 func _update_death_message() -> void:
-	if player == null or player.is_alive():
+	if player == null or player.is_alive() or section_state != SectionState.PLAYING:
 		return
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	if anyone_alive():

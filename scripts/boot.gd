@@ -8,7 +8,10 @@ extends Control
 ##     --host                 host a game without showing the menu
 ##     --join=ADDRESS         join a host without showing the menu
 ##     --port=NUMBER          port for --host / --join (default 24565)
-##     --seed=NUMBER          map seed for --solo / --host (default random)
+##     --seed=NUMBER          first map seed of the run for --solo / --host
+##                            (default random); later sections follow from it
+##     --sections=N           sections in a run, 1 to 9 (default 5), for --solo /
+##                            --host; clients are told by the host
 ##     --level=room           play in the old single room, not a generated city
 ##     --screenshot-overview  with --screenshot: look straight down on the map
 ##     --driver=res://x.gd    add that script as a node under the scene root;
@@ -116,12 +119,15 @@ func _on_session_ended(reason: String) -> void:
 
 ## Reads the start-up arguments (what OS.get_cmdline_user_args() returns) into
 ## plain options, touching nothing: "action" ("solo", "host", "join" or ""),
-## "address", "port", "seed" (0 = none given), "level" (-1 = none given, else
-## a Net.Level), "bench", "rifle", "overview", "drivers" (paths, in order),
-## "screenshot_path" and "screenshot_seconds". A later argument wins.
+## "address", "port", "seed" (0 = none given), "sections" (0 = none given or
+## not a whole number, else clamped to 1..9 by Sections.parse_count),
+## "sections_text" (what followed --sections=, for the warning), "level" (-1 =
+## none given, else a Net.Level), "bench", "rifle", "overview", "drivers"
+## (paths, in order), "screenshot_path" and "screenshot_seconds". A later
+## argument wins.
 static func parse_launch_arguments(arguments: PackedStringArray) -> Dictionary:
 	var options: Dictionary = {
-		"action": "", "address": "", "port": Net.DEFAULT_PORT, "seed": 0, "level": -1,
+		"action": "", "address": "", "port": Net.DEFAULT_PORT, "seed": 0, "sections": 0, "sections_text": "", "level": -1,
 		"bench": false, "rifle": false, "overview": false, "drivers": [] as Array[String],
 		"screenshot_path": "", "screenshot_seconds": 4.0,
 	}
@@ -137,6 +143,9 @@ static func parse_launch_arguments(arguments: PackedStringArray) -> Dictionary:
 			options["port"] = argument.trim_prefix("--port=").to_int()
 		elif argument.begins_with("--seed="):
 			options["seed"] = argument.trim_prefix("--seed=").to_int()
+		elif argument.begins_with("--sections="):
+			options["sections_text"] = argument.trim_prefix("--sections=")
+			options["sections"] = Sections.parse_count(options["sections_text"])
 		elif argument == "--level=room":
 			options["level"] = Net.Level.ROOM
 		elif argument == "--level=city":
@@ -169,6 +178,13 @@ func _apply_launch_arguments() -> void:
 	var port: int = options["port"]
 	if options["seed"] != 0:
 		Net.forced_seed = options["seed"]
+	var sections_text: String = options["sections_text"]
+	if options["sections"] != 0:
+		Net.forced_sections = options["sections"]
+		if str(options["sections"]) != sections_text.strip_edges():
+			push_warning("--sections=%s is outside %d to %d; using %d" % [sections_text, Sections.MIN_COUNT, Sections.MAX_COUNT, options["sections"]])
+	elif sections_text != "":
+		push_warning("--sections=%s is not a whole number; using %d" % [sections_text, Sections.DEFAULT_COUNT])
 	if options["level"] != -1:
 		Net.next_level = options["level"]
 	if options["rifle"]:

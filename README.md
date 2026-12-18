@@ -18,6 +18,9 @@ everyone is dead, Enter on the host's machine starts a new round.
 One player presses **Host a game**. The others type that machine's address
 into the first box and press **Join a game**. Up to four players. The host's
 machine must accept UDP on port 24565 (the second box) from the others.
+The menu remembers the last address and port it joined successfully, and
+offers them again next time; that note is kept in the player's own settings
+folder on this PC (Godot's `user://settings.cfg`), not in the project.
 
 To try it alone on one PC, start the game twice: host in one window, join
 `127.0.0.1` in the other. The same from a shell, skipping the menu:

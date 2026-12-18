@@ -20,7 +20,9 @@ extends Control
 ##     --screenshot-seconds=N how long to run first (default 4)
 ## They go after a bare `--`, e.g. `godot --path . -- --host --port=24600`.
 ## Side effects: changes scene to the level; through Net, opens a network port
-## or connection; loads and runs the --driver script if one is named; with
+## or connection; loads and runs the --driver script if one is named; reads
+## the player's settings file (scripts/settings.gd) when the menu is shown,
+## and writes it after a join that succeeded from the menu button; with
 ## --screenshot, writes that one picture file; quits the program when Quit is
 ## pressed.
 ## Scope: no settings screen, no player name.
@@ -28,6 +30,13 @@ extends Control
 const LEVEL_SCENE_PATH: String = "res://scenes/main.tscn"
 
 var menu: Menu
+
+## True while a join started from the menu button is in flight, so a session
+## that starts can save the address and port it used. A join from a launch
+## argument (--join=) never sets this, so it saves nothing.
+var _join_from_menu: bool = false
+var _menu_join_address: String = ""
+var _menu_join_port: int = 0
 
 
 func _ready() -> void:
@@ -41,9 +50,13 @@ func _ready() -> void:
 
 	menu = Menu.new()
 	add_child(menu)
+	# The boxes show the last address and port joined from the menu, or the
+	# defaults when nothing usable was saved.
+	var saved_join: Dictionary = Settings.load_join()
+	menu.set_join_defaults(str(saved_join["address"]), int(saved_join["port"]))
 	menu.solo_pressed.connect(_on_solo_pressed)
 	menu.host_pressed.connect(_on_host_pressed)
-	menu.join_pressed.connect(_on_join_pressed)
+	menu.join_pressed.connect(_on_menu_join_pressed)
 	menu.quit_pressed.connect(func() -> void: get_tree().quit())
 	menu.set_status(Net.last_end_reason)
 
@@ -66,6 +79,16 @@ func _on_host_pressed(port: int) -> void:
 		menu.set_status("Could not host on port %d (%s)" % [port, error_string(error)])
 
 
+## The menu's Join button: remembers what it was given, then starts the join.
+## Only this path saves the address and port after a successful join; the
+## launch-argument path calls _on_join_pressed directly and saves nothing.
+func _on_menu_join_pressed(address: String, port: int) -> void:
+	_join_from_menu = true
+	_menu_join_address = address
+	_menu_join_port = port
+	_on_join_pressed(address, port)
+
+
 func _on_join_pressed(address: String, port: int) -> void:
 	var error: Error = Net.join(address, port)
 	if error != OK:
@@ -76,10 +99,17 @@ func _on_join_pressed(address: String, port: int) -> void:
 
 
 func _on_session_started() -> void:
+	# A join that succeeded from the menu button: remember where it was.
+	if _join_from_menu and Net.mode == Net.Mode.CLIENT:
+		Settings.save_join(_menu_join_address, _menu_join_port)
+	_join_from_menu = false
 	get_tree().change_scene_to_file(LEVEL_SCENE_PATH)
 
 
 func _on_session_ended(reason: String) -> void:
+	# The join failed (or the session ended): nothing is saved, and the next
+	# join starts fresh.
+	_join_from_menu = false
 	menu.set_busy(false)
 	menu.set_status(reason)
 

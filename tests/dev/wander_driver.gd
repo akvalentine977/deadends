@@ -26,6 +26,13 @@ extends NetDriver
 ## teleports; an intact barricade blocks it like any player. Still intent
 ## variables and look/aim only. boot.gd ignores the argument; this script reads
 ## OS.get_cmdline_user_args() itself.
+## Turning is smooth: the driver never snaps the view. It keeps a wanted
+## direction (yaw and pitch) and every physics frame turns the player toward it
+## by at most MAX_YAW_RATE / MAX_PITCH_RATE degrees per second (yaw the short
+## way round) through look_by() with a small step. It fires only when the view
+## is within AIM_TOLERANCE degrees of the wanted direction in both yaw and
+## pitch, and does not walk forward while the wanted heading is more than
+## WALK_ANGLE degrees away from where the body faces.
 ## Side effects: prints "[wander]" lines to standard output and moves and shoots
 ## the player on this machine only. It never calls finish() and never quits the
 ## game; the test driver machinery of NetDriver is not used beyond level().
@@ -78,6 +85,25 @@ const FAR_DISTANCE: float = 60.0
 const FAR_SECONDS: float = 20.0
 ## After a stuck turn, walk straight ahead this long before pathing again.
 const UNSTICK_SECONDS: float = 0.7
+
+## Smooth turning: the fastest the view may turn (degrees per second), how close
+## (degrees, yaw and pitch) the view must be to the wanted direction before
+## the trigger is pressed, and the heading error (degrees) beyond which the
+## bot does not walk forward.
+const MAX_YAW_RATE: float = 240.0
+const MAX_PITCH_RATE: float = 120.0
+const AIM_TOLERANCE: float = 4.0
+const WALK_ANGLE: float = 60.0
+## The pitch limit of the player (look_by clamps to it), degrees.
+const PITCH_LIMIT: float = 89.0
+
+## The wanted direction (radians): body yaw and head pitch.
+var _want_yaw: float = 0.0
+var _want_pitch: float = 0.0
+## True while walking forward is held back because the body still faces away.
+var _walk_held: bool = false
+## True from a combat tick that found a target until the next one.
+var _trigger_armed: bool = false
 
 ## This script's own random numbers, randomised at start.
 var _rng := RandomNumberGenerator.new()
@@ -177,6 +203,7 @@ func _take_over() -> void:
 	_restart_left = RESTART_EVERY
 	_reset_follow()
 	_release_intents()
+	_want_current()
 	print("[wander] took over the player at ", _rounded_position())
 
 
@@ -195,6 +222,7 @@ func _release_intents() -> void:
 	_me.wants_sprint = false
 	_me.wants_reload = false
 	_fire_hold = 0
+	_trigger_armed = false
 
 
 ## Drives the player until it dies or the level goes away. Called right after
@@ -223,6 +251,8 @@ func _step(delta: float) -> void:
 		_tick_interval(delta)
 	_tick_jump(delta)
 	_tick_stuck(delta)
+	_hold_walk()
+	_turn_toward_wanted(delta)
 	# Empty magazine: the reload intent exists and the weapon says so.
 	if _me.weapon != null and _me.weapon.in_magazine <= 0:
 		_me.wants_reload = true
@@ -273,8 +303,9 @@ func _tick_combat(delta: float) -> void:
 	if _target == null and _following:
 		_target = _barricade_ahead()
 	_me.wants_fire = false
+	_trigger_armed = _target != null
 	if _target != null:
-		_me.aim_at(_aim_point(_target))
+		_want_point(_aim_point(_target))
 		_fire_hold = 2
 
 
@@ -282,11 +313,14 @@ func _tick_combat(delta: float) -> void:
 ## semi-automatic pistol counts one shot per press, so a held trigger would
 ## fire only the first time. The press is held for the rest of the half second.
 func _tick_fire_hold() -> void:
-	if _fire_hold <= 0:
-		return
-	_fire_hold -= 1
-	if _fire_hold == 0 and _target != null and is_instance_valid(_target):
-		_me.wants_fire = true
+	if _fire_hold > 0:
+		_fire_hold -= 1
+		if _fire_hold > 0:
+			return
+	if _fire_hold == 0 and _trigger_armed:
+		# Fire only while the view is on the wanted direction; releasing the
+		# trigger while turning also gives the pistol its release between shots.
+		_me.wants_fire = _target != null and is_instance_valid(_target) and _on_target()
 
 
 ## The nearest living node of group "zombies" within FIGHT_RANGE, else null.
@@ -343,12 +377,12 @@ func _tick_interval(delta: float) -> void:
 ## at eye height (half the chance of each).
 func _new_heading() -> void:
 	if _rng.randf() < 0.5:
-		_me.look_by(_rng.randf_range(-PI, PI), 0.0)
+		_want_yaw = wrapf(_me.rotation.y + _rng.randf_range(-PI, PI), -PI, PI)
 	else:
 		var angle: float = _rng.randf_range(-PI, PI)
 		var point: Vector3 = _me.global_position + Vector3(cos(angle), 0.0, sin(angle)) * 10.0
 		point.y = _me.head.global_position.y
-		_me.aim_at(point)
+		_want_point(point)
 
 
 ## Jump once every 6 to 12 seconds: wants_jump held for a few frames.
@@ -373,11 +407,12 @@ func _tick_stuck(delta: float) -> void:
 	var moved: float = _me.position.distance_to(_stuck_from)
 	_stuck_from = _me.position
 	_stuck_left += STUCK_WINDOW
-	if _mode != "stand" and moved < STUCK_DISTANCE:
+	# Standing still while turning on the spot is not being stuck.
+	if _mode != "stand" and not _walk_held and moved < STUCK_DISTANCE:
 		var turn: float = deg_to_rad(_rng.randf_range(90.0, 180.0))
 		if _rng.randf() < 0.5:
 			turn = -turn
-		_me.look_by(turn, 0.0)
+		_want_yaw = wrapf(_me.rotation.y + turn, -PI, PI)
 		if _following:
 			# Walk off in the new direction for a moment, then path again.
 			_unstick_left = UNSTICK_SECONDS
@@ -408,6 +443,7 @@ func _wait_for_respawn() -> void:
 			_combat_left = 0.0
 			_target = null
 			_reset_follow()
+			_want_current()
 			print("[wander] the player is back at ", _rounded_position())
 			return
 		_release_intents()
@@ -430,6 +466,48 @@ func _ask_for_restart() -> void:
 	if bool(_main.call("anyone_alive")):
 		return
 	_main.call("restart_round")
+
+# --- Smooth turning -----------------------------------------------------------
+
+## The wanted direction becomes the way the player faces now.
+func _want_current() -> void:
+	_want_yaw = _me.rotation.y
+	_want_pitch = _me.head.rotation.x
+
+
+## Wants to look at a world position (what aim_at would face, without turning).
+func _want_point(target: Vector3) -> void:
+	var to_target: Vector3 = target - _me.head.global_position
+	var flat := Vector2(to_target.x, to_target.z)
+	if flat.length() > 0.001:
+		_want_yaw = atan2(-to_target.x, -to_target.z)
+	_want_pitch = clampf(atan2(to_target.y, flat.length()), deg_to_rad(-PITCH_LIMIT), deg_to_rad(PITCH_LIMIT))
+
+
+## Turns the player toward the wanted direction by at most the maximum rates
+## for this frame (yaw the short way round), through look_by.
+func _turn_toward_wanted(delta: float) -> void:
+	var yaw_step: float = deg_to_rad(MAX_YAW_RATE) * delta
+	var pitch_step: float = deg_to_rad(MAX_PITCH_RATE) * delta
+	var yaw_error: float = angle_difference(_me.rotation.y, _want_yaw)
+	var pitch_error: float = clampf(_want_pitch, deg_to_rad(-PITCH_LIMIT), deg_to_rad(PITCH_LIMIT)) - _me.head.rotation.x
+	_me.look_by(clampf(yaw_error, -yaw_step, yaw_step), clampf(pitch_error, -pitch_step, pitch_step))
+
+
+## True when the view is within AIM_TOLERANCE of the wanted direction.
+func _on_target() -> bool:
+	var yaw_error: float = absf(angle_difference(_me.rotation.y, _want_yaw))
+	var pitch_error: float = absf(_want_pitch - _me.head.rotation.x)
+	return yaw_error <= deg_to_rad(AIM_TOLERANCE) and pitch_error <= deg_to_rad(AIM_TOLERANCE)
+
+
+## No walking forward while the wanted heading is far from where the body faces.
+func _hold_walk() -> void:
+	_walk_held = false
+	if absf(angle_difference(_me.rotation.y, _want_yaw)) > deg_to_rad(WALK_ANGLE) and _me.move_intent.y > 0.0:
+		_walk_held = true
+		_me.move_intent = Vector2.ZERO
+		_me.wants_sprint = false
 
 # --- Follow mode --------------------------------------------------------------
 
@@ -503,7 +581,7 @@ func _tick_follow(delta: float) -> bool:
 		_standing = false
 
 	if aim_target:
-		_me.aim_at(_aim_point(_target))
+		_want_point(_aim_point(_target))
 	if _unstick_left > 0.0:
 		_unstick_left -= delta
 		_mode = "walk"
@@ -514,7 +592,7 @@ func _tick_follow(delta: float) -> bool:
 		# In the leader's way: step straight away from them.
 		_mode = "walk"
 		if not aim_target:
-			_me.aim_at(leader.global_position + Vector3(0.0, 1.0, 0.0))
+			_want_point(leader.global_position + Vector3(0.0, 1.0, 0.0))
 		_walk_world(-flat_to_leader, false)
 	elif blocking or _standing:
 		_mode = "stand"
@@ -525,12 +603,12 @@ func _tick_follow(delta: float) -> bool:
 			ahead.y = 0.0
 			if ahead.length() < 0.1:
 				ahead = flat_to_leader
-			_me.aim_at(_me.head.global_position + ahead.normalized() * 10.0)
+			_want_point(_me.head.global_position + ahead.normalized() * 10.0)
 	else:
 		_mode = "sprint" if distance > SPRINT_DISTANCE else "walk"
 		var heading: Vector3 = _next_point - _me.global_position
 		if not aim_target:
-			_me.aim_at(Vector3(_next_point.x, _me.head.global_position.y, _next_point.z))
+			_want_point(Vector3(_next_point.x, _me.head.global_position.y, _next_point.z))
 		_walk_world(heading, _mode == "sprint")
 	return true
 

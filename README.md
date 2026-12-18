@@ -6,6 +6,28 @@ grey boxes and stand-in models. This file is how to run what is here.
 
 ## Run it
 
+### Quick start
+
+    ./play.sh                      # update, prepare Godot's files if needed, play
+
+`play.sh` pulls the latest game (never discarding local changes; offline it just
+carries on), rebuilds Godot's import cache when a new `class_name` has arrived
+(without that the game opens a blank grey window), and starts the game. It needs
+Godot 4.8 or newer on `PATH`. The two-PC test: host on one PC, join and follow
+on the other:
+
+    ./play.sh -H                   # PC one
+    ./play.sh -j ADDRESS -f        # PC two (the bot follows you)
+
+`./play.sh --help` lists the rest (`-s` solo, `-p` port, `-S` seed, `-c` check
+only, `--` passes arguments straight to the game). Its log is in
+`~/.local/state/dead-ends/play.log`.
+
+### Running godot directly
+
+If you start godot yourself, run `godot --headless --path . --import` after a
+pull that adds a file with `class_name`, or the game opens a blank window.
+
     godot --path ~/Projects/deadends          # play (opens the menu)
     godot --path ~/Projects/deadends -e       # open the editor
 

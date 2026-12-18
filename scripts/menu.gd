@@ -168,6 +168,14 @@ func _emit_join() -> void:
 	join_pressed.emit(address, port)
 
 
+## Fills the address and port boxes with the given values. Game code calls
+## this (from the settings file) before showing the menu; the menu itself
+## never reads or writes any file.
+func set_join_defaults(address: String, port: int) -> void:
+	address_edit.text = address
+	port_edit.text = str(port)
+
+
 ## Shows `text` in the status line.
 func set_status(text: String) -> void:
 	status_label.text = text

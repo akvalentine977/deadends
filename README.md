@@ -18,6 +18,9 @@ everyone is dead, Enter on the host's machine starts a new round.
 One player presses **Host a game**. The others type that machine's address
 into the first box and press **Join a game**. Up to four players. The host's
 machine must accept UDP on port 24565 (the second box) from the others.
+The menu remembers the last address and port it joined successfully, and
+offers them again next time; that note is kept in the player's own settings
+folder on this PC (Godot's `user://settings.cfg`), not in the project.
 
 To try it alone on one PC, start the game twice: host in one window, join
 `127.0.0.1` in the other. The same from a shell, skipping the menu:
@@ -30,6 +33,12 @@ play by itself with the wander driver. It is a development aid for testing
 alone on two PCs, not a game feature:
 
     godot --path . -- --join=ADDRESS --driver=res://tests/dev/wander_driver.gd
+
+Add `--follow` and that second player follows you instead of wandering: it
+walks to you along the streets, stays within a few metres, and shoots barricades
+down with you (without another living player it wanders as before):
+
+    godot --path . -- --join=ADDRESS --driver=res://tests/dev/wander_driver.gd --follow
 
 `--solo` starts a game alone; `--port=N` changes the port; `--seed=N` fixes
 the map seed of a solo or hosted game (default: a random one), so the same

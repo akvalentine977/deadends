@@ -42,6 +42,15 @@ extends Node3D
 ## Scope: one level scene per session; the city inside it is rebuilt for each
 ## section. The safe room holds nothing yet, and there is no score or loot
 ## between sections (load_section is the place for them).
+## Places and bots (Net has the places): on the host, every place of the
+## game that no machine plays holds a bot when Net.bots is on: a Player with
+## the id Net.bot_id(slot) and a BotBrain child, created on every machine
+## like any player. A machine that joins has picked a place before it loads;
+## when it asks for the world, that place's bot is removed everywhere and
+## the newcomer's player is created where the bot stood, facing the same
+## way, with the bot's health (dead if it was dead). When a machine leaves,
+## a bot takes its player's place the same way. A bot's use intent works a
+## door in its reach, on the host (_handle_bot_use).
 ## The use key: every machine watches its own player's `wants_use` intent
 ## (_handle_use), shows what it would do when a safe room's door is in
 ## reach, and passes a fresh press to the door, which asks the host.
@@ -121,6 +130,10 @@ var section_state: SectionState = SectionState.PLAYING
 var _section_timer: float = 0.0
 ## Whether this machine's player held the use key last physics step.
 var _use_was_down: bool = false
+## Host: the same for each bot, by its id.
+var _bot_use_was_down: Dictionary = {}
+## More damage than any player has health: how a taken-over place is made dead.
+const LETHAL_DAMAGE: float = 1000000.0
 ## The generated city, or null in the test room.
 var city: CityBuilder
 ## Where players start in this level, one per person.
@@ -193,7 +206,10 @@ func _ready() -> void:
 	if multiplayer.is_server():
 		# The host (or a solo player) creates its own player straight away.
 		Net.ready_peers = [multiplayer.get_unique_id()]
-		_create_player_everywhere(multiplayer.get_unique_id())
+		_create_player_everywhere(multiplayer.get_unique_id(), Net.my_slot)
+		if Net.bots:
+			for slot: int in Net.free_slots():
+				_create_player_everywhere(Net.bot_id(slot), slot)
 	else:
 		# Last, so the level is fully built before any world message arrives.
 		request_world.rpc_id(1)
@@ -284,6 +300,7 @@ func _physics_process(delta: float) -> void:
 	_handle_use()
 	if not multiplayer.is_server() or city == null:
 		return
+	_handle_bot_use()
 	_section_timer -= delta
 	if section_state == SectionState.COMPLETE:
 		if _section_timer <= 0.0:
@@ -301,7 +318,7 @@ func _handle_use() -> void:
 	_use_was_down = down
 	if city == null or player == null:
 		return
-	var room: SafeRoom = _door_in_reach()
+	var room: SafeRoom = _door_in_reach(player)
 	if room == null:
 		hud.set_prompt("")
 		return
@@ -313,13 +330,27 @@ func _handle_use() -> void:
 		room.use(player)
 
 
-## The safe room whose door this machine's living player can reach while the
+## Host: a bot's fresh press of its use intent works the door in its reach,
+## under the same rules as anyone's (SafeRoom.host_use).
+func _handle_bot_use() -> void:
+	for one: Player in all_players():
+		if not one.is_bot():
+			continue
+		var fresh: bool = one.wants_use and not bool(_bot_use_was_down.get(one.peer_id, false))
+		_bot_use_was_down[one.peer_id] = one.wants_use
+		if fresh:
+			var room: SafeRoom = _door_in_reach(one)
+			if room != null:
+				room.host_use(one)
+
+
+## The safe room whose door living player `who` can reach while the
 ## section is being played, or null.
-func _door_in_reach() -> SafeRoom:
-	if city == null or player == null or not player.is_alive() or section_state != SectionState.PLAYING:
+func _door_in_reach(who: Player) -> SafeRoom:
+	if city == null or who == null or not who.is_alive() or section_state != SectionState.PLAYING:
 		return null
 	for room: SafeRoom in [city.safe_room, city.start_room]:
-		if room != null and room.in_use_range(player.global_position):
+		if room != null and room.in_use_range(who.global_position):
 			return room
 	return null
 
@@ -479,8 +510,19 @@ func request_world() -> void:
 	if not multiplayer.is_server():
 		return
 	var id: int = multiplayer.get_remote_sender_id()
-	if Net.ready_peers.has(id):
+	var slot: int = Net.slot_of(id)
+	if Net.ready_peers.has(id) or slot < 0:
 		return
+	# The bot in the newcomer's place goes first, everywhere, and leaves
+	# what the newcomer takes over: where it stood, how it faced, its health.
+	var bot: Player = players_root.get_node_or_null(str(Net.bot_id(slot))) as Player
+	var taken_over: bool = bot != null and not bot.is_queued_for_deletion()
+	var at: Vector3 = bot.position if taken_over else _free_spawn_point()
+	var facing: float = bot.rotation.y if taken_over else _start_facing()
+	var bot_health: float = bot.health.health if taken_over else 0.0
+	var bot_dead: bool = taken_over and not bot.is_alive()
+	if taken_over:
+		_remove_player_everywhere(bot.peer_id)
 	# First which section is being played: the host may have moved on since
 	# the welcome the newcomer loaded from, and then it rebuilds here.
 	if city != null:
@@ -489,7 +531,7 @@ func request_world() -> void:
 			_receive_section_complete.rpc_id(id, Net.section, Net.section_count)
 	# Then what already exists, sent to the newcomer only...
 	for one: Player in all_players():
-		_receive_player.rpc_id(id, one.peer_id, one.position)
+		_receive_player.rpc_id(id, one.peer_id, one.position, one.slot, one.rotation.y)
 		one.health.send_state_to(id)
 	spawner.send_world_to(id)
 	waves.send_state_to(id)
@@ -505,7 +547,12 @@ func request_world() -> void:
 			city.start_room.send_state_to(id)
 	# ...then the newcomer's own player, created on every machine.
 	Net.ready_peers.append(id)
-	_create_player_everywhere(id)
+	var newcomer: Player = _create_player_everywhere(id, slot, at, facing)
+	if taken_over and newcomer != null:
+		if bot_dead:
+			newcomer.health.apply_damage(LETHAL_DAMAGE)
+		elif bot_health < newcomer.health.max_health:
+			newcomer.health.apply_damage(newcomer.health.max_health - bot_health)
 	_refresh_round()
 
 
@@ -518,11 +565,28 @@ func _refresh_round() -> void:
 		spawner.enabled = anyone_alive() and section_state == SectionState.PLAYING
 
 
-## Host only: creates the player for `id` here and on every ready machine.
-func _create_player_everywhere(id: int) -> void:
-	var at: Vector3 = _free_spawn_point()
-	_create_player(id, at)
-	Net.send_ready(self, &"_receive_player", [id, at])
+## Host only: creates the player for `id`, holding place `slot`, here and on
+## every ready machine, and returns it. `at` and `facing` default to a free
+## start point and the start's facing.
+func _create_player_everywhere(id: int, slot: int, at: Vector3 = Vector3.INF, facing: float = INF) -> Player:
+	if at == Vector3.INF:
+		at = _free_spawn_point()
+	if facing == INF:
+		facing = _start_facing()
+	var one: Player = _create_player(id, at, slot, facing)
+	Net.send_ready(self, &"_receive_player", [id, at, slot, facing])
+	return one
+
+
+## The way a player faces when it starts: up the route in a city.
+func _start_facing() -> float:
+	return city.start_yaw() if city != null else 0.0
+
+
+## Host only: removes player `id` here and on every ready machine.
+func _remove_player_everywhere(id: int) -> void:
+	_remove_player(id)
+	Net.send_ready(self, &"_receive_player_left", [id])
 
 
 ## The first start point with no player standing near it.
@@ -538,31 +602,57 @@ func _free_spawn_point() -> Vector3:
 
 
 @rpc("authority", "call_remote", "reliable")
-func _receive_player(id: int, at: Vector3) -> void:
-	_create_player(id, at)
+func _receive_player(id: int, at: Vector3, slot: int, facing: float) -> void:
+	_create_player(id, at, slot, facing)
 
 
-func _create_player(id: int, at: Vector3) -> void:
-	if players_root.has_node(str(id)):
-		return
+## Creates the Player node for `id` on this machine and returns it (null if
+## it exists already). A bot (an id below zero) gets its brain on the host.
+## `facing` INF: the start's facing for this machine's own player.
+func _create_player(id: int, at: Vector3, slot: int = -1, facing: float = INF) -> Player:
+	var old: Node = players_root.get_node_or_null(str(id))
+	if old != null:
+		if not old.is_queued_for_deletion():
+			return null
+		# Removed this very frame (a place changing hands twice): make room.
+		players_root.remove_child(old)
 	var one: Player = PLAYER_SCENE.instantiate()
 	one.name = str(id)
 	one.peer_id = id
+	one.slot = slot
 	one.position = at
+	if facing != INF:
+		one.rotation.y = facing
 	players_root.add_child(one)
 	one.died.connect(_on_any_player_died)
-	if one.is_local():
+	if one.is_bot() and multiplayer.is_server():
+		var brain := BotBrain.new()
+		brain.name = "BotBrain"
+		brain.level = self
+		brain.seat = _bot_count() - 1
+		one.add_child(brain)
+	if one.is_own():
 		player = one
 		_wire_hud(one)
 		if section_state == SectionState.RUN_OVER:
 			# Joined after the run ended: the new player captured the pointer,
 			# and the message on screen is all there is, so give it back.
 			Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
-		if city != null:
+		if city != null and facing == INF:
 			# Look up the street the route takes, not at whatever is north.
 			one.rotation.y = city.start_yaw()
 	# A dead local player's message depends on whether anyone else is alive.
 	_update_death_message()
+	return one
+
+
+## How many bots are in the game.
+func _bot_count() -> int:
+	var count: int = 0
+	for one: Player in all_players():
+		if one.is_bot():
+			count += 1
+	return count
 
 
 @rpc("authority", "call_remote", "reliable")
@@ -574,15 +664,28 @@ func _remove_player(id: int) -> void:
 	var one: Node = players_root.get_node_or_null(str(id))
 	if one != null:
 		one.queue_free()
+	_bot_use_was_down.erase(id)
 	# The round may now be over, or no longer waiting on that player.
 	_refresh_round()
 	_update_death_message()
 
 
 func _on_peer_left(id: int) -> void:
-	if multiplayer.is_server():
-		_remove_player(id)
-		Net.send_ready(self, &"_receive_player_left", [id])
+	if not multiplayer.is_server():
+		return
+	var gone: Player = players_root.get_node_or_null(str(id)) as Player
+	_remove_player_everywhere(id)
+	if gone == null or not Net.bots or not Net.slots_in_play.has(gone.slot):
+		return
+	# A bot takes the place over, where the player stood and as it was.
+	var bot: Player = _create_player_everywhere(Net.bot_id(gone.slot), gone.slot, gone.position, gone.rotation.y)
+	if bot == null:
+		return
+	if not gone.is_alive():
+		bot.health.apply_damage(LETHAL_DAMAGE)
+	elif gone.health.health < bot.health.max_health:
+		bot.health.apply_damage(bot.health.max_health - gone.health.health)
+	_refresh_round()
 
 
 func _on_session_ended(_reason: String) -> void:

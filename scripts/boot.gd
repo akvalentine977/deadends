@@ -12,6 +12,12 @@ extends Control
 ##                            (default random); later sections follow from it
 ##     --sections=N           sections in a run, 1 to 9 (default 5), for --solo /
 ##                            --host; clients are told by the host
+##     --players=N            survivors in the game, 1 to 4, for --solo / --host:
+##                            the places no person plays are bots. Not given: four
+##                            places and no bots
+##     --name=NAME            who to play (Anthony, Jeff, Lynette or Jessica). With
+##                            --join: taken if the host offers it, else the first
+##                            name it does offer
 ##     --level=room           play in the old single room, not a generated city
 ##     --screenshot-overview  with --screenshot: look straight down on the map
 ##     --driver=res://x.gd    add that script as a node under the scene root;
@@ -28,7 +34,9 @@ extends Control
 ## and writes it after a join that succeeded from the menu button; with
 ## --screenshot, writes that one picture file; quits the program when Quit is
 ## pressed.
-## Scope: no settings screen, no player name.
+## From the menu, a game has the player count and the name chosen there, and
+## a joiner is asked which of the host's free names to play.
+## Scope: no settings screen; the count and name are not remembered.
 
 const LEVEL_SCENE_PATH: String = "res://scenes/main.tscn"
 
@@ -57,9 +65,18 @@ func _ready() -> void:
 	# defaults when nothing usable was saved.
 	var saved_join: Dictionary = Settings.load_join()
 	menu.set_join_defaults(str(saved_join["address"]), int(saved_join["port"]))
-	menu.solo_pressed.connect(_on_solo_pressed)
-	menu.host_pressed.connect(_on_host_pressed)
+	menu.solo_pressed.connect(func() -> void:
+		_use_menu_party()
+		_on_solo_pressed())
+	menu.host_pressed.connect(func(port: int) -> void:
+		_use_menu_party()
+		_on_host_pressed(port))
 	menu.join_pressed.connect(_on_menu_join_pressed)
+	menu.slot_chosen.connect(func(slot: int) -> void:
+		menu.set_status("Joining as %s ..." % Net.slot_name(slot))
+		Net.choose_slot(slot))
+	menu.choice_cancelled.connect(func() -> void: Net.leave())
+	Net.slot_choice_needed.connect(_on_slot_choice_needed)
 	menu.quit_pressed.connect(func() -> void: get_tree().quit())
 	menu.set_status(Net.last_end_reason)
 
@@ -70,6 +87,19 @@ func _ready() -> void:
 		Net.launch_arguments_used = true
 		# Deferred: a scene cannot be changed while this one is still loading.
 		_apply_launch_arguments.call_deferred()
+
+
+## The menu's player count and name become the next game's.
+func _use_menu_party() -> void:
+	Net.next_party_size = menu.player_count()
+	Net.wanted_slot = menu.chosen_slot()
+
+
+## The host offers these names: let the player pick.
+func _on_slot_choice_needed(offered: PackedInt32Array) -> void:
+	menu.set_busy(false)
+	menu.set_status("")
+	menu.show_slot_choice(offered)
 
 
 func _on_solo_pressed() -> void:
@@ -89,6 +119,8 @@ func _on_menu_join_pressed(address: String, port: int) -> void:
 	_join_from_menu = true
 	_menu_join_address = address
 	_menu_join_port = port
+	# The player is asked who to play.
+	Net.auto_slot = false
 	_on_join_pressed(address, port)
 
 
@@ -113,6 +145,7 @@ func _on_session_ended(reason: String) -> void:
 	# The join failed (or the session ended): nothing is saved, and the next
 	# join starts fresh.
 	_join_from_menu = false
+	menu.hide_slot_choice()
 	menu.set_busy(false)
 	menu.set_status(reason)
 
@@ -121,13 +154,14 @@ func _on_session_ended(reason: String) -> void:
 ## plain options, touching nothing: "action" ("solo", "host", "join" or ""),
 ## "address", "port", "seed" (0 = none given), "sections" (0 = none given or
 ## not a whole number, else clamped to 1..9 by Sections.parse_count),
-## "sections_text" (what followed --sections=, for the warning), "level" (-1 =
+## "sections_text" (what followed --sections=, for the warning), "players" (0 =
+## none given, else clamped to 1..4), "name" (what followed --name=), "level" (-1 =
 ## none given, else a Net.Level), "bench", "rifle", "overview", "drivers"
 ## (paths, in order), "screenshot_path" and "screenshot_seconds". A later
 ## argument wins.
 static func parse_launch_arguments(arguments: PackedStringArray) -> Dictionary:
 	var options: Dictionary = {
-		"action": "", "address": "", "port": Net.DEFAULT_PORT, "seed": 0, "sections": 0, "sections_text": "", "level": -1,
+		"action": "", "address": "", "port": Net.DEFAULT_PORT, "seed": 0, "sections": 0, "sections_text": "", "players": 0, "name": "", "level": -1,
 		"bench": false, "rifle": false, "overview": false, "drivers": [] as Array[String],
 		"screenshot_path": "", "screenshot_seconds": 4.0,
 	}
@@ -146,6 +180,11 @@ static func parse_launch_arguments(arguments: PackedStringArray) -> Dictionary:
 		elif argument.begins_with("--sections="):
 			options["sections_text"] = argument.trim_prefix("--sections=")
 			options["sections"] = Sections.parse_count(options["sections_text"])
+		elif argument.begins_with("--players="):
+			var players_text: String = argument.trim_prefix("--players=").strip_edges()
+			options["players"] = clampi(players_text.to_int(), 1, Net.MAX_PLAYERS) if players_text.is_valid_int() else 0
+		elif argument.begins_with("--name="):
+			options["name"] = argument.trim_prefix("--name=")
 		elif argument == "--level=room":
 			options["level"] = Net.Level.ROOM
 		elif argument == "--level=city":
@@ -187,6 +226,14 @@ func _apply_launch_arguments() -> void:
 		push_warning("--sections=%s is not a whole number; using %d" % [sections_text, Sections.DEFAULT_COUNT])
 	if options["level"] != -1:
 		Net.next_level = options["level"]
+	if action != "":
+		# A game started by arguments: its own count and name, and no asking.
+		Net.next_party_size = options["players"]
+		Net.auto_slot = true
+		var wanted: int = Net.slot_named(options["name"])
+		if options["name"] != "" and wanted < 0:
+			push_warning("--name=%s is not one of %s; using the first free name" % [options["name"], ", ".join(Net.SLOT_NAMES)])
+		Net.wanted_slot = maxi(wanted, 0)
 	if options["rifle"]:
 		Player.gun_model_path = Player.RIFLE_MODEL_PATH
 	for driver_path: String in options["drivers"]:

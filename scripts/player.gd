@@ -17,6 +17,12 @@ extends CharacterBody3D
 ## the network messages above. On its owner's machine, with a window, it adds
 ## the gun model (PISTOL_MODEL_PATH, or the rifle with `--gun-model=rifle`) to
 ## the camera (nothing headless).
+## Bots: a player no person owns has an id below zero (Net.bot_id). The host
+## moves it, through the same intent variables, from a BotBrain child node
+## (scripts/bot_brain.gd); every other machine has a remote copy of it. A bot's
+## spare rounds never run out.
+## Names: `slot` is the place in the game this player holds (Net.SLOT_NAMES);
+## the other machines show the name over its head.
 ## Scope: one weapon, no crouch, no inventory yet.
 
 ## Emitted once when health reaches zero.
@@ -56,6 +62,9 @@ const SNAP_DISTANCE: float = 4.0
 ## Network id of the machine this player belongs to. 1 is the host, and the
 ## only id there is when playing alone. Set before the node enters the scene.
 var peer_id: int = 1
+## The place in the game this player holds (its name is Net.slot_name(slot)),
+## or -1 when it has none (some tests). Set before the node enters the scene.
+var slot: int = -1
 
 ## False: ignore keyboard and mouse and use the intent variables as set.
 var reads_input: bool = true
@@ -70,6 +79,12 @@ var wants_reload: bool = false
 ## True while the use key is held (the level acts on a fresh press: a door).
 var wants_use: bool = false
 
+## A weapon reserve that never runs out (see WeaponData.starting_reserve).
+const ENDLESS: int = -1
+## The name over a remote copy's head: how high above its feet, and its size.
+const NAME_HEIGHT: float = 2.1
+const NAME_FONT_SIZE: int = 48
+const NAME_PIXEL_SIZE: float = 0.005
 ## Seconds an early trigger press stays wanted while the gun cannot fire yet.
 const FIRE_BUFFER: float = 0.15
 
@@ -98,7 +113,7 @@ func _ready() -> void:
 	health.revived.connect(_on_health_revived)
 	_net_position = position
 	_net_yaw = rotation.y
-	if is_local():
+	if is_own():
 		camera.make_current()
 		if reads_input and not _is_headless():
 			Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
@@ -107,11 +122,33 @@ func _ready() -> void:
 		reads_input = false
 		camera.current = false
 		_add_body_model()
+	if is_bot():
+		weapon.in_reserve = ENDLESS
 
 
-## True on the machine this player belongs to.
+## True on the machine that moves this player: its owner's, or the host's
+## for a bot.
 func is_local() -> bool:
+	if is_bot():
+		return multiplayer.is_server()
 	return peer_id == multiplayer.get_unique_id()
+
+
+## True for the player of the person at this machine: the one whose eyes the
+## screen shows. Never a bot.
+func is_own() -> bool:
+	return not is_bot() and peer_id == multiplayer.get_unique_id()
+
+
+## The name of the place this player holds, or "" when it has none.
+func display_name() -> String:
+	return Net.slot_name(slot)
+
+
+## True for a player no person owns: the host moves it (scripts/bot_brain.gd).
+## Bots have ids below zero, which no machine's network id ever is.
+func is_bot() -> bool:
+	return peer_id < 0
 
 
 func is_alive() -> bool:
@@ -274,6 +311,8 @@ func _respawn_here(at: Vector3) -> void:
 	_net_position = at
 	if is_local():
 		weapon.refill()
+		if is_bot():
+			weapon.in_reserve = ENDLESS
 		_trigger_was_down = false
 		if reads_input and not _is_headless():
 			Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
@@ -366,6 +405,16 @@ func _add_body_model() -> void:
 	visor.mesh = visor_box
 	visor.position = Vector3(0.0, 0.65, -0.32)
 	_body_model.add_child(visor)
+	if display_name() != "":
+		# The name, always facing whoever looks, and not hidden by the body.
+		var label := Label3D.new()
+		label.name = "NameLabel"
+		label.text = display_name()
+		label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+		label.font_size = NAME_FONT_SIZE
+		label.pixel_size = NAME_PIXEL_SIZE
+		label.position = Vector3(0.0, NAME_HEIGHT, 0.0)
+		add_child(label)
 
 
 ## Draws a thin bright streak along a shot for a moment. Skipped headless.

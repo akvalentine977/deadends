@@ -74,9 +74,22 @@ same run, section after section, on every machine. The old test room
 
 ## Play together
 
+The menu's first two boxes say how many **survivors** the game has (1 to 4)
+and who you are: Anthony, Jeff, Lynette or Jessica (placeholder names). Both
+apply to **Play alone** and **Host a game**. Every place no person plays is
+played by a **bot**, which follows the nearest person, shoots zombies and
+barricades, goes into the safe room and closes its door once everyone is
+in; a bot's spare rounds never run out. The names are shown over the other
+players' heads.
+
 One player presses **Host a game**. The others type that machine's address
-into the first box and press **Join a game**. Up to four players. The host's
-machine must accept UDP on port 24565 (the second box) from the others.
+into the address box and press **Join a game**, and are then asked who to
+play, from the names no person is playing. A joiner **takes that bot over**:
+it appears where the bot stood, facing the same way, with the bot's health
+(dead, if the bot was dead). When a player leaves, a bot takes the place
+back the same way. With every place played by a person, a further joiner is
+told the game is full; so a game of 1 survivor cannot be joined. The host's
+machine must accept UDP on port 24565 (the port box) from the others.
 The menu remembers the last address and port it joined successfully, and
 offers them again next time; that note is kept in the player's own settings
 folder on this PC (Godot's `user://settings.cfg`), not in the project.
@@ -84,8 +97,13 @@ folder on this PC (Godot's `user://settings.cfg`), not in the project.
 To try it alone on one PC, start the game twice: host in one window, join
 `127.0.0.1` in the other. The same from a shell, skipping the menu:
 
-    godot --path . -- --host
-    godot --path . -- --join=127.0.0.1
+    godot --path . -- --host --players=4 --name=Jeff
+    godot --path . -- --join=127.0.0.1 --name=Lynette
+
+`--players=N` is the menu's survivor count; without it a game started from
+the shell has four places and NO bots (the tests rely on that). `--name=`
+is who to play; a joiner given a name that is taken, or none, gets the
+first free one without being asked.
 
 To test a two-PC game alone, start the second PC with a window and let it
 play by itself with the wander driver. It is a development aid for testing
@@ -200,6 +218,15 @@ stand from the moment its own player exists:
 
     godot --headless --path . -- --host --port=24691 --driver=res://tests/net/safe_room_driver.gd
 
+A ninth (about 15 s) is about the places in a game. The host plays a game of
+three as Lynette, so Anthony and Jeff are bots; one client joins as Jeff and
+must stand where the bot stood, facing as it faced, with its health; a second
+asks for Jeff too and must get Anthony; a third must be told the game is
+full; and when Jeff's machine leaves, a bot must take the place as it stood,
+on the host and on the client that stayed:
+
+    godot --headless --path . -- --host --port=24711 --driver=res://tests/net/slots_driver.gd
+
 A picture of the running game, for checking layout without playing. Leave out
 `--solo` for a picture of the menu; add `--screenshot-overview` to look
 straight down on the whole map, north at the top:
@@ -221,6 +248,14 @@ take it off-screen instead, with nothing appearing on the desktop:
 
 ## Conventions the code already depends on
 
+- A game has places ("slots", `Net.SLOT_NAMES`), and a Player holds one
+  (`Player.slot`). A bot is a Player whose id is below zero
+  (`Net.bot_id(slot)`), moved on the host by its `BotBrain` child
+  (`scripts/bot_brain.gd`) through the same intent variables a person's
+  input sets. Ask `is_own()` for "the player this screen shows",
+  `is_local()` for "this machine moves it" (true for bots on the host) and
+  `is_bot()` for "no person". A person's player is still named after its
+  machine's network id.
 - Physics layers: 1 world, 2 players, 3 zombies, 4 barricades. Barricades
   (`scripts/barricade.gd`, breakable, shot down) are deliberately NOT on layer 1:
   the navmesh bake reads only layer 1 and zombie masks leave out layer 4, so

@@ -13,10 +13,12 @@ extends CharacterBody3D
 ## only glides toward the last position received. A client sends to the host,
 ## which passes it on to the others.
 ## Side effects: moves its own body, captures the mouse pointer while playing,
-## adds short-lived tracer meshes to the scene when anyone shoots, and sends
-## the network messages above. On its owner's machine, with a window, it adds
-## the gun model (PISTOL_MODEL_PATH, or the rifle with `--gun-model=rifle`) to
-## the camera (nothing headless).
+## sends the network messages above (no tracer lines: the operator wants only
+## the muzzle flash). On its owner's machine, with a window, it adds
+## the gun (a GunView holding PISTOL_MODEL_PATH, or the rifle with
+## `--gun-model=rifle`) to the camera, with its muzzle flash and shell (nothing
+## headless). On the other machines a shot shows only a brief light at the
+## copy's weapon.
 ## Scope: one weapon, no crouch, no inventory yet.
 
 ## Emitted once when health reaches zero.
@@ -31,6 +33,8 @@ const RIFLE_MODEL_PATH: String = "res://scenes/models/rifle_model.tscn"
 ## Where the rifle is held, in the camera's space: lower and further right
 ## than the pistol, so its stock stays out of the middle of the view.
 const RIFLE_HELD_AT: Vector3 = Vector3(0.3, -0.3, -0.55)
+## Where the pistol is held, in the camera's space.
+const PISTOL_HELD_AT: Vector3 = Vector3(0.22, -0.28, -0.45)
 
 ## The wrapper scene held in the hand. Set once at start-up by scripts/boot.gd
 ## (`--gun-model=rifle`); the pistol otherwise.
@@ -70,6 +74,10 @@ var wants_reload: bool = false
 ## True while the use key is held (the level acts on a fresh press: a door).
 var wants_use: bool = false
 
+## Where, in the head's space, the brief light of another player's shot is
+## placed: low and to the right of the eye, a little ahead.
+const REMOTE_FLASH_AT: Vector3 = Vector3(0.2, -0.15, -0.5)
+
 ## Seconds an early trigger press stays wanted while the gun cannot fire yet.
 const FIRE_BUFFER: float = 0.15
 
@@ -83,6 +91,10 @@ var _net_yaw: float = 0.0
 var _net_pitch: float = 0.0
 ## Remote copies only: the capsule other players see.
 var _body_model: MeshInstance3D = null
+## Owner with a window: the holder of the gun in front of the camera.
+var _gun_view: GunView = null
+## Remote copies: the light shown when this player's shot arrives (made once).
+var _remote_flash: MuzzleFlash = null
 
 @onready var head: Node3D = $Head
 @onready var camera: Camera3D = $Head/Camera3D
@@ -275,14 +287,15 @@ func _respawn_here(at: Vector3) -> void:
 	if is_local():
 		weapon.refill()
 		_trigger_was_down = false
+		if _gun_view != null:
+			_gun_view.equip()
 		if reads_input and not _is_headless():
 			Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 
 
-# --- Network: shots, so others see a tracer -------------------------------
+# --- Network: shots, so others see the flash ------------------------------
 
-func _on_shot_fired(from: Vector3, to: Vector3, _hit: Object) -> void:
-	_draw_tracer(from, to)
+func _on_shot_fired(_from: Vector3, to: Vector3, _hit: Object) -> void:
 	if not is_local():
 		return
 	if multiplayer.is_server():
@@ -295,14 +308,14 @@ func _on_shot_fired(from: Vector3, to: Vector3, _hit: Object) -> void:
 func _submit_shot(to: Vector3) -> void:
 	if not multiplayer.is_server() or multiplayer.get_remote_sender_id() != peer_id:
 		return
-	_draw_tracer(weapon.global_position, to)
+	_flash_remote()
 	Net.send_ready(self, &"_receive_shot", [to], [peer_id])
 
 
 @rpc("authority", "call_remote", "unreliable")
 func _receive_shot(to: Vector3) -> void:
 	if not is_local():
-		_draw_tracer(weapon.global_position, to)
+		_flash_remote()
 
 
 # --- Death -----------------------------------------------------------------
@@ -328,7 +341,7 @@ func _is_headless() -> bool:
 	return DisplayServer.get_name() == "headless"
 
 
-## The gun model, low in the lower right of the view with its grip held
+## The gun in a GunView, low in the lower right of the view with its grip held
 ## there. Called only with a window.
 func _add_gun_model() -> void:
 	var scene: PackedScene = load(gun_model_path) as PackedScene
@@ -336,11 +349,14 @@ func _add_gun_model() -> void:
 		return
 	var gun: Node3D = scene.instantiate() as Node3D
 	gun.name = "GunModel"
-	gun.position = RIFLE_HELD_AT if gun_model_path == RIFLE_MODEL_PATH else Vector3(0.22, -0.28, -0.45)
-	camera.add_child(gun)
 	# The gun is a held prop: it must not throw a shadow on the world.
 	for node: Node in gun.find_children("*", "GeometryInstance3D", true, false):
 		(node as GeometryInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_gun_view = GunView.new()
+	_gun_view.name = "GunView"
+	camera.add_child(_gun_view)
+	var held_at: Vector3 = RIFLE_HELD_AT if gun_model_path == RIFLE_MODEL_PATH else PISTOL_HELD_AT
+	_gun_view.setup(self, weapon, gun, held_at)
 
 
 ## A blue capsule with a dark visor showing which way it faces: what the other
@@ -368,24 +384,14 @@ func _add_body_model() -> void:
 	_body_model.add_child(visor)
 
 
-## Draws a thin bright streak along a shot for a moment. Skipped headless.
-func _draw_tracer(from: Vector3, to: Vector3) -> void:
+## Another player's shot arrived: a brief light at this copy's weapon, so the
+## shot shows even though the copy has no gun model. Skipped headless.
+func _flash_remote() -> void:
 	if _is_headless() or not is_inside_tree():
 		return
-	var start: Vector3 = from + (-head.global_transform.basis.y * 0.15) + (head.global_transform.basis.x * 0.2)
-	var length: float = start.distance_to(to)
-	if length < 0.5:
-		return
-	var box := BoxMesh.new()
-	box.size = Vector3(0.015, 0.015, length)
-	var material := StandardMaterial3D.new()
-	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	material.albedo_color = Color(1.0, 0.9, 0.5)
-	box.material = material
-	var tracer := MeshInstance3D.new()
-	tracer.mesh = box
-	tracer.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	get_tree().current_scene.add_child(tracer)
-	var up: Vector3 = Vector3.UP if absf((to - start).normalized().y) < 0.99 else Vector3.RIGHT
-	tracer.look_at_from_position((start + to) * 0.5, to, up)
-	get_tree().create_timer(0.05, false).timeout.connect(tracer.queue_free)
+	if _remote_flash == null:
+		_remote_flash = MuzzleFlash.new()
+		_remote_flash.light_only = true
+		_remote_flash.position = REMOTE_FLASH_AT
+		weapon.add_child(_remote_flash)
+	_remote_flash.flash()

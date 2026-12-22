@@ -13,15 +13,16 @@ extends RefCounted
 ## Scope: the gun a player starts with, chosen by the launch argument
 ## --weapon=NAME. No picking up or swapping guns yet. All static.
 
-enum Kind { PISTOL, SHOTGUN, RIFLE }
+enum Kind { PISTOL, SHOTGUN, RIFLE, SNIPER }
 
 ## What --weapon= accepts for each kind, in Kind order.
-const NAMES: Array[String] = ["pistol", "shotgun", "rifle"]
+const NAMES: Array[String] = ["pistol", "shotgun", "rifle", "sniper"]
 ## The data file of each kind, in Kind order.
 const DATA_PATHS: Array[String] = [
 	"res://data/weapons/pistol.tres",
 	"res://data/weapons/shotgun.tres",
 	"res://data/weapons/assault_rifle.tres",
+	"res://data/weapons/sniper_rifle.tres",
 ]
 
 

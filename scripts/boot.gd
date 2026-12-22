@@ -18,8 +18,8 @@ extends Control
 ##     --name=NAME            who to play (Anthony, Jeff, Lynette or Jessica). With
 ##                            --join: taken if the host offers it, else the first
 ##                            name it does offer
-##     --weapon=NAME          the gun to start with: pistol (default), shotgun or
-##                            rifle (the assault rifle). Launch argument only
+##     --weapon=NAME          the gun to start with: pistol (default), shotgun,
+##                            rifle (the assault rifle) or sniper. Launch argument only
 ##     --level=room           play in the old single room, not a generated city
 ##     --screenshot-overview  with --screenshot: look straight down on the map
 ##     --driver=res://x.gd    add that script as a node under the scene root;

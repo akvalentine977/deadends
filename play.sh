@@ -94,7 +94,7 @@ Starting the game (each becomes a game argument):
   -P, --players N   Survivors in the game, 1-4, with -s or -H; bots play the
                     places no person does          (--players=N)
   -a, --as NAME     Who to play: Anthony, Jeff, Lynette or Jessica (--name=NAME)
-  -w, --weapon NAME Gun to start with: pistol, shotgun or rifle (--weapon=NAME)
+  -w, --weapon NAME Gun to start with: pistol, shotgun, rifle or sniper (--weapon=NAME)
   -b, --bot         Let a test bot play this copy    (--driver=res://tests/dev/wander_driver.gd)
   -f, --follow      Bot that follows the other player (the bot, plus --follow)
 
@@ -163,8 +163,8 @@ while (( $# )); do
                       GAME_ARGS+=("--players=$2"); shift ;;
         -a|--as)      need_value "$@"; GAME_ARGS+=("--name=$2"); shift ;;
         -w|--weapon)  need_value "$@"
-                      [[ "$2" =~ ^(pistol|shotgun|rifle)$ ]] \
-                          || { warn "--weapon needs pistol, shotgun or rifle, not '$2'."; exit 2; }
+                      [[ "$2" =~ ^(pistol|shotgun|rifle|sniper)$ ]] \
+                          || { warn "--weapon needs pistol, shotgun, rifle or sniper, not '$2'."; exit 2; }
                       GAME_ARGS+=("--weapon=$2"); shift ;;
         -b|--bot)     BOT=1 ;;
         -f|--follow)  BOT=1; FOLLOW=1 ;;

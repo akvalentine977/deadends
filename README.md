@@ -101,13 +101,15 @@ To try it alone on one PC, start the game twice: host in one window, join
     godot --path . -- --host --players=4 --name=Jeff
     godot --path . -- --join=127.0.0.1 --name=Lynette
 
-`--weapon=shotgun` or `--weapon=rifle` (the assault rifle) starts you with
-that gun in place of the pistol; it is a launch argument only, each player
+`--weapon=shotgun`, `--weapon=rifle` (the assault rifle) or `--weapon=sniper`
+starts you with that gun in place of the pistol; it is a launch argument only, each player
 gives their own, and it works with `--solo`, `--host`, `--join` and with
 the menu. Shotgun: a pump gun, 8 pellets of 13, 6 shells and 36 spare, one shot per
 0.9 s, 30 m, loaded one shell at a time (the reload can be broken off by
 firing). Assault rifle: 26 a round, automatic at ten a second, 30 rounds and
-150 spare. Bots carry the pistol.
+150 spare. Sniper rifle: 150 a round (one kills a zombie), no spread, 300 m,
+one shot per 1.2 s, 5 rounds and 30 spare; no scope yet, and it shows the
+rifle model, as the assault rifle does. Bots carry the pistol.
 
 `--players=N` is the menu's survivor count; without it a game started from
 the shell has four places and NO bots (the tests rely on that). `--name=`

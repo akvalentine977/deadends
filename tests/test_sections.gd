@@ -95,6 +95,23 @@ func _check_seeds() -> void:
 	for k in Sections.MAX_COUNT:
 		seen[Sections.section_seed(SEED, k)] = true
 	check(seen.size() == Sections.MAX_COUNT, "the %d sections of one run have %d different seeds, got %d" % [Sections.MAX_COUNT, Sections.MAX_COUNT, seen.size()])
+	# Run seeds whose section k would mix to the run seed itself and so repeat
+	# section 1's map, one for each k from 1 to 8, worked out outside the game:
+	# s = (k * 1000003 * 48271 + 1) / (1 - 48271) modulo M.
+	var fixed_points: Array[int] = [415505920, 651587735, 887669550, 1123751365, 1359833180, 1595914995, 1831996810, 2068078625]
+	var repeats: int = 0
+	var first_repeat: String = ""
+	for index: int in fixed_points.size():
+		var run_seed: int = fixed_points[index]
+		var of_run: Dictionary[int, bool] = {}
+		for k in Sections.MAX_COUNT:
+			of_run[Sections.section_seed(run_seed, k)] = true
+		if of_run.size() != Sections.MAX_COUNT or Sections.section_seed(run_seed, index + 1) == run_seed:
+			repeats += 1
+			if first_repeat == "":
+				first_repeat = "run seed %d, section %d" % [run_seed, index + 2]
+	check(repeats == 0, "no later section repeats the first section's seed, even for the %d run seeds built to: %d repeat, first %s" % [fixed_points.size(), repeats, first_repeat])
+	check(Sections.section_seed(415505920, 1) == 509980409, "section 2 of run 415505920 takes the spare seed 509980409, got %d" % Sections.section_seed(415505920, 1))
 	var out_of_range: int = 0
 	for run_seed: int in [-5, -2147483647, 0, 1, 2147483647]:
 		for k in range(1, Sections.MAX_COUNT):

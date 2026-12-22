@@ -45,16 +45,36 @@ const SECTION_STEP: int = 1000003
 const SEED_MULTIPLIER: int = 48271
 
 
+## A section number no run uses (runs have at most MAX_COUNT sections), whose
+## mixed seed stands in when a later section's own would equal the run seed.
+const SPARE_SECTION: int = SEED_MODULUS - 1
+
+
 ## The map seed of section `section` (0 = the first) of the run whose first
 ## seed is `run_seed`. Section 0 is `run_seed` unchanged, so a run started
 ## with --seed=N begins on the map --seed=N always gave. Later sections are
-## ((run_seed mod M) + section * SECTION_STEP) * SEED_MULTIPLIER mod M, plus 1
-## so the result is never 0 ("no seed yet" elsewhere). Two sections of one
-## run always get different seeds: the multiplier is invertible modulo the
-## prime M, and section * SECTION_STEP differs for sections below M.
+## mixed (see _mixed). Two sections of one run always get different seeds,
+## for sections 0 to SPARE_SECTION - 1:
+##   - Two later sections differ, because _mixed is one-to-one in the section.
+##   - A later section could mix to the run seed itself and so repeat section
+##     0's map (it does for one run seed in about two thousand million for
+##     each section number; 415505920 is section 1's). That section takes
+##     SPARE_SECTION's mixed seed instead, which differs from every other later
+##     section's and, being different from the colliding one, from the run seed.
 static func section_seed(run_seed: int, section: int) -> int:
 	if section <= 0:
 		return run_seed
+	var mixed: int = _mixed(run_seed, section)
+	if mixed == run_seed:
+		return _mixed(run_seed, SPARE_SECTION)
+	return mixed
+
+
+## ((run_seed mod M) + section * SECTION_STEP) * SEED_MULTIPLIER mod M, plus 1
+## so the result is never 0 ("no seed yet" elsewhere); always 1 to M.
+## One-to-one in `section` for sections below M: section * SECTION_STEP
+## differs modulo the prime M, and the multiplier is invertible modulo M.
+static func _mixed(run_seed: int, section: int) -> int:
 	var base: int = posmod(run_seed, SEED_MODULUS)
 	var stepped: int = (base + (section % SEED_MODULUS) * SECTION_STEP) % SEED_MODULUS
 	return (stepped * SEED_MULTIPLIER) % SEED_MODULUS + 1

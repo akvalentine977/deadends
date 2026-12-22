@@ -477,6 +477,10 @@ func _create_player(id: int, at: Vector3) -> void:
 	if one.is_local():
 		player = one
 		_wire_hud(one)
+		if section_state == SectionState.RUN_OVER:
+			# Joined after the run ended: the new player captured the pointer,
+			# and the message on screen is all there is, so give it back.
+			Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 		if city != null:
 			# Look up the street the route takes, not at whatever is north.
 			one.rotation.y = city.start_yaw()

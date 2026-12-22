@@ -9,19 +9,24 @@ extends Node3D
 ## host then applies it), and emits signals. It reads no input itself: the
 ## owner (player or bot) calls try_fire() and start_reload(), so the same code
 ## serves both. Ammunition is counted on the shooter's own machine only.
-## Scope: no recoil, no projectile weapons, no sound yet.
+## Scope: no recoil here (the owner's view does that, scripts/gun_view.gd), no
+## projectile weapons, no sound yet.
 
 ## Physics layers a shot can hit: world (layer 1), zombies (layer 3) and
 ## barricades (layer 4), as a bit mask: 0b1101. Players (layer 2) are not hit.
 const HIT_MASK: int = 0b1101
 
 ## Emitted for every pellet: where it started, where it ended, and what it hit
-## (null for a miss). Used for tracers and tests.
+## (null for a miss). Used for the shot's network message and tests.
 signal shot_fired(from: Vector3, to: Vector3, hit: Object)
 ## Emitted when the magazine or reserve count changes.
 signal ammo_changed(in_magazine: int, in_reserve: int)
 signal reload_started(duration: float)
 signal reload_finished
+## Emitted when the trigger is pulled on an empty magazine and no reload can
+## start (nothing in reserve): the "click" of an empty gun. At most once per
+## fire interval, so a trigger held or buffered for a moment is not a burst.
+signal dry_fired
 
 @export var data: WeaponData
 
@@ -67,12 +72,16 @@ func can_fire() -> bool:
 
 
 ## Fires one shot if allowed. Returns true if a shot went off. With an empty
-## magazine it starts a reload instead and returns false.
+## magazine it starts a reload instead and returns false; if no reload can start
+## (reserve empty) it emits dry_fired and returns false.
 func try_fire() -> bool:
 	if data == null or is_reloading or _cooldown > 0.0:
 		return false
 	if in_magazine <= 0:
-		start_reload()
+		if not start_reload():
+			dry_fired.emit()
+			# Pace the click like a shot, so a held trigger is not one click per frame.
+			_cooldown = data.fire_interval
 		return false
 	in_magazine -= 1
 	_cooldown = data.fire_interval

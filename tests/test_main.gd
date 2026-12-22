@@ -62,18 +62,22 @@ func run() -> void:
 	check(player.is_alive() and is_equal_approx(player.health.health, 100.0),
 		"player is unhurt before the shooting check, health=%.0f" % player.health.health)
 
-	# Kill one with the pistol while they walk in: always the nearest that can
-	# be seen. A zombie can appear anywhere round the room, a crate may stand
-	# in the way, and another zombie may step into the line, so the target is
-	# chosen again for every shot and fire is held while none is in view.
+	# Kill one with the pistol while they walk in. A zombie can appear anywhere
+	# round the room, a crate may stand in the way, and another zombie may step
+	# into the line. So: the target is the nearest zombie in view, it is kept
+	# for as long as it stays alive and in view (three hits on one zombie kill
+	# it; spreading them over several might kill none), and fire is held while
+	# none is in view.
 	check(spawner.alive_count() >= 1, "there is a zombie to shoot")
 	var data: WeaponData = player.weapon.data
 	var saved_spread: float = data.spread_degrees
 	data.spread_degrees = 0.0
 	var shots: int = 0
 	var blocked: int = 0
+	var zombie: Zombie = null
 	while spawner.kills == 0 and shots < data.magazine_size and blocked < LINE_WAIT_FRAMES:
-		var zombie: Zombie = _nearest_in_view(main, player)
+		if not _in_view(main, player, zombie):
+			zombie = _nearest_in_view(main, player)
 		if zombie == null:
 			blocked += 1
 			await physics_frames(1)
@@ -195,11 +199,17 @@ func _nearest_in_view(main: Node3D, player: Player) -> Zombie:
 	var from: Vector3 = player.weapon.global_position
 	for node: Node in main.get_tree().get_nodes_in_group("zombies"):
 		var one := node as Zombie
-		if one == null or not one.is_alive() or one.is_queued_for_deletion():
+		if best != null and one != null and one.global_position.distance_to(from) >= best.global_position.distance_to(from):
 			continue
-		if best != null and one.global_position.distance_to(from) >= best.global_position.distance_to(from):
-			continue
-		var query := PhysicsRayQueryParameters3D.create(from, one.global_position + Vector3(0.0, AIM_HEIGHT, 0.0), 1)
-		if main.get_world_3d().direct_space_state.intersect_ray(query).is_empty():
+		if _in_view(main, player, one):
 			best = one
 	return best
+
+
+## True when `zombie` is alive and nothing of the world is between the
+## player's gun and its chest.
+func _in_view(main: Node3D, player: Player, zombie: Zombie) -> bool:
+	if zombie == null or not is_instance_valid(zombie) or not zombie.is_alive() or zombie.is_queued_for_deletion():
+		return false
+	var query := PhysicsRayQueryParameters3D.create(player.weapon.global_position, zombie.global_position + Vector3(0.0, AIM_HEIGHT, 0.0), 1)
+	return main.get_world_3d().direct_space_state.intersect_ray(query).is_empty()

@@ -9,6 +9,15 @@ extends Node3D
 ## host then applies it), and emits signals. It reads no input itself: the
 ## owner (player or bot) calls try_fire() and start_reload(), so the same code
 ## serves both. Ammunition is counted on the shooter's own machine only.
+## Reloading: a whole-magazine reload (the pistol) takes WeaponData.reload_time
+## and fills the magazine at its end. With WeaponData.reload_one_at_a_time (a
+## shotgun's tube) it loads ONE round every reload_time until the magazine is
+## full or the reserve is empty; if it began with an empty magazine, the first
+## round is followed by a chamber step (chamber_time) in which nothing fires.
+## Pulling the trigger during such a reload, with at least one round loaded and
+## not in the chamber step, CANCELS it and fires at once (when the cooldown
+## allows). reload_started and reload_finished come once each per reload, in
+## every case (the HUD's "Reloading" text relies on that pair).
 ## Scope: no recoil here (the owner's view does that, scripts/gun_view.gd), no
 ## projectile weapons, no sound yet.
 
@@ -21,8 +30,21 @@ const HIT_MASK: int = 0b1101
 signal shot_fired(from: Vector3, to: Vector3, hit: Object)
 ## Emitted when the magazine or reserve count changes.
 signal ammo_changed(in_magazine: int, in_reserve: int)
+## `duration` is the whole reload for a magazine swap, and the seconds one
+## round takes for a one-at-a-time reload.
 signal reload_started(duration: float)
 signal reload_finished
+## One-at-a-time reload only: the next round's loading begins (the first one
+## right after reload_started, later ones when the previous round, and the
+## chamber step if any, is done). It lands `duration` seconds later: round_loaded.
+signal round_loading(duration: float)
+## One-at-a-time reload only: a round went into the magazine (in_magazine and
+## ammo_changed are already updated). Emitted before reload_finished when it was
+## the last one.
+signal round_loaded(in_magazine: int)
+## One-at-a-time reload that began with an empty magazine: the pump that
+## chambers the first round begins, and takes `duration` seconds.
+signal chambering(duration: float)
 ## Emitted when the trigger is pulled on an empty magazine and no reload can
 ## start (nothing in reserve): the "click" of an empty gun. At most once per
 ## fire interval, so a trigger held or buffered for a moment is not a burst.
@@ -36,8 +58,13 @@ var is_reloading: bool = false
 
 ## Seconds until the next shot is allowed.
 var _cooldown: float = 0.0
-## Seconds of reload left.
+## Seconds left in the current reload step (a whole reload, one round, or the
+## chamber step).
 var _reload_left: float = 0.0
+## One-at-a-time reload: it began with an empty magazine, so the first round is
+## followed by a chamber step; and that step is running now.
+var _chamber_pending: bool = false
+var _chambering: bool = false
 ## Bodies a shot must pass through, normally the shooter itself.
 var _excluded: Array[RID] = []
 var _rng := RandomNumberGenerator.new()
@@ -63,19 +90,39 @@ func _physics_process(delta: float) -> void:
 	if is_reloading:
 		_reload_left -= delta
 		if _reload_left <= 0.0:
-			_finish_reload()
+			if data.reload_one_at_a_time:
+				_finish_step()
+			else:
+				_finish_reload()
 
 
-## True when a shot would go off right now.
+## True when a shot would go off right now (a one-at-a-time reload with a round
+## loaded, outside its chamber step, counts as ready: the shot cancels it).
 func can_fire() -> bool:
-	return data != null and not is_reloading and _cooldown <= 0.0 and in_magazine > 0
+	return data != null and _cooldown <= 0.0 and in_magazine > 0 \
+			and (not is_reloading or can_interrupt_reload())
+
+
+## True while a reload can be cancelled by firing: one round at a time, at
+## least one round loaded, and not in the chamber step.
+func can_interrupt_reload() -> bool:
+	return data != null and is_reloading and data.reload_one_at_a_time \
+			and in_magazine > 0 and not _chambering
 
 
 ## Fires one shot if allowed. Returns true if a shot went off. With an empty
 ## magazine it starts a reload instead and returns false; if no reload can start
-## (reserve empty) it emits dry_fired and returns false.
+## (reserve empty) it emits dry_fired and returns false. During a one-at-a-time
+## reload that can be interrupted (can_interrupt_reload) the reload is cancelled
+## first (reload_finished), and the shot goes off if the cooldown allows.
 func try_fire() -> bool:
-	if data == null or is_reloading or _cooldown > 0.0:
+	if data == null:
+		return false
+	if is_reloading:
+		if not can_interrupt_reload():
+			return false
+		_end_reload()
+	if _cooldown > 0.0:
 		return false
 	if in_magazine <= 0:
 		if not start_reload():
@@ -91,15 +138,23 @@ func try_fire() -> bool:
 	return true
 
 
-## Begins a reload if there is room in the magazine and rounds in reserve.
+## Begins a reload if there is room in the magazine and rounds in reserve. A
+## pump gun does not start one while its action is still cycling after a shot
+## (the cooldown): the caller may ask again, as the player's held reload key does.
 func start_reload() -> bool:
 	if data == null or is_reloading:
 		return false
 	if in_magazine >= data.magazine_size or in_reserve == 0:
 		return false
+	if data.reload_one_at_a_time and _cooldown > 0.0:
+		return false
 	is_reloading = true
 	_reload_left = data.reload_time
+	_chamber_pending = data.reload_one_at_a_time and in_magazine <= 0
+	_chambering = false
 	reload_started.emit(data.reload_time)
+	if data.reload_one_at_a_time:
+		round_loading.emit(data.reload_time)
 	return true
 
 
@@ -115,12 +170,63 @@ func _finish_reload() -> void:
 	reload_finished.emit()
 
 
+## One-at-a-time reload: the current step (a round or the chamber step) is done.
+func _finish_step() -> void:
+	if _chambering:
+		_chambering = false
+		if _reload_is_complete():
+			_end_reload()
+		else:
+			_next_round()
+		return
+	in_magazine += 1
+	# A reserve below zero never runs out (see WeaponData.starting_reserve).
+	if in_reserve > 0:
+		in_reserve -= 1
+	ammo_changed.emit(in_magazine, in_reserve)
+	round_loaded.emit(in_magazine)
+	if not is_reloading:
+		# A listener cancelled the reload (or refilled) in reaction: nothing more to do.
+		return
+	if _chamber_pending:
+		_chamber_pending = false
+		_chambering = true
+		_reload_left += data.chamber_time
+		chambering.emit(data.chamber_time)
+	elif _reload_is_complete():
+		_end_reload()
+	else:
+		_next_round()
+
+
+## The magazine is full or there is nothing left to put in it.
+func _reload_is_complete() -> bool:
+	return in_magazine >= data.magazine_size or in_reserve == 0
+
+
+## Starts the next round's step. The step's length is added to what is left of
+## the last one (zero or a little below), so the loop keeps its rhythm.
+func _next_round() -> void:
+	_reload_left += data.reload_time
+	round_loading.emit(data.reload_time)
+
+
+## Ends the reload (finished or cancelled by a shot) and announces it, once.
+func _end_reload() -> void:
+	is_reloading = false
+	_chambering = false
+	_chamber_pending = false
+	reload_finished.emit()
+
+
 ## Back to a full magazine and the starting reserve, for a new round.
 func refill() -> void:
 	if data == null:
 		return
 	var was_reloading: bool = is_reloading
 	is_reloading = false
+	_chambering = false
+	_chamber_pending = false
 	_cooldown = 0.0
 	in_magazine = data.magazine_size
 	in_reserve = data.starting_reserve

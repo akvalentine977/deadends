@@ -1,0 +1,29 @@
+[gd_scene load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://scripts/gun_model.gd" id="1"]
+[ext_resource type="PackedScene" path="res://assets/models/local/shotgun_parts.glb" id="2"]
+
+; Wrapper for the AI-generated pump shotgun, cut into parts (see
+; assets/models/CREDITS.md). Grip at the origin (the point the hand holds: the
+; wrist of the stock, just behind the trigger guard), barrel along -Z, 1.0 m
+; long (real size), no collision. The model is 1.0 long, upright, with its long
+; axis along Z, the MUZZLE toward +Z (z = +0.502) and the stock toward -Z; the
+; gun's right side is -X (the Ejection marker is at x = -0.026). "Fit" turns it
+; half a turn about Y (model +Z becomes -Z, model -X becomes +X, the right side)
+; and moves the grip point to the origin: the grip point in the model is
+; (0, 0, -0.20), which the turn sends to (0, 0, 0.20), so Fit's origin is
+; (0, 0, -0.20). The root script (GunModel) animates the parts named Pump and
+; Shell and uses the markers Muzzle, Ejection and LoadingPort inside the model.
+; Barrel and MagTube are stand-in cylinders the Blender cut added (hidden inside
+; the pump at rest); Shell is hidden at rest. To swap the model, replace the
+; instance under "Fit" and fix "Fit" so that the contract above holds.
+
+[node name="ShotgunModel" type="Node3D"]
+script = ExtResource("1")
+fallback_muzzle = Vector3(0, 0.091, -0.702)
+fallback_ejection = Vector3(0.026, 0.096, -0.142)
+
+[node name="Fit" type="Node3D" parent="."]
+transform = Transform3D(-1, 0, 0, 0, 1, 0, 0, 0, -1, 0, 0, -0.2)
+
+[node name="Model" parent="Fit" instance=ExtResource("2")]

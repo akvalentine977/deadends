@@ -2,43 +2,60 @@ class_name GunModel
 extends Node3D
 ## GunModel -- a gun's moving parts, behind a few calls.
 ##
-## Purpose: scenes/models/pistol_model.tscn puts this script on its root. The
-## imported pistol is cut into named parts (Frame, Slide, Magazine) and two
-## marker nodes (Muzzle, Ejection). This script finds them by name and animates
-## the slide and the magazine: the kick of a shot, the slide locking back on the
-## last round, and the magazine swap of a reload (the old magazine drops out and
-## is announced by a signal; a fresh one is brought in from off-screen along the
-## path a support hand would take, and pushed in). Game code never names a node.
+## Purpose: scenes/models/pistol_model.tscn and shotgun_model.tscn put this
+## script on their root. The imported pistol is cut into named parts (Frame,
+## Slide, Magazine) and two marker nodes (Muzzle, Ejection). This script finds
+## them by name and animates the slide and the magazine: the kick of a shot, the
+## slide locking back on the last round, and the magazine swap of a reload (the
+## old magazine drops out and is announced by a signal; a fresh one is brought
+## in from off-screen along the path a support hand would take, and pushed in).
+## The imported pump shotgun is cut into Frame, Pump (the fore-end), Shell (one
+## 12-gauge shell, hidden at rest, 70 mm long, its origin at the head end) and
+## the markers Muzzle, Ejection and LoadingPort (the underside of the receiver),
+## plus two stand-in cylinders (Barrel, MagTube) hidden inside the pump at rest
+## that show in the gap when the pump is back. It animates the pump (back and
+## forward after a shot, the spent shell is announced by a signal at full back)
+## and the loading of ONE shell (a shell comes in from off-screen along the
+## support hand's path to the loading port, is pushed up and in, and vanishes).
+## Game code never names a node.
 ## Every call does nothing (and returns false) for a part the model does not
 ## have, so a wrapper with no parts (the rifle) can carry this script too.
 ## It knows nothing of the player, the camera or input: it is driven by calls
 ## (a GunView today, a VR hand later), so it works held by anything.
-## Side effects: moves the Slide and Magazine nodes with tweens (the Magazine is
-## also hidden for a moment during a reload); adds one marker, HandTarget, as its
-## own child; reparents the Ejection marker under the Slide at start so the port
-## moves with it. Emits magazine_dropped and magazine_seated. No files, no
-## network, no physics.
+## Side effects: moves the Slide, Magazine, Pump and Shell nodes with tweens (the
+## Magazine is also hidden for a moment during a reload; the Shell is shown only
+## while it is being loaded); adds one marker, HandTarget, as its own child;
+## reparents the Ejection marker under the Slide at start so the port moves with
+## it (the shotgun's port stays on the receiver). Emits magazine_dropped,
+## magazine_seated and shell_ejected. No files, no network, no physics.
 ## Scope: looks only. Moving the whole gun (recoil, sway) is scripts/gun_view.gd;
 ## the dropped magazine that falls to the floor is scripts/dropped_magazine.gd,
 ## made by whoever listens to magazine_dropped (the GunView, a VR hand later).
 ## Guarantee: whenever an animation ends or is interrupted by another call or
-## by reset(), Slide and Magazine are exactly at the transforms they had in
-## _ready() and the Magazine is visible; the one exception is a slide held back
-## after the last round, which is released by the end of the next reload (or by
-## reset()).
+## by reset(), Slide, Magazine and Pump are exactly at the transforms they had in
+## _ready(), the Magazine is visible and the Shell is hidden; the one exception
+## is a slide held back after the last round, which is released by the end of the
+## next reload (or by reset()).
 ##
 ## FOR THE FUTURE ARM: get_hand_target() is the Node3D to attach the support
-## hand to. It sits on the base of the magazine (the middle of its bottom face)
-## and follows it, with the magazine's own axes (+Y up the magazine, toward the
-## slide), unscaled. is_magazine_in_hand() is true while the hand is carrying
-## and pushing the magazine (from where it comes into view to the seat); the
-## hand should be shown, and follow HandTarget, only then.
+## hand to. On the pistol it sits on the base of the magazine (the middle of its
+## bottom face) and follows it, with the magazine's own axes (+Y up the
+## magazine, toward the slide), unscaled. is_magazine_in_hand() is true while the
+## hand is carrying and pushing the magazine (from where it comes into view to
+## the seat); the hand should be shown, and follow HandTarget, only then. On
+## the shotgun HandTarget sits on the middle of the shell being loaded and
+## follows it (the shell's own axes, +Z toward its nose), and is_shell_in_hand()
+## says when. (The pump's own hand grip is not a target yet: the fore-end moves
+## with get_pump_offset().)
 
 ## Node names in the imported model. The only place they appear.
 const NODE_SLIDE: StringName = &"Slide"
 const NODE_MAGAZINE: StringName = &"Magazine"
 const NODE_MUZZLE: StringName = &"Muzzle"
 const NODE_EJECTION: StringName = &"Ejection"
+const NODE_PUMP: StringName = &"Pump"
+const NODE_SHELL: StringName = &"Shell"
+const NODE_LOADING_PORT: StringName = &"LoadingPort"
 ## The name of the marker this script adds for the support hand.
 const NODE_HAND_TARGET: StringName = &"HandTarget"
 
@@ -48,6 +65,35 @@ const SLIDE_TRAVEL: Vector3 = Vector3(0.15, 0.0, 0.0)
 ## Seconds the slide takes to go back and to return after a shot: 0.08 in all.
 const KICK_BACK_TIME: float = 0.03
 const KICK_RETURN_TIME: float = 0.05
+## How far the pump slides toward the stock (-Z of its parent: in the shotgun
+## model the muzzle is at +Z, the stock at -Z; 0.08 is 8 cm, the model being 1.0
+## long = 1.0 m).
+const PUMP_TRAVEL: Vector3 = Vector3(0.0, 0.0, -0.08)
+## The share of a pump's duration spent going back; the rest is the return.
+const PUMP_BACK_FRACTION: float = 0.4
+## A pump is never animated shorter than this many seconds.
+const MIN_PUMP_SECONDS: float = 0.1
+## Loading one shell, as fractions of the time given to it (the time until the
+## round counts as loaded):
+##   0 .. SHELL_CARRY_END      the shell comes in from off-screen on a curve to
+##                             just below the loading port, turning to line up
+##   .. SHELL_PUSH_START       held there a moment
+##   .. 1.0                    pushed up into the port; it vanishes at the end
+const SHELL_CARRY_END: float = 0.62
+const SHELL_PUSH_START: float = 0.70
+## Where the shell comes from, relative to where it sits in the port, in the
+## gun's own space (metres; +X right, +Y up, -Z forward): below and to the
+## right of the gun, which is lower left in the view while the gun is rolled
+## with its loading port toward the player (see GunView's shotgun reload pose).
+const SHELL_FETCH_START: Vector3 = Vector3(0.35, -0.40, 0.10)
+## How far below the port (metres, along the gun's -Y) the shell is lined up
+## before it is pushed in.
+const SHELL_LINEUP_DISTANCE: float = 0.06
+## The curve's middle control point is this far below the lined-up spot.
+const SHELL_CARRY_CONTROL_BELOW: float = 0.10
+## How much the shell is turned about the gun's up axis (degrees) when it comes
+## into view; it is lined up with the gun by the end of the curve.
+const SHELL_CARRY_YAW_DEGREES: float = 50.0
 ## How far the magazine drops out along its own -Y, in model units (0.45 is
 ## clear of the grip).
 const MAGAZINE_DROP: float = 0.45
@@ -98,6 +144,10 @@ signal magazine_dropped(magazine: Node3D, release_velocity: Vector3)
 ## The new magazine has been pushed home: the moment of the bump. The whole
 ## gun may jolt.
 signal magazine_seated
+## The pump is at the end of its backward stroke with a spent shell to throw
+## (play_pump with eject): the spent shell leaves the port now. Whoever makes the
+## flying shell (the GunView) listens to this; get_ejection_transform() says where.
+signal shell_ejected
 
 ## Where the muzzle and the ejection port are, in the wrapper's own space
 ## (metres, -Z forward), used when the model has no such marker. Scenes with a
@@ -107,6 +157,9 @@ signal magazine_seated
 
 var _slide: Node3D = null
 var _magazine: Node3D = null
+var _pump: Node3D = null
+var _shell: Node3D = null
+var _loading_port: Node3D = null
 var _muzzle: Node3D = null
 var _ejection: Node3D = null
 var _slide_rest: Transform3D = Transform3D.IDENTITY
@@ -114,8 +167,19 @@ var _magazine_rest: Transform3D = Transform3D.IDENTITY
 var _slide_tween: Tween = null
 var _magazine_tween: Tween = null
 var _locked: bool = false
+var _pump_rest: Transform3D = Transform3D.IDENTITY
+var _shell_rest: Transform3D = Transform3D.IDENTITY
+var _pump_tween: Tween = null
+var _shell_tween: Tween = null
 var _hand_target: Node3D = null
 var _in_hand: bool = false
+var _shell_in_hand: bool = false
+## The shell's parent's transform in this gun's space (fixed), the shell's pose
+## in this gun's space with its middle in the loading port, and the middle of the
+## shell's mesh in its own space.
+var _shell_parent_in_gun: Transform3D = Transform3D.IDENTITY
+var _shell_seated: Transform3D = Transform3D.IDENTITY
+var _shell_center_local: Vector3 = Vector3.ZERO
 ## The magazine's parent's transform in this gun's space (fixed), and the
 ## magazine's rest pose in this gun's space.
 var _parent_in_gun: Transform3D = Transform3D.IDENTITY
@@ -129,6 +193,13 @@ func _ready() -> void:
 	_magazine = find_child(NODE_MAGAZINE, true, false) as Node3D
 	_muzzle = find_child(NODE_MUZZLE, true, false) as Node3D
 	_ejection = find_child(NODE_EJECTION, true, false) as Node3D
+	_pump = find_child(NODE_PUMP, true, false) as Node3D
+	_shell = find_child(NODE_SHELL, true, false) as Node3D
+	_loading_port = find_child(NODE_LOADING_PORT, true, false) as Node3D
+	if _pump != null:
+		_pump_rest = _pump.transform
+	if _shell != null:
+		_setup_shell()
 	if _slide != null:
 		_slide_rest = _slide.transform
 		if _ejection != null:
@@ -141,15 +212,16 @@ func _ready() -> void:
 			_parent_in_gun = global_transform.affine_inverse() * holder.global_transform
 		_rest_in_gun = _parent_in_gun * _magazine_rest
 		_base_local = _magazine_base_local()
+	if _magazine != null or _shell != null:
 		_hand_target = Node3D.new()
 		_hand_target.name = NODE_HAND_TARGET
 		add_child(_hand_target)
 		_update_hand_target()
 
 
-## True when the model has a slide or a magazine to animate.
+## True when the model has a slide, a magazine, a pump or a shell to animate.
 func has_parts() -> bool:
-	return _slide != null or _magazine != null
+	return _slide != null or _magazine != null or _pump != null or _shell != null
 
 
 ## True while the slide is held back (the last round was fired, no reload ended yet).
@@ -157,8 +229,9 @@ func is_slide_locked() -> bool:
 	return _locked
 
 
-## The Node3D a support hand attaches to (null without a magazine): on the
-## base of the magazine, following it, in the magazine's axes, unscaled.
+## The Node3D a support hand attaches to (null without a magazine or a shell):
+## on the base of the magazine (or the middle of the shell), following it, in its
+## own axes, unscaled.
 func get_hand_target() -> Node3D:
 	return _hand_target
 
@@ -168,6 +241,20 @@ func get_hand_target() -> Node3D:
 ## only then.
 func is_magazine_in_hand() -> bool:
 	return _in_hand
+
+
+## True while the hand has a shell to load: from the moment it comes into view
+## until it has gone into the port.
+func is_shell_in_hand() -> bool:
+	return _shell_in_hand
+
+
+## How far the pump is from rest along its stroke, 0 (at rest) to 1 (full
+## back); 0 without a pump.
+func get_pump_offset() -> float:
+	if _pump == null:
+		return 0.0
+	return clampf((_pump.transform.origin - _pump_rest.origin).dot(PUMP_TRAVEL) / PUMP_TRAVEL.length_squared(), 0.0, 1.0)
 
 
 ## The kick of one shot: the slide goes back and returns, in about 0.08 s. With
@@ -233,9 +320,55 @@ func play_reload(duration: float) -> bool:
 	return true
 
 
+## One pump stroke, stretched over `duration` seconds after `delay` seconds
+## (the shot's own kick goes first): the pump slides back by PUMP_TRAVEL, at
+## full back it throws the spent shell (shell_ejected; not with `eject` false:
+## the pump that chambers a round just loaded has none to throw) and slides
+## forward again. Ends with the pump at rest. Interrupts any other animation,
+## leaving the parts at rest first. False without a pump.
+func play_pump(duration: float, delay: float = 0.0, eject: bool = true) -> bool:
+	if _pump == null:
+		return false
+	reset()
+	var total: float = maxf(duration, MIN_PUMP_SECONDS)
+	_pump_tween = create_tween()
+	if delay > 0.0:
+		_pump_tween.tween_interval(delay)
+	_pump_tween.tween_property(_pump, "transform", _pump_back(), total * PUMP_BACK_FRACTION) \
+		.set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	if eject:
+		_pump_tween.tween_callback(shell_ejected.emit)
+	_pump_tween.tween_property(_pump, "transform", _pump_rest, total * (1.0 - PUMP_BACK_FRACTION)) \
+		.set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN_OUT)
+	_pump_tween.tween_callback(_pump_to_rest)
+	return true
+
+
+## Loads ONE shell, stretched over `duration` seconds (the time until the round
+## counts as loaded): the Shell is shown off-screen, low on the support side,
+## comes in on a curve to just below the loading port, lines up with the gun,
+## is pushed up into the port and vanishes at the end of `duration`. Ends with
+## every part at rest (the Shell hidden). Starting another animation, or
+## reset(), cancels it. False without a shell and a loading port.
+func play_shell_insert(duration: float) -> bool:
+	if _shell == null or _loading_port == null:
+		return false
+	reset()
+	var total: float = maxf(duration, MIN_RELOAD_SECONDS)
+	_shell_tween = create_tween()
+	_shell_tween.tween_callback(_begin_shell_carry)
+	_shell_tween.tween_method(_shell_carry_to, 0.0, 1.0, total * SHELL_CARRY_END) \
+		.set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+	_shell_tween.tween_interval(total * (SHELL_PUSH_START - SHELL_CARRY_END))
+	_shell_tween.tween_method(_shell_insert_to, 0.0, 1.0, total * (1.0 - SHELL_PUSH_START)) \
+		.set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_IN)
+	_shell_tween.tween_callback(_shell_to_rest)
+	return true
+
+
 ## Stops every animation and puts the slide and the magazine at their rest
-## transforms (the magazine visible); the slide is released. For the end of a
-## reload, a refill or respawn, and anything that interrupts. Safe to call at
+## transforms (the magazine visible); the slide is released; the pump is at rest
+## and the shell hidden. For the end of a reload, a refill or respawn, and anything that interrupts. Safe to call at
 ## any time.
 func reset() -> void:
 	if _slide_tween != null:
@@ -244,9 +377,17 @@ func reset() -> void:
 	if _magazine_tween != null:
 		_magazine_tween.kill()
 		_magazine_tween = null
+	if _pump_tween != null:
+		_pump_tween.kill()
+		_pump_tween = null
+	if _shell_tween != null:
+		_shell_tween.kill()
+		_shell_tween = null
 	_locked = false
 	_in_hand = false
 	_slide_to_rest()
+	_pump_to_rest()
+	_shell_to_rest()
 	if _magazine != null:
 		_magazine.visible = true
 		_magazine.transform = _magazine_rest
@@ -270,6 +411,12 @@ func _marker_transform(marker: Node3D, fallback: Vector3) -> Transform3D:
 	if marker != null and marker.is_inside_tree():
 		return Transform3D(basis, marker.global_position)
 	return Transform3D(basis, global_transform * fallback)
+
+
+func _pump_back() -> Transform3D:
+	var back: Transform3D = _pump_rest
+	back.origin += _pump_rest.basis * PUMP_TRAVEL
+	return back
 
 
 func _slide_back() -> Transform3D:
@@ -342,7 +489,12 @@ func _parent_scale() -> float:
 
 ## Moves HandTarget onto the magazine's base.
 func _update_hand_target() -> void:
-	if _hand_target == null or _magazine == null:
+	if _hand_target == null:
+		return
+	if _magazine == null:
+		if _shell != null:
+			var shell_pose: Transform3D = _shell_parent_in_gun * _shell.transform
+			_hand_target.transform = Transform3D(shell_pose.basis.orthonormalized(), shell_pose * _shell_center_local)
 		return
 	var pose: Transform3D = _parent_in_gun * _magazine.transform
 	_hand_target.transform = Transform3D(pose.basis.orthonormalized(), pose * _base_local)
@@ -362,3 +514,66 @@ func _magazine_base_local() -> Vector3:
 func _slide_to_rest() -> void:
 	if _slide != null:
 		_slide.transform = _slide_rest
+
+
+func _pump_to_rest() -> void:
+	if _pump != null:
+		_pump.transform = _pump_rest
+
+
+## The shell back at rest: hidden.
+func _shell_to_rest() -> void:
+	_shell_in_hand = false
+	if _shell != null:
+		_shell.visible = false
+		_shell.transform = _shell_rest
+		_update_hand_target()
+
+
+## Works out where the shell sits when it is in the port (its middle on the
+## LoadingPort marker, lying as it does at rest) and hides it.
+func _setup_shell() -> void:
+	_shell_rest = _shell.transform
+	var holder := _shell.get_parent() as Node3D
+	if holder != null and holder.is_inside_tree() and is_inside_tree():
+		_shell_parent_in_gun = global_transform.affine_inverse() * holder.global_transform
+	var mesh := _shell as MeshInstance3D
+	if mesh != null and mesh.mesh != null:
+		_shell_center_local = mesh.get_aabb().get_center()
+	var rest_in_gun: Transform3D = _shell_parent_in_gun * _shell_rest
+	var port: Vector3 = rest_in_gun.origin
+	if _loading_port != null and _loading_port.is_inside_tree() and is_inside_tree():
+		port = (global_transform.affine_inverse() * _loading_port.global_transform).origin
+	_shell_seated = Transform3D(rest_in_gun.basis, port - rest_in_gun.basis * _shell_center_local)
+	_shell.visible = false
+
+
+func _begin_shell_carry() -> void:
+	_shell_in_hand = true
+	_place_shell(SHELL_FETCH_START, deg_to_rad(SHELL_CARRY_YAW_DEGREES))
+	_shell.visible = true
+
+
+## Along the curve, `t` from 0 (off-screen) to 1 (lined up below the port).
+func _shell_carry_to(t: float) -> void:
+	var down: Vector3 = Vector3.DOWN
+	var near: Vector3 = down * SHELL_LINEUP_DISTANCE
+	var control: Vector3 = down * (SHELL_LINEUP_DISTANCE + SHELL_CARRY_CONTROL_BELOW)
+	var offset: Vector3 = SHELL_FETCH_START.lerp(control, t).lerp(control.lerp(near, t), t)
+	var yaw: float = deg_to_rad(SHELL_CARRY_YAW_DEGREES) * (1.0 - smoothstep(0.4, 1.0, t))
+	_place_shell(offset, yaw)
+
+
+## Up the port's axis, `s` from 0 (lined up) to 1 (in).
+func _shell_insert_to(s: float) -> void:
+	_place_shell(Vector3.DOWN * SHELL_LINEUP_DISTANCE * (1.0 - s), 0.0)
+
+
+## Puts the shell with its middle at the port moved by `offset` (this gun's
+## space, metres), turned by `yaw` radians about the gun's up axis through its middle.
+func _place_shell(offset: Vector3, yaw: float) -> void:
+	var basis := Basis(Vector3.UP, yaw) * _shell_seated.basis
+	var middle: Vector3 = _shell_seated * _shell_center_local + offset
+	var pose := Transform3D(basis, middle - basis * _shell_center_local)
+	_shell.transform = _shell_parent_in_gun.affine_inverse() * pose
+	_update_hand_target()

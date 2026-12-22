@@ -104,10 +104,10 @@ To try it alone on one PC, start the game twice: host in one window, join
 `--weapon=shotgun` or `--weapon=rifle` (the assault rifle) starts you with
 that gun in place of the pistol; it is a launch argument only, each player
 gives their own, and it works with `--solo`, `--host`, `--join` and with
-the menu. Shotgun: 8 pellets of 13, 6 shells and 36 spare, one shot per
-0.9 s, 30 m. Assault rifle: 26 a round, automatic at ten a second, 30
-rounds and 150 spare. Both show the rifle model for now. Bots carry the
-pistol.
+the menu. Shotgun: a pump gun, 8 pellets of 13, 6 shells and 36 spare, one shot per
+0.9 s, 30 m, loaded one shell at a time (the reload can be broken off by
+firing). Assault rifle: 26 a round, automatic at ten a second, 30 rounds and
+150 spare. Bots carry the pistol.
 
 `--players=N` is the menu's survivor count; without it a game started from
 the shell has four places and NO bots (the tests rely on that). `--name=`
@@ -149,12 +149,33 @@ Looks only: fire rate, damage and ammunition stay the pistol's.
 
     godot --path . -- --solo --level=room --gun-model=rifle
 
+`--weapon=shotgun` gives EVERY player of the session the pump shotgun
+(`data/weapons/shotgun.tres`, default pistol): the host's choice, sent to joiners
+in the welcome (a joining machine needs no flag), so every machine holds that
+weapon data and model, followers and bots included, and the host judges a
+client's pellets by the shotgun's numbers and fire rate. There is no inventory
+yet, so this is the only way to pick a gun. Through the launcher (which passes
+everything after a bare `--` to the game unchanged):
+
+    ./play.sh -s -- --weapon=shotgun               # alone
+    ./play.sh -H -- --weapon=shotgun               # host; the joiner just joins
+    godot --path . -- --solo --seed=7 --weapon=shotgun
+
+The shotgun works its pump after every shot, throws the shell with the pump, and
+reloads ONE shell at a time (R, or a pull on an empty gun): firing with a round
+in the tube cancels the reload at once; a reload from empty chambers (a pump)
+after the first shell, and nothing fires in that moment. Its numbers are
+proposals (8 pellets of 13, 4.5 degrees, 0.9 s per shot, 6 in the tube, 36 spare, 30 m range).
+
 The gun in the owner's view has code-driven feel (looks only, never sent to
 other players): recoil, sway with the head turn, walk bob, a sprint pose, a
 raise on spawn, a reload motion, an empty-click twitch, a muzzle flash and a
 flying shell (`scripts/gun_view.gd`). The pistol is cut into a frame, slide and
 magazine that kick, lock back on the last round and swap on a reload
-(`scripts/gun_model.gd`). Another player's shot shows as a brief light only.
+(`scripts/gun_model.gd`). The shotgun is cut into a frame, a pump and a shell
+(`assets/models/local/shotgun_parts.glb`): the pump slides back and forward after
+every shot, and a reload brings one shell at a time up to the loading port while
+the gun is rolled toward the player. Another player's shot shows as a brief light only.
 
 ## Test it (headless, no window)
 
@@ -242,6 +263,14 @@ full; and when Jeff's machine leaves, a bot must take the place as it stood,
 on the host and on the client that stayed:
 
     godot --headless --path . -- --host --port=24711 --driver=res://tests/net/slots_driver.gd
+
+A tenth (about 25 s) hosts with the shotgun and starts a client with the
+shotgun too: the client's 8 pellets must all be accepted by the host (each
+worth 13, 104 for a shot), and a flood of hits (a generic request for 900 and
+80 hit requests in one frame) may land only the burst allowance of 16, never
+more:
+
+    godot --headless --path . -- --host --port=24721 --driver=res://tests/net/shotgun_driver.gd
 
 A picture of the running game, for checking layout without playing. Leave out
 `--solo` for a picture of the menu; add `--screenshot-overview` to look

@@ -52,13 +52,21 @@ var plan: CityPlan
 var root: Node3D
 ## The room that ends the section, north of the finish square.
 var safe_room: SafeRoom
+## The room the section begins in, south of the start square, or null: the
+## first section of a run begins in the street.
+var start_room: SafeRoom
+## Whether this map is built with a start room (decided before anything is built).
+var _with_start_room: bool = false
 
 
 ## Builds `city_plan` under `level` and returns the builder, which then
-## answers the where-is questions for that map.
-static func build(level: Node3D, city_plan: CityPlan) -> CityBuilder:
+## answers the where-is questions for that map. `with_start_room`: the
+## players begin in a safe room south of the start square (every section of
+## a run but the first); every machine must pass the same value.
+static func build(level: Node3D, city_plan: CityPlan, with_start_room: bool = false) -> CityBuilder:
 	var builder := CityBuilder.new()
 	builder.plan = city_plan
+	builder._with_start_room = with_start_room
 	builder.root = Node3D.new()
 	builder.root.name = "City"
 	level.add_child(builder.root)
@@ -75,6 +83,8 @@ static func build(level: Node3D, city_plan: CityPlan) -> CityBuilder:
 		builder._add_barricade(pair[0], pair[1], number)
 		number += 1
 	builder._add_safe_room()
+	if with_start_room:
+		builder._add_start_room()
 	builder._add_finish_marker()
 	return builder
 
@@ -97,11 +107,12 @@ func cell_at(at: Vector3) -> Vector2i:
 	return Vector2i(floori((at.x + size.x / 2.0) / CELL_SIZE), floori((at.z + size.y / 2.0) / CELL_SIZE))
 
 
-## Four places to stand in the start square, one per player, arranged so
-## that the later ones stand ahead of the first along the route.
+## Four places to stand at the start, one per player, arranged so that the
+## later ones stand ahead of the first: in the start room when the map has
+## one, facing its door, else in the start square, facing along the route.
 func player_spawns() -> Array[Vector3]:
 	var result: Array[Vector3] = []
-	var middle: Vector3 = cell_center(plan.start)
+	var middle: Vector3 = start_room.center() if start_room != null else cell_center(plan.start)
 	var yaw: float = start_yaw()
 	for offset: Vector3 in PLAYER_OFFSETS:
 		result.append(middle + offset.rotated(Vector3.UP, yaw))
@@ -111,10 +122,19 @@ func player_spawns() -> Array[Vector3]:
 ## The way a player should face at the start, as a turn about the vertical
 ## axis in radians: along the first step of the route, not at a wall.
 func start_yaw() -> float:
-	if plan.route.size() < 2:
+	# In the start room: north, at its door.
+	if start_room != null or plan.route.size() < 2:
 		return 0.0
 	var step: Vector2i = plan.route[1] - plan.route[0]
 	return atan2(-float(step.x), -float(step.y))
+
+
+## True when world position `at` is where players begin this map: inside the
+## start room when there is one, else in the start square.
+func at_start(at: Vector3) -> bool:
+	if start_room != null:
+		return start_room.contains(at)
+	return cell_at(at) == plan.start
 
 
 ## Places zombies may appear: the middle of every street square except the
@@ -128,12 +148,12 @@ func zombie_spawn_points() -> Array[Vector3]:
 
 
 ## The slice of the world the walkable-area map needs to cover: the whole
-## map and the safe room north of it, from just below the ground to above
-## head height. Leaving the roofs out keeps the bake quick.
+## map and the safe rooms north and south of it, from just below the ground
+## to above head height. Leaving the roofs out keeps the bake quick.
 func walkable_bounds() -> AABB:
 	var size: Vector2 = map_size()
-	var north: float = EDGE_WALL_THICKNESS + SafeRoom.DEPTH + SafeRoom.WALL
-	return AABB(Vector3(-size.x / 2.0 - 2.0, -1.0, -size.y / 2.0 - 2.0 - north), Vector3(size.x + 4.0, 5.0, size.y + 4.0 + north))
+	var room: float = EDGE_WALL_THICKNESS + SafeRoom.DEPTH + SafeRoom.WALL
+	return AABB(Vector3(-size.x / 2.0 - 2.0, -1.0, -size.y / 2.0 - 2.0 - room), Vector3(size.x + 4.0, 5.0, size.y + 4.0 + room * 2.0))
 
 
 # --- Pieces ------------------------------------------------------------------
@@ -165,7 +185,14 @@ func _add_edge_walls() -> void:
 	var door_east: float = door_west + SafeRoom.DOOR_WIDTH
 	_add_box(Vector3(door_west - west_end, EDGE_WALL_HEIGHT, t), Vector3((west_end + door_west) / 2.0, y, -size.y / 2.0 - t / 2.0), color).name = "EdgeNorthWest"
 	_add_box(Vector3(east_end - door_east, EDGE_WALL_HEIGHT, t), Vector3((door_east + east_end) / 2.0, y, -size.y / 2.0 - t / 2.0), color).name = "EdgeNorthEast"
-	_add_box(Vector3(size.x + t * 2.0, EDGE_WALL_HEIGHT, t), Vector3(0.0, y, size.y / 2.0 + t / 2.0), color).name = "EdgeSouth"
+	if _with_start_room:
+		# The south wall in two pieces too, round the start room's doorway.
+		var start_west: float = cell_center(plan.start).x - SafeRoom.DOOR_WIDTH / 2.0
+		var start_east: float = start_west + SafeRoom.DOOR_WIDTH
+		_add_box(Vector3(start_west - west_end, EDGE_WALL_HEIGHT, t), Vector3((west_end + start_west) / 2.0, y, size.y / 2.0 + t / 2.0), color).name = "EdgeSouthWest"
+		_add_box(Vector3(east_end - start_east, EDGE_WALL_HEIGHT, t), Vector3((start_east + east_end) / 2.0, y, size.y / 2.0 + t / 2.0), color).name = "EdgeSouthEast"
+	else:
+		_add_box(Vector3(size.x + t * 2.0, EDGE_WALL_HEIGHT, t), Vector3(0.0, y, size.y / 2.0 + t / 2.0), color).name = "EdgeSouth"
 	_add_box(Vector3(t, EDGE_WALL_HEIGHT, size.y + t * 2.0), Vector3(-size.x / 2.0 - t / 2.0, y, 0.0), color).name = "EdgeWest"
 	_add_box(Vector3(t, EDGE_WALL_HEIGHT, size.y + t * 2.0), Vector3(size.x / 2.0 + t / 2.0, y, 0.0), color).name = "EdgeEast"
 
@@ -270,6 +297,17 @@ func _add_safe_room() -> void:
 	safe_room = SafeRoom.create(EDGE_WALL_THICKNESS, EDGE_WALL_HEIGHT, EDGE_WALL_COLOR)
 	safe_room.position = cell_center(plan.finish) + Vector3(0.0, 0.0, -CELL_SIZE / 2.0)
 	root.add_child(safe_room)
+
+
+## The room the section begins in, beyond the south edge wall, its doorway in
+## the middle of the start square's south side. The same room as the one
+## that ends a section, turned round, with its door closed.
+func _add_start_room() -> void:
+	start_room = SafeRoom.create(EDGE_WALL_THICKNESS, EDGE_WALL_HEIGHT, EDGE_WALL_COLOR, true)
+	start_room.name = "StartRoom"
+	start_room.position = cell_center(plan.start) + Vector3(0.0, 0.0, CELL_SIZE / 2.0)
+	start_room.rotation.y = PI
+	root.add_child(start_room)
 
 
 ## A tall green light over the safe room, so players can see where to go.

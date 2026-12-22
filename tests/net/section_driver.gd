@@ -122,7 +122,7 @@ func _view(main: Node) -> Dictionary:
 		"alive": me != null and me.is_alive(),
 		"health": me.health.health if me != null else -1.0,
 		"max": me.health.max_health if me != null else -1.0,
-		"in_start": me != null and main.city.cell_at(me.position) == plan.start,
+		"in_start": me != null and main.city.at_start(me.position),
 		"on_floor": me != null and me.is_on_floor(),
 		"barricades": main.all_barricades().size(),
 		"whole": whole,
@@ -231,7 +231,7 @@ func _run_host() -> void:
 	# behind, and one sent before the client was moved may still arrive.
 	var client_copy: Player = main.all_players()[1]
 	var seen_start: bool = await wait_until(func() -> bool:
-		return main.city.cell_at(client_copy.position) == main.city.plan.start and client_copy.is_alive(), 2.0)
+		return main.city.at_start(client_copy.position) and client_copy.is_alive(), 2.0)
 	var client_cell: Vector2i = main.city.cell_at(client_copy.position)
 	check(seen_start,
 		"the host sees the client's player alive in the new start square %s, sees it in %s, alive=%s" % [main.city.plan.start, client_cell, client_copy.is_alive()])
@@ -302,7 +302,7 @@ func _run_client() -> void:
 
 	await _wait_go("next")
 	var moved: bool = await wait_until(func() -> bool:
-		return Net.section == 1 and main.player.is_alive() and main.player.is_on_floor() and main.city.cell_at(main.player.position) == main.city.plan.start, 5.0)
+		return Net.section == 1 and main.player.is_alive() and main.player.is_on_floor() and main.city.at_start(main.player.position), 5.0)
 	check(moved, "the client is on section 2 with its player alive in the start square")
 	report.rpc_id(1, "next", _view(main))
 

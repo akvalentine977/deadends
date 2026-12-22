@@ -180,7 +180,7 @@ func _view(main: Node) -> Dictionary:
 	view["alive"] = me != null and me.is_alive()
 	view["health"] = me.health.health if me != null else -1.0
 	view["max"] = me.health.max_health if me != null else -1.0
-	view["in_start"] = me != null and main.city != null and main.city.cell_at(me.position) == main.city.plan.start
+	view["in_start"] = me != null and main.city != null and main.city.at_start(me.position)
 	view["on_floor"] = me != null and me.is_on_floor()
 	return view
 
@@ -303,7 +303,7 @@ func _join_during_the_pause(main: Node, first_signature: String, second_signatur
 	check(seen["signature"] == second_signature and seen["map_seed"] == SECOND_SEED and seen["section"] == 1 and seen["state"] == main.SectionState.PLAYING,
 		"the joiner followed the host to section 2: %s, map seed %d" % [_where(seen), int(seen["map_seed"])])
 	check(seen["alive"] and is_equal_approx(seen["health"], seen["max"]) and seen["in_start"] and seen["on_floor"],
-		"its player is alive with full health on the ground in the new start square: alive=%s, %.0f of %.0f, in_start=%s, on_floor=%s" % [
+		"its player is alive with full health on the ground at the new start (its start room): alive=%s, %.0f of %.0f, in_start=%s, on_floor=%s" % [
 			seen["alive"], seen["health"], seen["max"], seen["in_start"], seen["on_floor"]])
 	check(seen["message"] == "" and seen["line"] == "Section 2 of 2" and seen["whole"] == BARRICADES,
 		"the message is gone, the HUD says '%s', and %d of %d barricades are whole" % [seen["line"], seen["whole"], BARRICADES])
@@ -427,7 +427,7 @@ func _run_client() -> void:
 			await _wait_go("next")
 			var moved: bool = await wait_until(func() -> bool:
 				return Net.section == 1 and main.section_state == main.SectionState.PLAYING and main.player.is_alive() \
-					and main.player.is_on_floor() and main.city.cell_at(main.player.position) == main.city.plan.start, CHANGE_WAIT)
+					and main.player.is_on_floor() and main.city.at_start(main.player.position), CHANGE_WAIT)
 			check(moved, "followed the host to section 2, alive in the start square: %s" % _where(_view(main)))
 			report.rpc_id(1, "next", _view(main))
 		"late":
@@ -441,7 +441,7 @@ func _run_client() -> void:
 			await _wait_go("newrun")
 			var began: bool = await wait_until(func() -> bool:
 				return Net.section == 0 and main.section_state == main.SectionState.PLAYING and main.player.is_alive() \
-					and main.player.is_on_floor() and main.city.cell_at(main.player.position) == main.city.plan.start, CHANGE_WAIT)
+					and main.player.is_on_floor() and main.city.at_start(main.player.position), CHANGE_WAIT)
 			check(began, "followed the host into the new run, alive in the start square: %s" % _where(_view(main)))
 			report.rpc_id(1, "newrun", _view(main))
 	# Time for the last report to leave, then a clean goodbye so the host

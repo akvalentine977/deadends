@@ -6,7 +6,15 @@ extends Node3D
 ## Purpose: a section of a run ends when every living player is inside this
 ## room and its door is closed (scripts/sections.gd has the rule, scripts/main.gd
 ## applies it). CityBuilder puts one beyond the north edge of the map, behind a
-## doorway in the edge wall at the finish square, as City/SafeRoom.
+## doorway in the edge wall at the finish square, as City/SafeRoom. Every
+## section after the first also BEGINS in one: City/StartRoom, the same room
+## turned round, beyond the south edge wall at the start square, with its door
+## closed. To the players the two are one room: they shut the door they came
+## in by, the next map loads, and they leave by the other door.
+## Two doors: the working one in the front wall (below), and a second on the
+## back wall that never opens (BackDoor, a panel on a solid wall). In the room
+## that ends a section it stands for the way on; in the room that begins one,
+## for the door the players came in by.
 ## Shape, in this node's own axes: the origin is on the ground in the middle of
 ## the doorway, on the street side of the edge wall, and the room lies toward
 ## -Z. The edge wall (FRONT thick) is the room's front; behind it are two side
@@ -14,8 +22,11 @@ extends Node3D
 ## layer, and a lamp. The door is a slab in the doorway.
 ## The door: open or closed. Closed it is solid on the world layer, so players,
 ## zombies and bullets all stop at it. Open it is not solid and its panel is
-## swung aside. It starts open, which is also how the zombies' walkable-area
-## map is worked out, so zombies can follow players in until it is shut.
+## swung aside. The room that ends a section starts open, which is also how
+## the zombies' walkable-area map is worked out, so zombies can follow
+## players in until it is shut. The room that begins a section starts closed,
+## so that map does not reach into it: zombies gather at its door and do not
+## come in.
 ## Networking: only the host changes the door. A player uses it with use():
 ## the host applies the rules itself, a client sends `_request_use`, with NO
 ## figures in it but the section number, and the host checks who sent it (a
@@ -28,7 +39,7 @@ extends Node3D
 ## joiner is sent the door with the rest of the world (send_state_to).
 ## Side effects: adds its walls, door, lamp and their meshes as children;
 ## sends the messages above. Writes no files.
-## Scope: one room, one door, nothing inside it yet (no supplies, no health
+## Scope: one working door, nothing inside it yet (no supplies, no health
 ## packs, no gun rack: those come with the items). Zombies do not break in.
 
 ## Emitted on every machine when the door opens or closes.
@@ -47,15 +58,23 @@ const DOOR_THICKNESS: float = 0.2
 const FLOOR_THICKNESS: float = 1.0
 ## The piece over the doorway is never thinner than this, whatever the front wall's height.
 const MIN_LINTEL: float = 0.1
+## How far the door that never opens stands out from the back wall, in
+## metres, and how much darker it is than the working door (fraction).
+const BACK_DOOR_PROUD: float = 0.04
+const BACK_DOOR_DARKEN: float = 0.35
 ## How much darker than the walls the floor and the roof are (fraction).
 const FLOOR_DARKEN: float = 0.3
 const ROOF_DARKEN: float = 0.2
 ## A player can work the door from within this many metres of its middle,
 ## measured flat, from either side.
 const USE_RANGE: float = 3.0
-## Nobody living may stand within this many metres of the door's plane,
-## inside the doorway, when it closes: the slab would shut on them.
-const DOORWAY_CLEARANCE: float = 0.7
+## A player's body is this wide from its middle (the capsule in scenes/player.tscn).
+const PLAYER_RADIUS: float = 0.4
+## The door does not close while a living player's middle is within this many
+## metres of the door's plane, between the doorposts: the slab would shut on
+## them. Half the slab plus a body, so a player standing clear of the slab on
+## either side, however close, does not block it.
+const DOORWAY_CLEARANCE: float = DOOR_THICKNESS / 2.0 + PLAYER_RADIUS
 ## The host ignores a use within this many seconds of the last change, so a
 ## held key or a flood of requests cannot make the door flap.
 const USE_INTERVAL: float = 0.4
@@ -82,9 +101,10 @@ var _since_change: float = USE_INTERVAL
 
 
 ## Makes a room whose doorway passes through a wall `front_thickness` thick,
-## `front_height` tall and coloured `front_color`. The caller sets its position (see the header for
+## `front_height` tall and coloured `front_color`, with its door closed if
+## `start_closed`. The caller sets its position (see the header for
 ## where the origin is) and adds it to the tree.
-static func create(front_thickness: float, front_height: float, front_color: Color = WALL_COLOR) -> SafeRoom:
+static func create(front_thickness: float, front_height: float, front_color: Color = WALL_COLOR, start_closed: bool = false) -> SafeRoom:
 	var room := SafeRoom.new()
 	room.name = "SafeRoom"
 	room.front = front_thickness
@@ -100,12 +120,13 @@ static func create(front_thickness: float, front_height: float, front_color: Col
 	var over: float = maxf(front_height - DOOR_HEIGHT, MIN_LINTEL)
 	room._add_box("Lintel", Vector3(DOOR_WIDTH, over, front_thickness), Vector3(0.0, DOOR_HEIGHT + over / 2.0, -front_thickness / 2.0), front_color)
 	room._add_door()
+	room._add_back_door()
 	var lamp := OmniLight3D.new()
 	lamp.name = "Lamp"
 	lamp.omni_range = LAMP_RANGE
 	lamp.position = Vector3(0.0, LAMP_HEIGHT, middle_z)
 	room.add_child(lamp)
-	room._apply(false)
+	room._apply(start_closed)
 	return room
 
 
@@ -167,7 +188,7 @@ func host_use(user: Player) -> bool:
 		return false
 	if _since_change < USE_INTERVAL:
 		return false
-	if not _closed and _someone_in_doorway():
+	if not _closed and doorway_blocked():
 		return false
 	host_set_closed(not _closed)
 	return true
@@ -214,7 +235,10 @@ func _player_of(id: int) -> Player:
 	return null
 
 
-func _someone_in_doorway() -> bool:
+## True when a living player stands where the closing door would be.
+func doorway_blocked() -> bool:
+	if not is_inside_tree():
+		return false
 	for node: Node in get_tree().get_nodes_in_group("players"):
 		var one := node as Player
 		if one != null and one.is_alive() and not one.is_queued_for_deletion() and in_doorway(one.global_position):
@@ -260,6 +284,21 @@ func _add_door() -> void:
 	panel.mesh = box
 	panel.position = Vector3(DOOR_WIDTH / 2.0, DOOR_HEIGHT / 2.0, 0.0)
 	_hinge.add_child(panel)
+
+
+## The door that never opens: a panel on the inside of the back wall. The
+## wall behind it is what is solid.
+func _add_back_door() -> void:
+	var material := StandardMaterial3D.new()
+	material.albedo_color = DOOR_COLOR.darkened(BACK_DOOR_DARKEN)
+	var box := BoxMesh.new()
+	box.size = Vector3(DOOR_WIDTH, DOOR_HEIGHT, BACK_DOOR_PROUD * 2.0)
+	box.material = material
+	var panel := MeshInstance3D.new()
+	panel.name = "BackDoor"
+	panel.mesh = box
+	panel.position = Vector3(0.0, DOOR_HEIGHT / 2.0, -(front + DEPTH))
+	add_child(panel)
 
 
 ## Adds a solid, immovable box on the world layer.

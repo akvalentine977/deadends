@@ -225,10 +225,11 @@ func _check_section_change() -> void:
 	_check_new_map(main, second_plan, old_city, old_barricade)
 	check(me.is_alive() and is_equal_approx(me.health.health, me.health.max_health) and other.is_alive() and is_equal_approx(other.health.health, other.health.max_health),
 		"both players are alive with full health, %.0f and %.0f" % [me.health.health, other.health.health])
-	check(main.city.cell_at(me.position) == second_plan.start and main.city.cell_at(other.position) == second_plan.start,
-		"both stand in the new start square %s, at %s and %s" % [second_plan.start, main.city.cell_at(me.position), main.city.cell_at(other.position)])
+	check(main.city.start_room != null and main.city.start_room.contains(me.position) and main.city.start_room.contains(other.position),
+		"both stand in the new section's start room: has one=%s, inside %s and %s" % [
+			main.city.start_room != null, main.city.at_start(me.position), main.city.at_start(other.position)])
 	check(is_equal_approx(wrapf(me.rotation.y - main.city.start_yaw(), -PI, PI), 0.0),
-		"the local player faces up the new route, yaw %.2f expected %.2f" % [me.rotation.y, main.city.start_yaw()])
+		"the local player faces the start room's door, yaw %.2f expected %.2f" % [me.rotation.y, main.city.start_yaw()])
 	check(me.weapon.in_magazine == me.weapon.data.magazine_size, "with a full magazine, %d" % me.weapon.in_magazine)
 	check(main.spawner.alive_count() == 0 and main.spawner.kills == 0 and main.waves.number == 0 and main.spawner.enabled,
 		"no zombies, no kills, waves from the start, spawning on: alive=%d kills=%d wave=%d enabled=%s" % [main.spawner.alive_count(), main.spawner.kills, main.waves.number, main.spawner.enabled])

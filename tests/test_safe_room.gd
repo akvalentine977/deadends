@@ -36,6 +36,8 @@ const HEAD_HEIGHT: float = 1.5
 const HOLD_FRAMES: int = 3
 const TAP_FRAMES: int = 2
 const SETTLE_FRAMES: int = 2
+## Metres beyond the doorway rule's own clearance a player stands to be clear of it.
+const CLEAR_MARGIN: float = 0.1
 ## Physics steps that outlast the door's interval between uses.
 const INTERVAL_FRAMES: int = int(SafeRoom.USE_INTERVAL * PHYSICS_FPS) + 2
 
@@ -58,6 +60,8 @@ func run() -> void:
 		return
 	me.reads_input = false
 	var room: SafeRoom = main.city.safe_room
+	check(main.city.start_room == null and main.get_node_or_null("City/StartRoom") == null and main.get_node_or_null("City/EdgeSouth") != null,
+		"the first section begins in the street: start room=%s, whole south wall=%s" % [main.city.start_room, main.get_node_or_null("City/EdgeSouth") != null])
 	_check_place(main, room)
 	await _check_walk_in(main, room)
 	# A second living player at the start, so that nothing below completes
@@ -157,6 +161,19 @@ func _check_door_rules(main: Node3D, room: SafeRoom, me: Player) -> void:
 	await physics_frames(INTERVAL_FRAMES)
 	_stand(me, room.door_position())
 	_check_use(room, me, false, false, "the door does not close on a player standing in the doorway")
+	var clear: float = SafeRoom.DOORWAY_CLEARANCE + CLEAR_MARGIN
+	_stand(me, room.door_position() + Vector3(SafeRoom.DOOR_WIDTH / 2.0 - SafeRoom.PLAYER_RADIUS, 0.0, clear - CLEAR_MARGIN * 2.0))
+	_check_use(room, me, false, false, "nor on one %.1f m from its plane at the doorpost" % (clear - CLEAR_MARGIN * 2.0))
+	_stand(me, room.door_position() + Vector3(0.0, 0.0, clear))
+	_check_use(room, me, true, true, "%.1f m in front of it, clear of the slab, a player closes it" % clear)
+	await physics_frames(INTERVAL_FRAMES)
+	_check_use(room, me, true, false, "and opens it again from there")
+	await physics_frames(INTERVAL_FRAMES)
+	_stand(me, room.door_position() + Vector3(0.0, 0.0, -clear))
+	_check_use(room, me, true, true, "%.1f m behind it, clear of the slab, a player closes it" % clear)
+	await physics_frames(INTERVAL_FRAMES)
+	_check_use(room, me, true, false, "and opens it again from there")
+	await physics_frames(INTERVAL_FRAMES)
 	var inside: Vector3 = room.door_position() + Vector3(0.0, 0.0, -near)
 	_stand(me, inside)
 	check(room.contains(inside), "%.1f m behind the door is inside the room, contains=%s" % [near, room.contains(inside)])
@@ -200,6 +217,15 @@ func _check_use_key(main: Node3D, room: SafeRoom, me: Player) -> void:
 	_stand(me, room.door_position() + Vector3(0.0, 0.0, STAND_OFF))
 	await physics_frames(wait_out)
 	check(main.hud.prompt_label.text == "E  close the door", "in reach of the open door the HUD says 'E  close the door': '%s'" % main.hud.prompt_label.text)
+	_stand(me, room.door_position())
+	await physics_frames(SETTLE_FRAMES)
+	check(main.hud.prompt_label.text == "Someone is standing in the doorway", "standing in the doorway the HUD says why the door will not close: '%s'" % main.hud.prompt_label.text)
+	me.wants_use = true
+	await physics_frames(HOLD_FRAMES)
+	me.wants_use = false
+	check(not room.is_closed(), "and the use key does not close it, closed=%s" % room.is_closed())
+	_stand(me, room.door_position() + Vector3(0.0, 0.0, STAND_OFF))
+	await physics_frames(SETTLE_FRAMES)
 	var changes: Array[int] = [0]
 	room.door_changed.connect(func(_closed: bool) -> void: changes[0] += 1)
 	me.wants_use = true
@@ -252,8 +278,73 @@ func _check_sections_and_rounds(main: Node3D, room: SafeRoom, me: Player) -> voi
 		return
 	check(not next_room.is_closed() and not next_room.locked and main.get_node_or_null("City/SafeRoom") == next_room,
 		"its door is open and unlocked, at the same path: closed=%s, locked=%s" % [next_room.is_closed(), next_room.locked])
-	check(not next_room.contains(me.position) and main.city.cell_at(me.position) == main.city.plan.start,
-		"and the player is at the new start %s, not in it: in square %s, in the room=%s" % [main.city.plan.start, main.city.cell_at(me.position), next_room.contains(me.position)])
+	await _check_start_room(main, next_room, me)
+
+
+# --- The room a later section begins in ------------------------------------------------------
+
+func _check_start_room(main: Node3D, end_room: SafeRoom, me: Player) -> void:
+	var start: SafeRoom = main.city.start_room
+	check(start != null and main.get_node_or_null("City/StartRoom") == start and start != end_room,
+		"section 2 has a start room, the node City/StartRoom: %s" % main.get_node_or_null("City/StartRoom"))
+	if start == null:
+		return
+	var city: CityBuilder = main.city
+	var south: float = city.map_size().y / 2.0
+	var door: Vector3 = start.door_position()
+	var start_square: Vector3 = city.cell_center(city.plan.start)
+	check(is_equal_approx(door.x, start_square.x) and is_equal_approx(door.z, south + CityBuilder.EDGE_WALL_THICKNESS / 2.0),
+		"its doorway is in the south edge wall at the middle of the start square: door (%.1f, %.1f), expected (%.1f, %.1f)" % [
+			door.x, door.z, start_square.x, south + CityBuilder.EDGE_WALL_THICKNESS / 2.0])
+	check(start.center().z > south + CityBuilder.EDGE_WALL_THICKNESS and main.get_node_or_null("City/EdgeSouth") == null
+			and main.get_node_or_null("City/EdgeSouthWest") != null and main.get_node_or_null("City/EdgeSouthEast") != null,
+		"the room lies beyond the south wall, which is in two pieces round the doorway: centre z %.1f, wall from %.1f" % [start.center().z, south])
+	check(start.is_closed() and (start.get_node("Door") as StaticBody3D).collision_layer == 1 and not start.locked,
+		"its door starts closed, solid and not locked: closed=%s, layer %d, locked=%s" % [start.is_closed(), (start.get_node("Door") as StaticBody3D).collision_layer, start.locked])
+	check(start.get_node_or_null("BackDoor") != null and end_room.get_node_or_null("BackDoor") != null,
+		"each room has a second door that does not open, on its back wall: start room %s, end room %s" % [start.get_node_or_null("BackDoor") != null, end_room.get_node_or_null("BackDoor") != null])
+	check(start.contains(me.position) and city.at_start(me.position) and not end_room.contains(me.position),
+		"the player begins inside the start room: in it=%s, at_start=%s" % [start.contains(me.position), city.at_start(me.position)])
+	var inside: int = 0
+	for spawn: Vector3 in main.player_spawns:
+		if start.contains(spawn):
+			inside += 1
+	check(main.player_spawns.size() == 4 and inside == 4, "all four start places are inside the start room, %d of %d" % [inside, main.player_spawns.size()])
+	check(is_zero_approx(wrapf(me.rotation.y, -PI, PI)), "facing north, at the door, yaw %.2f" % me.rotation.y)
+	var from: Vector3 = start.center() + Vector3(0.0, RAY_HEIGHT, 0.0)
+	var out: Vector3 = start_square + Vector3(0.0, RAY_HEIGHT, 0.0)
+	check(_ray_hits(main, from, out) == "Door", "a ray from the middle of the room toward the start square stops at the closed door, hit '%s'" % _ray_hits(main, from, out))
+
+	# The player opens it with the use key and may walk out.
+	await physics_frames(SETTLE_FRAMES)
+	check(main.hud.prompt_label.text == "", "from its start place the door is out of reach and nothing is offered: '%s'" % main.hud.prompt_label.text)
+	_stand(me, door + Vector3(0.0, 0.0, STAND_OFF))
+	await physics_frames(SETTLE_FRAMES)
+	check(start.contains(me.position) and main.hud.prompt_label.text == "E  open the door",
+		"%.1f m inside the door the HUD says 'E  open the door': '%s'" % [STAND_OFF, main.hud.prompt_label.text])
+	me.wants_use = true
+	await physics_frames(HOLD_FRAMES)
+	me.wants_use = false
+	check(not start.is_closed() and _ray_hits(main, from, out) == "", "the use key opens it and the way out is clear: closed=%s, ray hit '%s'" % [start.is_closed(), _ray_hits(main, from, out)])
+	await physics_frames(INTERVAL_FRAMES)
+
+	# Shutting it again with the player inside is not the end of the section.
+	start.host_set_closed(true)
+	await physics_frames(NOTICE_FRAMES)
+	check(main.section_state == main.SectionState.PLAYING and not main.finish_reached(),
+		"everyone inside the START room with its door closed does not complete the section, state %d" % main.section_state)
+	start.host_set_closed(false)
+
+	# Everyone dead: the round begins again as the section did.
+	end_room.host_set_closed(true)
+	_stand(me, start_square)
+	me.health.apply_damage(LETHAL)
+	await physics_frames(SETTLE_FRAMES)
+	main.restart_round()
+	await physics_frames(SETTLE_FRAMES)
+	check(start.is_closed() and not end_room.is_closed() and me.is_alive() and start.contains(me.position),
+		"a restarted round shuts the start room, opens the end room and puts the player back inside: start closed=%s, end closed=%s, inside=%s" % [
+			start.is_closed(), end_room.is_closed(), start.contains(me.position)])
 
 
 func _stand(player: Player, at: Vector3) -> void:

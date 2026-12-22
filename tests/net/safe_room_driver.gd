@@ -21,10 +21,13 @@ extends NetDriver
 ##   4. Both players go inside and the client closes the door: the section is
 ##      complete on both machines, and the door is locked (the client's
 ##      messages during the pause do not open it).
-##   5. Section 2 has a new room with an open door on both machines.
-##   6. The host closes that door with everyone outside, the client leaves,
-##      and a third process joins (--phase=late): in the very call that puts
-##      its own player into the tree, its door is already closed and solid.
+##   5. Section 2 has a new room with an open door on both machines, and
+##      begins in a start room whose door is closed on both, with both players
+##      inside. The client opens that door with the use key.
+##   6. The host closes the end room's door with everyone outside, the client
+##      leaves, and a third process joins (--phase=late): in the very call
+##      that puts its own player into the tree, the end room's door is already
+##      closed and solid and the start room's already open.
 ## The host keeps step with each client by `go` (host to client) and `report`
 ## (client to host) messages, sent through this node.
 ## Side effects: starts those two child processes, one at a time, and kills
@@ -146,13 +149,17 @@ func _door(main: Node) -> Dictionary:
 		"section": Net.section,
 		"state": int(main.section_state),
 		"prompt": main.hud.prompt_label.text,
+		"has_start": main.city.start_room != null,
+		"start_closed": main.city.start_room != null and main.city.start_room.is_closed(),
+		"in_start": main.player != null and main.city.at_start(main.player.position),
 		"message": main.hud.message_label.text if main.hud.message_label.visible else "",
 	}
 
 
 func _text(view: Dictionary) -> String:
-	return "closed=%s, layer %d, section %d, state %d, prompt '%s'" % [
-		view.get("closed", "?"), int(view.get("layer", -1)), int(view.get("section", -2)) + 1, int(view.get("state", -1)), view.get("prompt", "")]
+	return "closed=%s, layer %d, section %d, state %d, prompt '%s', start room=%s, its door closed=%s, player at start=%s" % [
+		view.get("closed", "?"), int(view.get("layer", -1)), int(view.get("section", -2)) + 1, int(view.get("state", -1)), view.get("prompt", ""),
+		view.get("has_start", "?"), view.get("start_closed", "?"), view.get("in_start", "?")]
 
 
 ## Client: runs inside add_child of every node. When it is this machine's own
@@ -226,6 +233,7 @@ func _run_host() -> void:
 		return
 	var seen: Dictionary = _reports["play_joined"]
 	check(seen["has_room"] and not seen["closed"] and seen["layer"] == 0, "when its player appeared the client's door was open: %s" % _text(seen))
+	check(not seen["has_start"] and main.city.start_room == null, "the first section has no start room on either machine: client %s, host %s" % [seen["has_start"], main.city.start_room != null])
 
 	# 1. Out of reach.
 	await _ask("far")
@@ -274,6 +282,21 @@ func _run_host() -> void:
 	check(not room.is_closed() and not room.locked, "section 2's door is open and unlocked on the host, closed=%s, locked=%s" % [room.is_closed(), room.locked])
 	seen = await _ask("next")
 	check(seen.get("section", -1) == 1 and not seen.get("closed", true) and seen.get("layer", 1) == 0, "and open on the client: %s" % _text(seen))
+	var start: SafeRoom = main.city.start_room
+	check(start != null and start.is_closed() and start.contains(main.player.position),
+		"the host begins section 2 inside a start room with its door closed: room=%s, closed=%s" % [start != null, start != null and start.is_closed()])
+	check(seen.get("has_start", false) and seen.get("start_closed", false) and seen.get("in_start", false), "and so does the client: %s" % _text(seen))
+	if start == null:
+		_stop_client()
+		return
+	_changes = 0
+	start.door_changed.connect(func(_closed: bool) -> void: _changes += 1)
+	seen = await _ask("out")
+	var let_out: bool = await wait_until(func() -> bool: return not start.is_closed(), STEP_WAIT)
+	check(let_out and _changes == 1, "the client's use key opens the start room's door on the host, once: closed=%s, changes=%d" % [start.is_closed(), _changes])
+	check(not seen.get("start_closed", true), "and on the client: %s" % _text(seen))
+	await wait_seconds(QUIET)
+	check(main.section_state == main.SectionState.PLAYING and Net.section == 1, "which does not end or change the section, state %d, section %d" % [main.section_state, Net.section + 1])
 
 	# 6. A late joiner finds it as it stands.
 	room.host_set_closed(true)
@@ -292,6 +315,7 @@ func _run_host() -> void:
 	seen = _reports["late_joined"]
 	check(seen["has_room"] and seen["closed"] and seen["layer"] == 1 and not seen["shape_off"] and seen["section"] == 1,
 		"when its player appeared the late joiner's door was already closed and solid: %s, shape_off=%s" % [_text(seen), seen.get("shape_off", "?")])
+	check(seen.get("has_start", false) and not seen.get("start_closed", true), "and its start room's door, which begins closed, was already open: %s" % _text(seen))
 	await _client_passed(main, "late")
 
 
@@ -386,6 +410,20 @@ func _run_client() -> void:
 	check(moved and main.city.safe_room != room, "the client is on section 2 with a new safe room: section %d, state %d, new room=%s" % [Net.section + 1, main.section_state, main.city.safe_room != room])
 	room = main.city.safe_room
 	report.rpc_id(1, "next", _door(main))
+
+	await _wait_go("out")
+	var start: SafeRoom = main.city.start_room
+	check(start != null, "the client has a start room in section 2, has one=%s" % (start != null))
+	if start != null:
+		# Inside the room, the door lies along its own -Z.
+		_stand(main.player, start.to_global(Vector3(0.0, 0.0, -(start.front / 2.0 + STAND_OFF))))
+		await wait_seconds(MOVE_WAIT)
+		check(start.contains(main.player.position) and main.hud.prompt_label.text == "E  open the door",
+			"inside the start room, in reach, the client is offered to open the door: '%s'" % main.hud.prompt_label.text)
+		await _press_use(main)
+		var let_out: bool = await wait_until(func() -> bool: return not start.is_closed(), CHANGE_WAIT)
+		check(let_out, "the client's own start-room door opens when the host says so, within %.0f s: %s" % [CHANGE_WAIT, _text(_door(main))])
+	report.rpc_id(1, "out", _door(main))
 
 	await _wait_go("shut")
 	var shut: bool = await wait_until(func() -> bool: return room.is_closed(), CHANGE_WAIT)

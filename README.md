@@ -32,7 +32,7 @@ pull that adds a file with `class_name`, or the game opens a blank window.
     godot --path ~/Projects/deadends -e       # open the editor
 
 Controls: W A S D move, mouse looks, left button fires, R reloads, Space jumps,
-Shift sprints, E opens and closes the safe room's door, Esc frees the mouse
+Shift sprints, E opens and closes a safe room's door, Esc frees the mouse
 pointer (click to take it back). When everyone is dead, Enter on the host's
 machine starts a new round.
 
@@ -44,16 +44,23 @@ in the north edge wall at the finish square (the green pillar of light stands
 over it). A section is complete when every LIVING player is inside the room
 and its door is closed (at least one must be alive; the dead are not waited
 for, and a player who has left is not counted). Any living player within 3 m
-of the door opens or closes it with E, from either side; an open door lets
-zombies in, a closed one stops players, zombies and bullets, and it will not
-close on someone standing in the doorway. Then every machine
+of the door opens or closes it with E, from either side and facing any way;
+an open door lets zombies in, a closed one stops players, zombies and
+bullets, and it will not close while someone stands in the doorway itself
+(the screen says so). Then every machine
 shows "Section n of N complete", the zombies are cleared and stop coming,
 and after 4 s the next section loads everywhere: a new city, and every
-player, the dead included, back alive with full health and a full gun at
-its start. Barricades, zombies, kills and waves start afresh in each section.
-The room holds nothing yet (no supplies, health packs or guns). Everyone
-dying in a section restarts that same section (same map, door open again) on
-the host's Enter, as before. Completing the last section ends the run: everyone
+player, the dead included, back alive with full health and a full gun in
+its **start room**. Every section after the first begins in one: the same
+room turned round, beyond the south edge wall at the start square, with its
+door closed, so to the players it is the room they just shut themselves
+into. They open that door with E and walk out into the new map. Each room
+also shows a second, darker door on its back wall that never opens: in the
+room that ends a section it stands for the way on, in the room that begins
+one for the way they came in. Zombies do not come into a start room. Barricades, zombies, kills and waves start afresh in each section.
+The rooms hold nothing yet (no supplies, health packs or guns). Everyone
+dying in a section restarts that same section on the host's Enter, as
+before: same map, everyone back at its start, the doors as they began. Completing the last section ends the run: everyone
 sees "Run complete", and Enter on the host's machine starts a new run.
 
 Section 1 of a run is the map `--seed` names; each later section's seed is
@@ -180,8 +187,9 @@ An eighth (about 15 s) is about the safe room's door. A client works it with
 the use key and both machines must agree on it; the host must refuse door
 messages from out of reach, for another section, in a flood, and once the
 section is complete; closing it with everyone inside must end the section on
-both; and a third process that joins later must find the door closed from
-the moment its own player exists:
+both; the next section must begin inside a start room whose door the client
+opens; and a third process that joins later must find both doors as they
+stand from the moment its own player exists:
 
     godot --headless --path . -- --host --port=24691 --driver=res://tests/net/safe_room_driver.gd
 
@@ -240,8 +248,9 @@ take it off-screen instead, with nothing appearing on the desktop:
   machine (`Main._receive_section`); the level scene, the players (same
   node paths), the HUD and the network session stay. Something that should
   happen between sections (a score, loot) belongs in `Main.load_section`.
-- The safe room (`scripts/safe_room.gd`, node `Main/City/SafeRoom`): only the
-  host moves its door. A client's use of it is a request with no figures but
+- The safe rooms (`scripts/safe_room.gd`; `Main/City/SafeRoom` ends a section,
+  `Main/City/StartRoom` begins every section but the first): only the host
+  moves a door. A client's use of it is a request with no figures but
   the section number; the host checks the sender's player is alive and in
   reach, that the door is not locked, that nobody stands in the doorway, and
   that the door did not change a moment ago. Both door messages carry the

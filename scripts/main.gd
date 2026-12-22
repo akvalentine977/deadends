@@ -42,8 +42,10 @@ extends Node3D
 ## section. The safe room holds nothing yet, and there is no score or loot
 ## between sections (load_section is the place for them).
 ## The use key: every machine watches its own player's `wants_use` intent
-## (_handle_use), shows what it would do when the safe room's door is in
+## (_handle_use), shows what it would do when a safe room's door is in
 ## reach, and passes a fresh press to the door, which asks the host.
+## Every section after the first begins inside a safe room (City/StartRoom)
+## with its door closed: the players open it and walk out into the new map.
 
 const PLAYER_SCENE: PackedScene = preload("res://scenes/player.tscn")
 const ZOMBIE_SCENE: PackedScene = preload("res://scenes/zombie.tscn")
@@ -104,6 +106,8 @@ const SECTION_SETTLE: float = 1.0
 const USE_KEY_NAME: String = "E"
 const PROMPT_CLOSE_DOOR: String = USE_KEY_NAME + "  close the door"
 const PROMPT_OPEN_DOOR: String = USE_KEY_NAME + "  open the door"
+## Shown in place of the offer to close while somebody stands in the doorway.
+const PROMPT_DOORWAY_BLOCKED: String = "Someone is standing in the doorway"
 
 ## The number this level is built from, the same on every machine: the
 ## current section's map seed. The test room ignores it.
@@ -253,7 +257,10 @@ func restart_round() -> void:
 		slot += 1
 	spawner.enabled = true
 	if city != null:
+		# The doors as the section began: the way out shut, the way in open.
 		city.safe_room.host_set_closed(false)
+		if city.start_room != null:
+			city.start_room.host_set_closed(true)
 	_round_restarted()
 	Net.send_ready(self, &"_receive_round_restarted")
 
@@ -290,14 +297,27 @@ func _handle_use() -> void:
 	_use_was_down = down
 	if city == null or player == null:
 		return
-	var room: SafeRoom = city.safe_room
-	var in_reach: bool = player.is_alive() and section_state == SectionState.PLAYING and room.in_use_range(player.global_position)
-	if not in_reach:
+	var room: SafeRoom = _door_in_reach()
+	if room == null:
 		hud.set_prompt("")
 		return
-	hud.set_prompt(PROMPT_OPEN_DOOR if room.is_closed() else PROMPT_CLOSE_DOOR)
+	if room.is_closed():
+		hud.set_prompt(PROMPT_OPEN_DOOR)
+	else:
+		hud.set_prompt(PROMPT_DOORWAY_BLOCKED if room.doorway_blocked() else PROMPT_CLOSE_DOOR)
 	if fresh:
 		room.use(player)
+
+
+## The safe room whose door this machine's living player can reach while the
+## section is being played, or null.
+func _door_in_reach() -> SafeRoom:
+	if city == null or player == null or not player.is_alive() or section_state != SectionState.PLAYING:
+		return null
+	for room: SafeRoom in [city.safe_room, city.start_room]:
+		if room != null and room.in_use_range(player.global_position):
+			return room
+	return null
 
 
 ## True when the section's completion rule holds now (Sections.is_complete)
@@ -388,7 +408,8 @@ func _load_section_here() -> void:
 ## Builds the city for `seed_value` under this node, with its navigation map.
 func _build_city(seed_value: int) -> void:
 	map_seed = seed_value
-	city = CityBuilder.build(self, CityPlan.generate(seed_value))
+	# Every section after the first begins in a safe room.
+	city = CityBuilder.build(self, CityPlan.generate(seed_value), Net.section > 0)
 	player_spawns = city.player_spawns()
 	LevelNav.bake(self, city.walkable_bounds())
 
@@ -460,9 +481,11 @@ func request_world() -> void:
 	# down earlier is already gone when its player is created.
 	for barricade: Barricade in all_barricades():
 		barricade.health.send_state_to(id)
-	# And the safe room's door, the same way.
+	# And the safe rooms' doors, the same way.
 	if city != null:
 		city.safe_room.send_state_to(id)
+		if city.start_room != null:
+			city.start_room.send_state_to(id)
 	# ...then the newcomer's own player, created on every machine.
 	Net.ready_peers.append(id)
 	_create_player_everywhere(id)

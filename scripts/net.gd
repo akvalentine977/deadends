@@ -15,8 +15,13 @@ extends Node
 ## either. Nothing is written to disk and nothing is contacted except the
 ## address given to join().
 ## Joining: the host answers a new connection with a welcome carrying the
-## level kind and the map seed (the number every machine builds the same map
-## from), and only then does the joiner load the level. A fifth player is told the game is full.
+## level kind, the run's first seed, the section being played and how many
+## sections the run has; the joiner works the map seed (the number every
+## machine builds the same map from) out of the first two (Sections.section_seed),
+## and only then loads the level. A fifth player is told the game is full.
+## Runs and sections: a run is `section_count` sections (scripts/sections.gd).
+## This node only holds which section is being played; scripts/main.gd decides
+## when one is complete and tells the other machines to load the next.
 ## Scope: private games by address only. No matchmaking, no dedicated server,
 ## no cheat protection, no player names yet.
 
@@ -76,6 +81,16 @@ var forced_seed: int = 0
 var level: Level = Level.ROOM
 ## The level the next solo or hosted game uses (--level=room, and tests).
 var next_level: Level = Level.CITY
+## The seed the run began with (the first section's map seed). The same on
+## every machine; map_seed is worked out from it and `section`.
+var run_seed: int = 0
+## The section being played, 0 for the first. The same on every machine.
+var section: int = 0
+## How many sections this run has. The host's, sent to everyone in the welcome.
+var section_count: int = Sections.DEFAULT_COUNT
+## When not 0, the next solo or hosted game has this many sections instead of
+## Sections.DEFAULT_COUNT (--sections=N, and tests). Already clamped.
+var forced_sections: int = 0
 
 var _join_time_left: float = 0.0
 ## Host only: machines turned away because the game was full. They get no
@@ -115,7 +130,7 @@ func start_solo() -> void:
 	_close_peer()
 	mode = Mode.SOLO
 	ready_peers = [1]
-	map_seed = _pick_seed()
+	_start_run()
 	level = next_level
 	session_started.emit()
 
@@ -133,7 +148,7 @@ func host(port: int = DEFAULT_PORT) -> Error:
 	multiplayer.multiplayer_peer = peer
 	mode = Mode.HOST
 	ready_peers = [1]
-	map_seed = _pick_seed()
+	_start_run()
 	level = next_level
 	session_started.emit()
 	return OK
@@ -174,6 +189,27 @@ func send_ready(node: Node, method: StringName, arguments: Array = [], skip: Arr
 		var call_arguments: Array = [peer, method]
 		call_arguments.append_array(arguments)
 		node.callv(&"rpc_id", call_arguments)
+
+
+## Host (or solo) only: a new run from its first section, on a new seed (the
+## forced one again under --seed, so the same run comes back). The level
+## tells the other machines.
+func new_run() -> void:
+	begin_section(_pick_seed(), 0, section_count)
+
+
+## Sets which section of which run is being played, and the map seed that
+## follows from them. The host calls it when a section starts; a client when
+## the host says so.
+func begin_section(first_seed: int, section_number: int, count: int) -> void:
+	run_seed = first_seed
+	section = maxi(section_number, 0)
+	section_count = Sections.clamp_count(count)
+	map_seed = Sections.section_seed(run_seed, section)
+
+
+func _start_run() -> void:
+	begin_section(_pick_seed(), 0, forced_sections if forced_sections != 0 else Sections.DEFAULT_COUNT)
 
 
 func _close_peer() -> void:
@@ -226,7 +262,7 @@ func _on_peer_connected(id: int) -> void:
 			if _refused.has(id) and multiplayer.multiplayer_peer is ENetMultiplayerPeer:
 				(multiplayer.multiplayer_peer as ENetMultiplayerPeer).disconnect_peer(id))
 		return
-	_receive_welcome.rpc_id(id, map_seed, int(level))
+	_receive_welcome.rpc_id(id, run_seed, section, section_count, int(level))
 	peer_joined.emit(id)
 
 
@@ -245,11 +281,11 @@ func _on_connected_to_server() -> void:
 
 ## Runs on a client: the host has let it in. Loads the level from here.
 @rpc("authority", "call_remote", "reliable")
-func _receive_welcome(seed_value: int, level_kind: int) -> void:
+func _receive_welcome(first_seed: int, section_number: int, count: int, level_kind: int) -> void:
 	if mode != Mode.CLIENT or not is_connecting:
 		return
 	is_connecting = false
-	map_seed = seed_value
+	begin_section(first_seed, section_number, count)
 	level = Level.CITY if level_kind == Level.CITY else Level.ROOM
 	session_started.emit()
 

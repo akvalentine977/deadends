@@ -32,8 +32,10 @@ reviews:
     - path: "**/*.gd"
       instructions: >-
         Godot 4.8, statically typed GDScript, tab indentation. Every script
-        opens with a `##` comment block giving its purpose, side effects and
-        scope. Networking is host-authoritative: only the host changes health,
+        has a `##` comment block giving its purpose, side effects and scope,
+        placed directly after its `class_name` and `extends` lines (that
+        position is the project's convention; do not ask for it to be moved
+        above them). Networking is host-authoritative: only the host changes health,
         spawns or moves zombies, counts kills or restarts a round; a client
         decides only its own player's movement and aim. An `any_peer` RPC must
         check who sent it. Anything that shapes the map (scripts/map/) must

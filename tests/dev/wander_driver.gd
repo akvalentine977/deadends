@@ -13,7 +13,9 @@ extends NetDriver
 ## zombie within 25 m, reloads when the magazine is empty, and prints one line
 ## every 10 s. When the player dies it releases every intent and waits for the
 ## round to bring it back; when the level goes away and comes back (a new
-## session) it starts again from the top.
+## session) it starts again from the top. A new section keeps the same level
+## and player, so it simply carries on there; alone or hosting, it starts a
+## new run itself once a run is over (nothing presses Enter for it).
 ##
 ## Follow mode (launch argument `--follow`, after the bare `--`, next to
 ## --driver=...): instead of wandering, the player follows the nearest OTHER
@@ -237,6 +239,8 @@ func _drive() -> void:
 		if not _me.is_alive():
 			await _wait_for_respawn()
 			continue
+		# A run that has ended leaves everyone standing: start the next one.
+		_ask_for_restart()
 		_step(get_physics_process_delta_time())
 		await get_tree().physics_frame
 
@@ -451,9 +455,10 @@ func _wait_for_respawn() -> void:
 		await get_tree().physics_frame
 
 
-## Dead, alone (or hosting), and nobody alive: ask the level for a new round.
-## The level only grants it when the restart conditions hold (its own check),
-## so asking is always safe; a client never asks at all.
+## Dead, alone (or hosting), and nobody alive, or the run is over: ask the
+## level for a new round (a new run, after the last section). The level's own
+## can_restart() decides, as it does for the host's Enter key, so asking is
+## always safe; a client never asks at all.
 func _ask_for_restart() -> void:
 	_restart_left -= get_physics_process_delta_time()
 	if _restart_left > 0.0:
@@ -461,9 +466,9 @@ func _ask_for_restart() -> void:
 	_restart_left = RESTART_EVERY
 	if not multiplayer.is_server():
 		return
-	if _main == null or not _main.has_method("anyone_alive"):
+	if _main == null or not _main.has_method("can_restart"):
 		return
-	if bool(_main.call("anyone_alive")):
+	if not bool(_main.call("can_restart")):
 		return
 	_main.call("restart_round")
 

@@ -1,6 +1,7 @@
 class_name Hud
 extends CanvasLayer
-## Hud -- the in-game overlay: crosshair, health, ammo, kills, wave, messages.
+## Hud -- the in-game overlay: crosshair, health, ammo, kills, wave, section,
+## messages.
 ##
 ## Purpose: shows the player's state. Everything is built in code inside
 ## _ready(); there is no scene file for it. Game code calls the set_* and
@@ -20,6 +21,9 @@ var ammo_label: Label
 var kills_label: Label
 ## Top-left of the screen: the wave line.
 var wave_label: Label
+## Top-middle of the screen: which section of the run ("Section 2 of 5");
+## empty in the test room, which has no sections.
+var section_label: Label
 ## Centred, large, hidden until show_message().
 var message_label: Label
 
@@ -34,6 +38,8 @@ func _ready() -> void:
 	ammo_label = _make_label("0 / 0", Control.PRESET_BOTTOM_RIGHT, 28)
 	kills_label = _make_label("Kills 0", Control.PRESET_TOP_RIGHT, 28)
 	wave_label = _make_label("", Control.PRESET_TOP_LEFT, 28)
+	section_label = _make_label("", Control.PRESET_CENTER_TOP, 28)
+	section_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	message_label = _make_label("", Control.PRESET_CENTER, 48)
 	message_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	message_label.visible = false
@@ -60,6 +66,8 @@ func _make_label(text: String, preset: Control.LayoutPreset, font_size: int) -> 
 			label.grow_vertical = Control.GROW_DIRECTION_BEGIN
 		Control.PRESET_TOP_RIGHT:
 			label.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+		Control.PRESET_CENTER_TOP:
+			label.grow_horizontal = Control.GROW_DIRECTION_BOTH
 	return label
 
 
@@ -89,6 +97,11 @@ func set_kills(count: int) -> void:
 ## Shows the wave line as given, for example "Wave 3  -  14 left".
 func set_wave(text: String) -> void:
 	wave_label.text = text
+
+
+## Shows the section line as given, for example "Section 2 of 5".
+func set_section(text: String) -> void:
+	section_label.text = text
 
 
 ## Shows `text` in the large centred label.

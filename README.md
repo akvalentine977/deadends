@@ -35,6 +35,27 @@ Controls: W A S D move, mouse looks, left button fires, R reloads, Space jumps,
 Shift sprints, Esc frees the mouse pointer (click to take it back). When
 everyone is dead, Enter on the host's machine starts a new round.
 
+### A run and its sections
+
+A game is a **run** of **sections**, 5 by default. Each section is one city
+map: get from the start square to the finish square (the green pillar of
+light). A section is complete when every LIVING player stands within 6 m of
+the finish square's centre (at least one must be alive; the dead are not
+waited for, and a player who has left is not counted). Then every machine
+shows "Section n of N complete", the zombies are cleared and stop coming,
+and after 4 s the next section loads everywhere: a new city, and every
+player, the dead included, back alive with full health and a full gun at
+its start. Barricades, zombies, kills and waves start afresh in each section.
+Everyone dying in a section restarts that same section (same map) on the
+host's Enter, as before. Completing the last section ends the run: everyone
+sees "Run complete", and Enter on the host's machine starts a new run.
+
+Section 1 of a run is the map `--seed` names; each later section's seed is
+worked out from the run's first seed and the section number
+(`Sections.section_seed` in `scripts/sections.gd`), so `--seed=N` gives the
+same run, section after section, on every machine. The old test room
+(`--level=room`) has no finish and no sections.
+
 ## Play together
 
 One player presses **Host a game**. The others type that machine's address
@@ -63,9 +84,12 @@ down with you (without another living player it wanders as before):
     godot --path . -- --join=ADDRESS --driver=res://tests/dev/wander_driver.gd --follow
 
 `--solo` starts a game alone; `--port=N` changes the port; `--seed=N` fixes
-the map seed of a solo or hosted game (default: a random one), so the same
-city comes back; `--level=room` plays in the old single room instead of a
-generated city.
+the first map seed of a solo or hosted run (default: a random one), so the
+same run of cities comes back; `--sections=N` sets how many sections the run
+has, 1 to 9 (default 5; a number outside is held to the nearest limit, and
+anything else is ignored with a warning) on the host or a solo game, and
+joining players are told it by the host; `--level=room` plays in the old
+single room instead of a generated city.
 
 `--bench` (with `--solo`) is the asset bench, for judging a model at real size:
 the old room with every wrapper scene in `scenes/models/` standing in a row
@@ -125,6 +149,27 @@ its own player exists:
 
     godot --headless --path . -- --host --port=24651 --driver=res://tests/net/barricade_late_driver.gd
 
+A sixth (about 30 s) plays a two-section run (`--sections=2`, which the
+driver sets itself) with a client: the host kills the client's player and
+walks its own onto the finish, and both machines must arrive on the same new
+map (equal plan signatures, and section 2's), the client's player alive at
+the new start with the new section's barricades whole; the client then
+leaves and joins again in the same process (a late join without a third
+process) and must arrive in section 2; both on the last finish end the run
+on both machines:
+
+    godot --headless --path . -- --host --port=24671 --driver=res://tests/net/section_driver.gd
+
+A seventh (about 12 s) is about joining a run late. The host plays a
+two-section run and starts three clients one after the other, each a new
+process: one joins while the "section complete" message shows and must follow
+the host to section 2; one joins in section 2 after a barricade was hurt and
+another destroyed, and must have that map and those barricades from the
+moment its own player exists; one joins after the run is over, must be told
+so, and must follow the host into a new run:
+
+    godot --headless --path . -- --host --port=24681 --driver=res://tests/net/section_late_driver.gd
+
 A picture of the running game, for checking layout without playing. Leave out
 `--solo` for a picture of the menu; add `--screenshot-overview` to look
 straight down on the whole map, north at the top:
@@ -166,11 +211,21 @@ take it off-screen instead, with nothing appearing on the desktop:
   code reaches the other machines with `Net.send_ready()`; a client reaches
   the host with `rpc_id(1, ...)` on an `any_peer` function that checks who
   sent it. Playing alone runs the same code as hosting.
-- Joining: the host answers a connection with a welcome carrying the map
-  seed (`Net.map_seed`); only then does the joiner load the level, build it
-  from that seed, and ask for the world (`request_world`, the last line of
-  `Main._ready`). A generated map must be finished before that line, and
+- Joining: the host answers a connection with a welcome carrying the run's
+  first seed, the section being played and the section count; the joiner
+  works the map seed (`Net.map_seed`) out of them, and only then loads the
+  level, builds it from that seed, and asks for the world (`request_world`,
+  the last line of `Main._ready`). The host's answer starts with the section
+  again, so a joiner the host moved on from while it loaded rebuilds first.
+  A generated map must be finished before that line, and
   quickly: a machine silent for 2 to 3 s is dropped (`Net.PEER_TIMEOUT_*`).
+- Sections (`scripts/sections.gd` has the rules, `scripts/main.gd` applies
+  them): only the host decides a section is complete and loads the next. A
+  new section rebuilds the `City` and navigation nodes in place on every
+  machine (`Main._receive_section`); the level scene, the players (same
+  node paths), the HUD and the network session stay. Something that should
+  happen between sections (a safe room, a score, loot) belongs in
+  `Main.load_section`.
 - Nodes that exchange messages must have the same path on every machine:
   players are `Main/Players/<network id>`, zombies `Main/ZombieSpawner/Z<n>`,
   barricades `Main/City/Barricade<n>`.

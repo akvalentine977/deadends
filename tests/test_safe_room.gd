@@ -36,6 +36,13 @@ const HEAD_HEIGHT: float = 1.5
 const HOLD_FRAMES: int = 3
 const TAP_FRAMES: int = 2
 const SETTLE_FRAMES: int = 2
+## Seconds this test holds a completed section before the next loads, so that
+## it can act inside the gap (in play there is no wait but the loading).
+const TEST_PAUSE: float = 4.0
+## Height above the floor of the ray that must pass through the door's window.
+const WINDOW_RAY_HEIGHT: float = 1.6
+## Metres from the door's plane the zombie and the player of the blow check stand.
+const BLOW_STAND: float = 0.55
 ## Metres beyond the doorway rule's own clearance a player stands to be clear of it.
 const CLEAR_MARGIN: float = 0.1
 ## Physics steps that outlast the door's interval between uses.
@@ -51,6 +58,7 @@ func run() -> void:
 	var main: Node3D = (load("res://scenes/main.tscn") as PackedScene).instantiate()
 	root.add_child(main)
 	main.spawner.max_alive = 0
+	main.section_pause = TEST_PAUSE
 	await physics_frames(int(main.SECTION_SETTLE * PHYSICS_FPS) + NOTICE_FRAMES)
 	var me: Player = main.player
 	check(me != null and main.city != null and main.city.safe_room != null,
@@ -111,8 +119,17 @@ func _check_place(main: Node3D, room: SafeRoom) -> void:
 	room.host_set_closed(true)
 	check(_ray_hits(main, from, into) == "Door" and (room.get_node("Door") as StaticBody3D).collision_layer == 1,
 		"closed, the door is solid on the world layer and stops the ray, hit '%s', layer %d" % [_ray_hits(main, from, into), (room.get_node("Door") as StaticBody3D).collision_layer])
+	var lift := Vector3(0.0, WINDOW_RAY_HEIGHT - RAY_HEIGHT, 0.0)
+	check(_ray_hits(main, from + lift, into + lift) != "Door" and room.get_node_or_null("Hinge/Bar1") != null,
+		"but a ray %.1f m up passes through its barred window, hit '%s', bars=%s" % [WINDOW_RAY_HEIGHT, _ray_hits(main, from + lift, into + lift), room.get_node_or_null("Hinge/Bar1") != null])
+	var outside: Vector3 = room.door_position() + Vector3(0.0, 0.0, BLOW_STAND)
+	var within: Vector3 = room.door_position() + Vector3(0.0, 0.0, -BLOW_STAND)
+	check(room.blocks(outside, within) and room.blocks(within, outside) and not room.blocks(outside, outside + Vector3(1.0, 0.0, 0.0)),
+		"closed, nothing reaches across it either way: across=%s, back=%s, along the street=%s" % [room.blocks(outside, within), room.blocks(within, outside), room.blocks(outside, outside + Vector3(1.0, 0.0, 0.0))])
 	check(is_zero_approx((room.get_node("Hinge") as Node3D).rotation.y), "and its panel is swung shut, turned %.2f rad" % (room.get_node("Hinge") as Node3D).rotation.y)
 	room.host_set_closed(false)
+	check(not room.blocks(room.door_position() + Vector3(0.0, 0.0, BLOW_STAND), room.door_position() + Vector3(0.0, 0.0, -BLOW_STAND)),
+		"open, a blow reaches across the doorway")
 	check(_ray_hits(main, from, into) == "WallBack" and not is_zero_approx((room.get_node("Hinge") as Node3D).rotation.y),
 		"opened again, the ray passes and the panel is swung aside, hit '%s', turned %.2f rad" % [_ray_hits(main, from, into), (room.get_node("Hinge") as Node3D).rotation.y])
 
@@ -254,8 +271,9 @@ func _check_sections_and_rounds(main: Node3D, room: SafeRoom, me: Player) -> voi
 	_check_use(room, me, false, true, "and cannot work the door")
 	main.restart_round()
 	await physics_frames(SETTLE_FRAMES)
-	check(not room.is_closed() and me.is_alive() and main.city.safe_room == room, "a restarted round opens the door of the same room, closed=%s, alive=%s, same room=%s" % [room.is_closed(), me.is_alive(), main.city.safe_room == room])
+	check(room.is_closed() and me.is_alive() and main.city.safe_room == room, "a restarted round shuts the door of the same room, closed=%s, alive=%s, same room=%s" % [room.is_closed(), me.is_alive(), main.city.safe_room == room])
 
+	room.host_set_closed(false)
 	# In the room with the door closed: complete, and the door is locked.
 	await physics_frames(int(main.SECTION_SETTLE * PHYSICS_FPS))
 	_stand(me, room.center())
@@ -271,7 +289,7 @@ func _check_sections_and_rounds(main: Node3D, room: SafeRoom, me: Player) -> voi
 	_check_use(room, me, false, true, "so a use leaves it shut")
 	check(main.hud.prompt_label.text == "", "with nothing offered: '%s'" % main.hud.prompt_label.text)
 
-	await physics_frames(int(main.SECTION_PAUSE * PHYSICS_FPS) + LOAD_MARGIN_FRAMES)
+	await physics_frames(int(main.section_pause * PHYSICS_FPS) + LOAD_MARGIN_FRAMES)
 	var next_room: SafeRoom = main.city.safe_room
 	check(Net.section == 1 and next_room != null and not is_instance_valid(room), "the next section has a new safe room and the old one is gone, section %d, new room=%s, old still there=%s" % [Net.section + 1, next_room != null, is_instance_valid(room)])
 	if next_room == null:
@@ -315,6 +333,14 @@ func _check_start_room(main: Node3D, end_room: SafeRoom, me: Player) -> void:
 	var out: Vector3 = start_square + Vector3(0.0, RAY_HEIGHT, 0.0)
 	check(_ray_hits(main, from, out) == "Door", "a ray from the middle of the room toward the start square stops at the closed door, hit '%s'" % _ray_hits(main, from, out))
 
+	await physics_frames(NAV_FRAMES)
+	var path: PackedVector3Array = LevelNav.path(main, end_room.center(), start.center())
+	var miss: float = path[path.size() - 1].distance_to(start.center()) if path.size() > 0 else INF
+	check(path.size() >= 2 and miss < NAV_TOLERANCE,
+		"the walkable-area map runs through the closed door: a path from the end room ends within %.1f m of the middle of the start room, %d points, %.1f m short" % [NAV_TOLERANCE, path.size(), miss])
+	check(start.is_closed() and (start.get_node("Door") as StaticBody3D).collision_layer == 1, "and the door is solid again after that map was made, layer %d" % (start.get_node("Door") as StaticBody3D).collision_layer)
+	await _check_zombie_at_door(main, start, me)
+
 	# The player opens it with the use key and may walk out.
 	await physics_frames(SETTLE_FRAMES)
 	check(main.hud.prompt_label.text == "", "from its start place the door is out of reach and nothing is offered: '%s'" % main.hud.prompt_label.text)
@@ -342,11 +368,44 @@ func _check_start_room(main: Node3D, end_room: SafeRoom, me: Player) -> void:
 	await physics_frames(SETTLE_FRAMES)
 	main.restart_round()
 	await physics_frames(SETTLE_FRAMES)
-	check(start.is_closed() and not end_room.is_closed() and me.is_alive() and start.contains(me.position),
-		"a restarted round shuts the start room, opens the end room and puts the player back inside: start closed=%s, end closed=%s, inside=%s" % [
+	check(start.is_closed() and end_room.is_closed() and me.is_alive() and start.contains(me.position),
+		"a restarted round shuts both rooms and puts the player back inside the start room: start closed=%s, end closed=%s, inside=%s" % [
 			start.is_closed(), end_room.is_closed(), start.contains(me.position)])
 
 
 func _stand(player: Player, at: Vector3) -> void:
 	player.position = at + Vector3(0.0, 0.05, 0.0)
 	player.velocity = Vector3.ZERO
+
+
+## A zombie pressed against the outside of a closed door does not hurt a
+## player standing against the inside; with the door open it does.
+func _check_zombie_at_door(main: Node3D, room: SafeRoom, me: Player) -> void:
+	var door: Vector3 = room.door_position()
+	var out: Vector3 = room.to_global(Vector3(0.0, 0.0, -room.front / 2.0 + BLOW_STAND))
+	var inside: Vector3 = room.to_global(Vector3(0.0, 0.0, -room.front / 2.0 - BLOW_STAND))
+	var zombie: Zombie = main.spawner.spawn_at(out + Vector3(0.0, 0.05, 0.0))
+	check(zombie != null, "a zombie is put against the outside of the start room's door, %.2f m from its plane" % BLOW_STAND)
+	if zombie == null:
+		return
+	var before: float = me.health.health
+	var wait_frames: int = int((zombie.attack_interval + Zombie.WINDUP_TIME) * PHYSICS_FPS * 3.0)
+	for i in wait_frames:
+		_stand(me, inside)
+		await physics_frames(1)
+	var apart: float = zombie.global_position.distance_to(me.global_position)
+	check(is_equal_approx(me.health.health, before) and absf(room.to_local(zombie.global_position).z + room.front / 2.0) < zombie.attack_range,
+		"through the closed door it does no harm in %d steps: health %.0f of %.0f, zombie %.2f m away (reach %.1f m), still outside=%s" % [
+			wait_frames, me.health.health, before, apart, zombie.attack_range, not room.contains(zombie.global_position)])
+	check(not room.contains(zombie.global_position) and room.to_local(zombie.global_position).z > -room.front / 2.0,
+		"and it is still on the street side of the door, %.2f m from its plane" % (room.to_local(zombie.global_position).z + room.front / 2.0))
+	room.host_set_closed(false)
+	for i in wait_frames:
+		_stand(me, inside + (inside - door).normalized())
+		await physics_frames(1)
+	check(me.health.health < before, "with the door open it comes through and hurts the player: health %.0f of %.0f" % [me.health.health, before])
+	Health.find_on(zombie).apply_damage(LETHAL)
+	me.health.reset()
+	room.host_set_closed(true)
+	_stand(me, main.player_spawns[0])
+	await physics_frames(INTERVAL_FRAMES)

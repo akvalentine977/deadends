@@ -21,8 +21,9 @@ extends Node3D
 ## checks every physics step whether every living player is inside the safe
 ## room (scripts/safe_room.gd) with its door closed. When they are the section is complete: zombies are cleared from
 ## every machine and spawning stops (nothing can hurt anyone during the
-## message), every machine shows "Section n of N complete", and after
-## SECTION_PAUSE seconds the host loads the next section everywhere
+## change), and the host loads the next section everywhere at once: no
+## message and no wait (`section_pause` is 0 in play). The last section
+## ends the run instead, with a message
 ## (_receive_section). Loading a section, on every machine, TEARS DOWN the
 ## City node (buildings, rubble, barricades, the safe room and its door, the finish pillar) and the
 ## Navigation node, and builds both again from the new section's seed; the
@@ -90,13 +91,15 @@ const CRATES: Array[Array] = [
 ]
 
 ## What the section is doing. PLAYING: the finish is watched. COMPLETE: the
-## message is up and the next section loads soon. RUN_OVER: the last section
+## door is shut on everyone and the next section is about to load. RUN_OVER: the last section
 ## is done and the host's Enter starts a new run. The host decides it; the
 ## other machines are told. The test room is always PLAYING.
 enum SectionState { PLAYING, COMPLETE, RUN_OVER }
-## Seconds the "Section n of N complete" message shows before the next
-## section loads.
-const SECTION_PAUSE: float = 4.0
+## Seconds between a section's completion and the loading of the next. 0 in
+## play: the next map loads at once, behind the closed doors, and the only
+## wait is the loading itself. Tests lengthen it to act inside that gap,
+## which in play is as long as a map takes to load.
+var section_pause: float = 0.0
 ## Seconds after a section starts before the finish is watched: a client's
 ## position sent before it was moved to the new start may still arrive, and
 ## must not count as standing at the new finish.
@@ -257,8 +260,9 @@ func restart_round() -> void:
 		slot += 1
 	spawner.enabled = true
 	if city != null:
-		# The doors as the section began: the way out shut, the way in open.
-		city.safe_room.host_set_closed(false)
+		# Every door shut: the room the players are back in, and the one
+		# they have yet to reach.
+		city.safe_room.host_set_closed(true)
 		if city.start_room != null:
 			city.start_room.host_set_closed(true)
 	_round_restarted()
@@ -375,7 +379,7 @@ func _start_section_everywhere() -> void:
 ## machine, and starts the pause before the next section, or ends the run.
 func _complete_section() -> void:
 	section_state = SectionState.RUN_OVER if Sections.is_last(Net.section, Net.section_count) else SectionState.COMPLETE
-	_section_timer = SECTION_PAUSE
+	_section_timer = section_pause
 	# The door stays shut from here on.
 	city.safe_room.locked = true
 	spawner.reset()
@@ -411,21 +415,34 @@ func _build_city(seed_value: int) -> void:
 	# Every section after the first begins in a safe room.
 	city = CityBuilder.build(self, CityPlan.generate(seed_value), Net.section > 0)
 	player_spawns = city.player_spawns()
+	# The walkable-area map runs through every doorway, closed or not: a
+	# closed door stops a zombie by being solid, not by being off its map.
+	var rooms: Array[SafeRoom] = [city.safe_room]
+	if city.start_room != null:
+		rooms.append(city.start_room)
+	for room: SafeRoom in rooms:
+		room.passable_for_bake(true)
 	LevelNav.bake(self, city.walkable_bounds())
+	for room: SafeRoom in rooms:
+		room.passable_for_bake(false)
 
 
 func _show_section_line() -> void:
 	hud.set_section(Sections.status_text(Net.section, Net.section_count) if city != null else "")
 
 
-## The completion message for this machine.
+## The message for the end of the run, on this machine. The end of a
+## section that is not the last shows nothing.
 func _show_completion() -> void:
 	var text: String = Sections.complete_text(Net.section, Net.section_count)
 	if section_state == SectionState.RUN_OVER:
 		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 		text += "\nPress Enter to start a new run" if multiplayer.is_server() else "\nWaiting for the host to start a new run"
 	else:
-		text += "\nNext section in %d s" % ceili(SECTION_PAUSE)
+		# Between sections nothing is said: the next map is loading. A dead
+		# player's own message goes too, since it is about to come back.
+		hud.hide_message()
+		return
 	hud.show_message(text)
 
 

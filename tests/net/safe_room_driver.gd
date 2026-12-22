@@ -34,6 +34,9 @@ extends NetDriver
 ## one if the test overruns; opens the port for the length of the test; prints
 ## results. Writes no files.
 
+## Seconds this test holds a completed section before the next loads, so that
+## it can act inside the gap (in play there is no wait but the loading).
+const TEST_PAUSE: float = 4.0
 const PORT: int = 24691
 const SEED: int = 99
 const SECTIONS: int = 2
@@ -220,6 +223,7 @@ func _run_host() -> void:
 		return
 	var main: Node = level()
 	main.spawner.max_alive = 0
+	main.section_pause = TEST_PAUSE
 	main.player.reads_input = false
 	var room: SafeRoom = main.city.safe_room
 	room.door_changed.connect(func(_closed: bool) -> void: _changes += 1)
@@ -268,12 +272,12 @@ func _run_host() -> void:
 		_stop_client()
 		return
 	seen = await _ask("paused")
-	check(seen.get("state", -1) == main.SectionState.COMPLETE and seen.get("closed", false) and str(seen.get("message", "")).begins_with("Section 1 of 2 complete"),
+	check(seen.get("state", -1) == main.SectionState.COMPLETE and seen.get("closed", false) and str(seen.get("message", "")) == "",
 		"the client has the section complete and the door closed: %s, '%s'" % [_text(seen), str(seen.get("message", "")).replace("\n", " | ")])
 	check(room.is_closed() and Net.section == 0, "the client's %d door messages during the pause left the door shut, closed=%s" % [FLOOD, room.is_closed()])
 
 	# 5. The next section's room.
-	var next: bool = await wait_until(func() -> bool: return Net.section == 1 and main.section_state == main.SectionState.PLAYING, main.SECTION_PAUSE + LOAD_MARGIN)
+	var next: bool = await wait_until(func() -> bool: return Net.section == 1 and main.section_state == main.SectionState.PLAYING, main.section_pause + LOAD_MARGIN)
 	check(next, "after the pause the host is on section 2, section %d" % (Net.section + 1))
 	if not next:
 		_stop_client()

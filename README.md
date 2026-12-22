@@ -34,7 +34,9 @@ pull that adds a file with `class_name`, or the game opens a blank window.
 Controls: W A S D move, mouse looks, left button fires, R reloads, Space jumps,
 Shift sprints, E opens and closes a safe room's door, Esc frees the mouse
 pointer (click to take it back). When everyone is dead, Enter on the host's
-machine starts a new round.
+machine starts a new round. The pistol carries 12 rounds and 96 spare; both
+are full again at the start of every section and every restarted round, and
+nothing else gives ammunition yet.
 
 ### A run and its sections
 
@@ -45,22 +47,23 @@ over it). A section is complete when every LIVING player is inside the room
 and its door is closed (at least one must be alive; the dead are not waited
 for, and a player who has left is not counted). Any living player within 3 m
 of the door opens or closes it with E, from either side and facing any way;
-an open door lets zombies in, a closed one stops players, zombies and
-bullets, and it will not close while someone stands in the doorway itself
-(the screen says so). Then every machine
-shows "Section n of N complete", the zombies are cleared and stop coming,
-and after 4 s the next section loads everywhere: a new city, and every
-player, the dead included, back alive with full health and a full gun in
-its **start room**. Every section after the first begins in one: the same
+an open door lets zombies in, a closed one stops players and zombies, and it
+will not close while someone stands in the doorway itself (the screen says
+so). The door has a barred window: zombies pile up against a closed door
+and cannot hit anyone through it, and players can shoot them through the
+bars. When the section is complete the zombies are cleared and the next
+section loads everywhere at once, with no message and no wait but the
+loading: a new city, and every player, the dead included, back alive with
+full health and a full gun in its **start room**. Every section after the first begins in one: the same
 room turned round, beyond the south edge wall at the start square, with its
 door closed, so to the players it is the room they just shut themselves
 into. They open that door with E and walk out into the new map. Each room
 also shows a second, darker door on its back wall that never opens: in the
 room that ends a section it stands for the way on, in the room that begins
-one for the way they came in. Zombies do not come into a start room. Barricades, zombies, kills and waves start afresh in each section.
+one for the way they came in. Barricades, zombies, kills and waves start afresh in each section.
 The rooms hold nothing yet (no supplies, health packs or guns). Everyone
 dying in a section restarts that same section on the host's Enter, as
-before: same map, everyone back at its start, the doors as they began. Completing the last section ends the run: everyone
+before: same map, everyone back at its start, every door closed. Completing the last section ends the run: everyone
 sees "Run complete", and Enter on the host's machine starts a new run.
 
 Section 1 of a run is the map `--seed` names; each later section's seed is
@@ -90,7 +93,10 @@ alone on two PCs, not a game feature:
 
     godot --path . -- --join=ADDRESS --driver=res://tests/dev/wander_driver.gd
 
-Add `--follow` and that second player follows you instead of wandering: it
+Add `--follow` and that second player follows you instead of wandering (and
+makes for the safe room once you are in it or it is within 25 m of the door,
+stands just inside, and closes the door when every other living player is
+in): it
 walks to you along the streets, stays within a few metres, and shoots barricades
 down with you (without another living player it wanders as before):
 
@@ -175,7 +181,8 @@ door closed end the run on both machines:
 
 A seventh (about 12 s) is about joining a run late. The host plays a
 two-section run and starts three clients one after the other, each a new
-process: one joins while the "section complete" message shows and must follow
+process: one joins in the gap between a section's completion and the next map's
+loading (which the test holds open for 4 s) and must follow
 the host to section 2; one joins in section 2 after a barricade was hurt and
 another destroyed, and must have that map and those barricades from the
 moment its own player exists; one joins after the run is over, must be told

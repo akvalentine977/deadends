@@ -149,7 +149,9 @@ func _physics_process(delta: float) -> void:
 		var to_target: Vector3 = target.global_position - global_position
 		to_target.y = 0.0
 		var distance: float = to_target.length()
-		if distance > attack_range:
+		# In reach, but with a closed safe-room door between: keep pressing
+		# toward the target, and hit nothing.
+		if distance > attack_range or _door_between(target.global_position):
 			var heading: Vector3 = _heading(to_target, delta)
 			_turn_toward(heading, delta)
 			var step: Vector3 = heading.normalized() * move_speed
@@ -201,6 +203,15 @@ func _is_target_alive() -> bool:
 	if not is_instance_valid(target):
 		return false
 	return target.has_method("is_alive") and target.call("is_alive")
+
+
+## True when a closed safe-room door is between this zombie and `at`.
+func _door_between(at: Vector3) -> bool:
+	for node: Node in get_tree().get_nodes_in_group(SafeRoom.GROUP):
+		var room := node as SafeRoom
+		if room != null and room.blocks(global_position, at):
+			return true
+	return false
 
 
 ## Nearest living node in group "players" by straight-line distance, or null.

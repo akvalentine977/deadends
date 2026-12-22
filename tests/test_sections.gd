@@ -7,6 +7,9 @@ extends TestCase
 ## A run seed whose first two sections both have barricades (2 and 2), so a
 ## barricade can be hurt in one and checked whole in the next. Written here on
 ## purpose, not read from the code under test.
+## Seconds this test holds a completed section before the next loads, so that
+## it can act inside the gap (in play there is no wait but the loading).
+const TEST_PAUSE: float = 4.0
 const SEED: int = 99
 const BARRICADES_FIRST: int = 2
 const BARRICADES_SECOND: int = 2
@@ -178,6 +181,7 @@ func _check_section_change() -> void:
 	var main: Node3D = (load("res://scenes/main.tscn") as PackedScene).instantiate()
 	root.add_child(main)
 	main.spawner.max_alive = 0
+	main.section_pause = TEST_PAUSE
 	await physics_frames(int(main.SECTION_SETTLE * PHYSICS_FPS) + NOTICE_FRAMES)
 	var me: Player = main.player
 	check(me != null and main.city != null and main.city.plan.signature() == first_plan.signature(),
@@ -212,14 +216,14 @@ func _check_section_change() -> void:
 	await physics_frames(NOTICE_FRAMES)
 	check(main.section_state == main.SectionState.COMPLETE,
 		"every living player in the safe room with the door closed, one dead elsewhere: the section is complete, state %d expected %d" % [main.section_state, main.SectionState.COMPLETE])
-	check(main.hud.message_label.visible and main.hud.message_label.text.begins_with("Section 1 of 2 complete"),
-		"the HUD says which section of how many: '%s'" % main.hud.message_label.text.replace("\n", " | "))
+	check(not main.hud.message_label.visible, "nothing is said on the screen between sections: visible=%s, '%s'" % [
+		main.hud.message_label.visible, main.hud.message_label.text.replace("\n", " | ")])
 	check(main.spawner.alive_count() == 0 and not main.spawner.enabled,
 		"zombies are cleared and spawning stops, alive=%d, enabled=%s" % [main.spawner.alive_count(), main.spawner.enabled])
 	check(Net.section == 0, "the next section waits for the pause, section %d" % Net.section)
 	check(not main.can_restart(), "and nobody can restart during the pause, can_restart=%s" % main.can_restart())
 
-	await physics_frames(int(main.SECTION_PAUSE * PHYSICS_FPS) + LOAD_MARGIN_FRAMES)
+	await physics_frames(int(main.section_pause * PHYSICS_FPS) + LOAD_MARGIN_FRAMES)
 	check(Net.section == 1 and main.section_state == main.SectionState.PLAYING,
 		"after the pause section 2 is being played, section %d, state %d" % [Net.section, main.section_state])
 	_check_new_map(main, second_plan, old_city, old_barricade)
@@ -227,7 +231,8 @@ func _check_section_change() -> void:
 		"both players are alive with full health, %.0f and %.0f" % [me.health.health, other.health.health])
 	check(main.city.start_room != null and main.city.start_room.contains(me.position) and main.city.start_room.contains(other.position),
 		"both stand in the new section's start room: has one=%s, inside %s and %s" % [
-			main.city.start_room != null, main.city.at_start(me.position), main.city.at_start(other.position)])
+			main.city.start_room != null, main.city.start_room != null and main.city.start_room.contains(me.position),
+			main.city.start_room != null and main.city.start_room.contains(other.position)])
 	check(is_equal_approx(wrapf(me.rotation.y - main.city.start_yaw(), -PI, PI), 0.0),
 		"the local player faces the start room's door, yaw %.2f expected %.2f" % [me.rotation.y, main.city.start_yaw()])
 	check(me.weapon.in_magazine == me.weapon.data.magazine_size, "with a full magazine, %d" % me.weapon.in_magazine)
@@ -259,7 +264,7 @@ func _check_section_change() -> void:
 		"with the other player gone, closing the last safe room's door ends the run, state %d expected %d" % [main.section_state, main.SectionState.RUN_OVER])
 	check(main.hud.message_label.visible and main.hud.message_label.text.begins_with("Run complete"),
 		"the HUD says the run is complete: '%s'" % main.hud.message_label.text.replace("\n", " | "))
-	await physics_frames(int(main.SECTION_PAUSE * PHYSICS_FPS) + LOAD_MARGIN_FRAMES)
+	await physics_frames(int(main.section_pause * PHYSICS_FPS) + LOAD_MARGIN_FRAMES)
 	check(Net.section == 1 and main.section_state == main.SectionState.RUN_OVER,
 		"nothing loads after the last section, section %d, state %d" % [Net.section, main.section_state])
 	check(main.can_restart() and main.anyone_alive(), "the host may start a new run with the player alive, can_restart=%s" % main.can_restart())
@@ -269,6 +274,22 @@ func _check_section_change() -> void:
 			and main.city.plan.signature() == first_plan.signature(),
 		"Enter after the run starts a new run on section 1 (the same map again under --seed), section %d, run seed %d" % [Net.section, Net.run_seed])
 	check(main.city.cell_at(me.position) == first_plan.start, "with the player at its start %s, got %s" % [first_plan.start, main.city.cell_at(me.position)])
+
+	# As played: no wait between sections. The next map loads straight after
+	# the door closes, and the player begins it inside the start room.
+	main.section_pause = 0.0
+	await physics_frames(int(main.SECTION_SETTLE * PHYSICS_FPS) + NOTICE_FRAMES)
+	me.weapon.in_magazine = 1
+	me.weapon.in_reserve = 5
+	_stand(me, main.city.safe_room.center())
+	main.city.safe_room.host_set_closed(true)
+	await physics_frames(NOTICE_FRAMES)
+	check(Net.section == 1 and main.section_state == main.SectionState.PLAYING,
+		"with no pause the next section is being played %d steps after the door closes: section %d, state %d" % [NOTICE_FRAMES, Net.section + 1, main.section_state])
+	check(main.city.start_room != null and main.city.start_room.contains(me.position) and main.city.start_room.is_closed() and not main.hud.message_label.visible,
+		"the player is inside the start room behind a closed door, with no message: inside=%s, message shown=%s" % [main.city.at_start(me.position), main.hud.message_label.visible])
+	check(me.weapon.in_magazine == me.weapon.data.magazine_size and me.weapon.in_reserve == me.weapon.data.starting_reserve,
+		"with the gun, left at 1 round and 5 spare, full again: %d in the magazine, %d spare" % [me.weapon.in_magazine, me.weapon.in_reserve])
 
 	main.queue_free()
 	await physics_frames(2)
@@ -318,6 +339,7 @@ func _check_room_has_no_sections() -> void:
 	var main: Node3D = (load("res://scenes/main.tscn") as PackedScene).instantiate()
 	root.add_child(main)
 	main.spawner.max_alive = 0
+	main.section_pause = TEST_PAUSE
 	await physics_frames(int(main.SECTION_SETTLE * PHYSICS_FPS) + NOTICE_FRAMES)
 	check(main.city == null and not main.finish_reached() and main.section_state == main.SectionState.PLAYING,
 		"the test room has no finish: never complete, state %d" % main.section_state)

@@ -35,6 +35,9 @@ extends NetDriver
 ## overruns; opens the port for the length of the test; prints results.
 ## Writes no files.
 
+## Seconds this test holds a completed section before the next loads, so that
+## it can act inside the gap (in play there is no wait but the loading).
+const TEST_PAUSE: float = 4.0
 const PORT: int = 24671
 ## First seed of the run. Its sections 1 and 2 have 2 and 2 barricades.
 const SEED: int = 99
@@ -147,6 +150,7 @@ func _run_host() -> void:
 		return
 	var main: Node = level()
 	main.spawner.max_alive = 0
+	main.section_pause = TEST_PAUSE
 	main.player.reads_input = false
 	var first_signature: String = CityPlan.generate(Sections.section_seed(SEED, 0)).signature()
 	var second_signature: String = CityPlan.generate(Sections.section_seed(SEED, 1)).signature()
@@ -200,14 +204,14 @@ func _run_host() -> void:
 	check(Net.section == 0, "the host waits before loading the next section, section %d" % Net.section)
 	go.rpc_id(client_id, "complete")
 	var told: bool = await wait_until(func() -> bool: return _reports.has("complete"), STEP_WAIT)
-	check(told and _reports["complete"]["state"] == main.SectionState.COMPLETE and str(_reports["complete"]["message"]).begins_with("Section 1 of 2 complete"),
-		"the client shows the completion: '%s'" % str(_reports.get("complete", {}).get("message", "")).replace("\n", " | "))
+	check(told and _reports["complete"]["state"] == main.SectionState.COMPLETE and str(_reports["complete"]["message"]) == "",
+		"the client has the section complete and says nothing on screen: '%s'" % str(_reports.get("complete", {}).get("message", "")).replace("\n", " | "))
 	if not told:
 		_stop_client()
 		return
 
 	# The next section, on both machines.
-	var next: bool = await wait_until(func() -> bool: return Net.section == 1, main.SECTION_PAUSE + 3.0)
+	var next: bool = await wait_until(func() -> bool: return Net.section == 1, main.section_pause + 3.0)
 	check(next and main.city.plan.signature() == second_signature,
 		"after the pause the host is on section 2, section %d" % (Net.section + 1))
 	check(second_signature != first_signature, "section 2's map differs from section 1's: %s against %s" % [second_signature.left(12), first_signature.left(12)])
@@ -264,7 +268,7 @@ func _run_host() -> void:
 	check(over, "with both players in the last safe room and its door closed the run is over on the host, state %d" % main.section_state)
 	check(main.hud.message_label.visible and main.hud.message_label.text.begins_with("Run complete"),
 		"the host shows '%s'" % main.hud.message_label.text.replace("\n", " | "))
-	var ended: bool = await wait_until(func() -> bool: return _reports.has("over"), STEP_WAIT + main.SECTION_PAUSE)
+	var ended: bool = await wait_until(func() -> bool: return _reports.has("over"), STEP_WAIT + main.section_pause)
 	check(ended, "the client reports the end of the run")
 	if ended:
 		seen = _reports["over"]
@@ -296,8 +300,8 @@ func _run_client() -> void:
 	report.rpc_id(1, "hurt", _view(main))
 
 	await _wait_go("complete")
-	var shown: bool = await wait_until(func() -> bool: return main.section_state == main.SectionState.COMPLETE and main.hud.message_label.visible, 5.0)
-	check(shown, "the client shows the section complete, state %d" % main.section_state)
+	var shown: bool = await wait_until(func() -> bool: return main.section_state == main.SectionState.COMPLETE and not main.hud.message_label.visible, 5.0)
+	check(shown, "the client has the section complete with no message, not even its own death's: state %d, message shown=%s" % [main.section_state, main.hud.message_label.visible])
 	report.rpc_id(1, "complete", _view(main))
 
 	await _wait_go("next")
@@ -326,7 +330,7 @@ func _run_client() -> void:
 	check(over and main.hud.message_label.text.begins_with("Run complete"),
 		"the client shows the run complete: '%s'" % main.hud.message_label.text.replace("\n", " | "))
 	# Past the pause: nothing must load.
-	await wait_seconds(main.SECTION_PAUSE + 1.0)
+	await wait_seconds(main.section_pause + 1.0)
 	check(Net.section == 1 and main.section_state == main.SectionState.RUN_OVER, "nothing loads after the last section, section %d" % (Net.section + 1))
 	report.rpc_id(1, "over", _view(main))
 	await wait_seconds(0.3)

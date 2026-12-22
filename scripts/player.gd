@@ -25,6 +25,8 @@ extends CharacterBody3D
 ## spare rounds never run out.
 ## Names: `slot` is the place in the game this player holds (Net.SLOT_NAMES);
 ## the other machines show the name over its head.
+## Weapon: `weapon_kind` (a Weapons.Kind) says which gun this player carries,
+## the same on every machine; the pistol unless its owner asked for another.
 ## Scope: one weapon, no crouch, no inventory yet.
 
 ## Emitted once when health reaches zero.
@@ -66,6 +68,9 @@ const SNAP_DISTANCE: float = 4.0
 ## Network id of the machine this player belongs to. 1 is the host, and the
 ## only id there is when playing alone. Set before the node enters the scene.
 var peer_id: int = 1
+## The gun this player carries (a Weapons.Kind). Set before the node enters
+## the scene.
+var weapon_kind: int = Weapons.Kind.PISTOL
 ## The place in the game this player holds (its name is Net.slot_name(slot)),
 ## or -1 when it has none (some tests). Set before the node enters the scene.
 var slot: int = -1
@@ -119,6 +124,10 @@ var _remote_flash: MuzzleFlash = null
 
 func _ready() -> void:
 	add_to_group("players")
+	if weapon_kind != Weapons.Kind.PISTOL:
+		# The scene comes with the pistol: change guns and load this one.
+		weapon.data = Weapons.data(weapon_kind)
+		weapon.refill()
 	weapon.exclude_body(self)
 	weapon.shot_fired.connect(_on_shot_fired)
 	health.died.connect(_on_health_died)
@@ -383,7 +392,9 @@ func _is_headless() -> bool:
 ## The gun in a GunView, low in the lower right of the view with its grip held
 ## there. Called only with a window.
 func _add_gun_model() -> void:
-	var scene: PackedScene = load(gun_model_path) as PackedScene
+	# The long guns show the rifle until they have models of their own.
+	var model_path: String = gun_model_path if weapon_kind == Weapons.Kind.PISTOL else RIFLE_MODEL_PATH
+	var scene: PackedScene = load(model_path) as PackedScene
 	if scene == null:
 		return
 	var gun: Node3D = scene.instantiate() as Node3D
@@ -394,7 +405,7 @@ func _add_gun_model() -> void:
 	_gun_view = GunView.new()
 	_gun_view.name = "GunView"
 	camera.add_child(_gun_view)
-	var held_at: Vector3 = RIFLE_HELD_AT if gun_model_path == RIFLE_MODEL_PATH else PISTOL_HELD_AT
+	var held_at: Vector3 = RIFLE_HELD_AT if model_path == RIFLE_MODEL_PATH else PISTOL_HELD_AT
 	_gun_view.setup(self, weapon, gun, held_at)
 
 

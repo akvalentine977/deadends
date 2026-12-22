@@ -1,0 +1,16 @@
+[gd_resource type="Resource" script_class="WeaponData" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/items/weapon_data.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+display_name = "Shotgun"
+damage = 13.0
+fire_interval = 0.9
+automatic = false
+magazine_size = 6
+starting_reserve = 36
+reload_time = 2.4
+max_range = 30.0
+pellets = 8
+spread_degrees = 4.5

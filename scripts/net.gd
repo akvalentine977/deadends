@@ -123,6 +123,9 @@ var next_party_size: int = 0
 ## choice, and a joiner's when `auto_slot` is on (taken if offered, else the
 ## first offered).
 var wanted_slot: int = 0
+## The gun this machine's own player starts with (a Weapons.Kind): the
+## launch argument --weapon=NAME, else the pistol.
+var wanted_weapon: int = 0
 ## The place this machine's own player has, or -1 before it has one.
 var my_slot: int = -1
 ## Host: the slot numbers this game uses, in order; `party_size` of them.

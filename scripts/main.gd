@@ -206,13 +206,13 @@ func _ready() -> void:
 	if multiplayer.is_server():
 		# The host (or a solo player) creates its own player straight away.
 		Net.ready_peers = [multiplayer.get_unique_id()]
-		_create_player_everywhere(multiplayer.get_unique_id(), Net.my_slot)
+		_create_player_everywhere(multiplayer.get_unique_id(), Net.my_slot, Vector3.INF, INF, Weapons.valid(Net.wanted_weapon))
 		if Net.bots:
 			for slot: int in Net.free_slots():
 				_create_player_everywhere(Net.bot_id(slot), slot)
 	else:
 		# Last, so the level is fully built before any world message arrives.
-		request_world.rpc_id(1)
+		request_world.rpc_id(1, Net.wanted_weapon)
 
 
 ## Every Player node in the game, in the order they joined.
@@ -507,8 +507,10 @@ func _receive_section_complete(section_number: int, count: int) -> void:
 # --- Players joining and leaving -------------------------------------------
 
 ## Runs on the host: a machine has loaded this scene and wants the world.
+## `weapon_kind` is the gun its player is to carry (a Weapons.Kind; anything
+## else counts as the pistol).
 @rpc("any_peer", "call_remote", "reliable")
-func request_world() -> void:
+func request_world(weapon_kind: int = Weapons.Kind.PISTOL) -> void:
 	if not multiplayer.is_server():
 		return
 	var id: int = multiplayer.get_remote_sender_id()
@@ -533,7 +535,7 @@ func request_world() -> void:
 			_receive_section_complete.rpc_id(id, Net.section, Net.section_count)
 	# Then what already exists, sent to the newcomer only...
 	for one: Player in all_players():
-		_receive_player.rpc_id(id, one.peer_id, one.position, one.slot, one.rotation.y)
+		_receive_player.rpc_id(id, one.peer_id, one.position, one.slot, one.rotation.y, one.weapon_kind)
 		one.health.send_state_to(id)
 	spawner.send_world_to(id)
 	waves.send_state_to(id)
@@ -549,7 +551,7 @@ func request_world() -> void:
 			city.start_room.send_state_to(id)
 	# ...then the newcomer's own player, created on every machine.
 	Net.ready_peers.append(id)
-	var newcomer: Player = _create_player_everywhere(id, slot, at, facing)
+	var newcomer: Player = _create_player_everywhere(id, slot, at, facing, Weapons.valid(weapon_kind))
 	if taken_over and newcomer != null:
 		if bot_dead:
 			newcomer.health.apply_damage(LETHAL_DAMAGE)
@@ -570,13 +572,13 @@ func _refresh_round() -> void:
 ## Host only: creates the player for `id`, holding place `slot`, here and on
 ## every ready machine, and returns it. `at` and `facing` default to a free
 ## start point and the start's facing.
-func _create_player_everywhere(id: int, slot: int, at: Vector3 = Vector3.INF, facing: float = INF) -> Player:
+func _create_player_everywhere(id: int, slot: int, at: Vector3 = Vector3.INF, facing: float = INF, weapon_kind: int = Weapons.Kind.PISTOL) -> Player:
 	if at == Vector3.INF:
 		at = _free_spawn_point()
 	if facing == INF:
 		facing = _start_facing()
-	var one: Player = _create_player(id, at, slot, facing)
-	Net.send_ready(self, &"_receive_player", [id, at, slot, facing])
+	var one: Player = _create_player(id, at, slot, facing, weapon_kind)
+	Net.send_ready(self, &"_receive_player", [id, at, slot, facing, weapon_kind])
 	return one
 
 
@@ -604,14 +606,15 @@ func _free_spawn_point() -> Vector3:
 
 
 @rpc("authority", "call_remote", "reliable")
-func _receive_player(id: int, at: Vector3, slot: int, facing: float) -> void:
-	_create_player(id, at, slot, facing)
+func _receive_player(id: int, at: Vector3, slot: int, facing: float, weapon_kind: int) -> void:
+	_create_player(id, at, slot, facing, weapon_kind)
 
 
 ## Creates the Player node for `id` on this machine and returns it (null if
 ## it exists already). A bot (an id below zero) gets its brain on the host.
 ## `facing` INF: the start's facing for this machine's own player.
-func _create_player(id: int, at: Vector3, slot: int = -1, facing: float = INF) -> Player:
+## `weapon_kind`: the gun it carries (bots carry the pistol).
+func _create_player(id: int, at: Vector3, slot: int = -1, facing: float = INF, weapon_kind: int = Weapons.Kind.PISTOL) -> Player:
 	var old: Node = players_root.get_node_or_null(str(id))
 	if old != null:
 		if not old.is_queued_for_deletion():
@@ -622,6 +625,7 @@ func _create_player(id: int, at: Vector3, slot: int = -1, facing: float = INF) -
 	one.name = str(id)
 	one.peer_id = id
 	one.slot = slot
+	one.weapon_kind = Weapons.valid(weapon_kind)
 	one.position = at
 	if facing != INF:
 		one.rotation.y = facing

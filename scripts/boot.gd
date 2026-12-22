@@ -18,6 +18,8 @@ extends Control
 ##     --name=NAME            who to play (Anthony, Jeff, Lynette or Jessica). With
 ##                            --join: taken if the host offers it, else the first
 ##                            name it does offer
+##     --weapon=NAME          the gun to start with: pistol (default), shotgun or
+##                            rifle (the assault rifle). Launch argument only
 ##     --level=room           play in the old single room, not a generated city
 ##     --screenshot-overview  with --screenshot: look straight down on the map
 ##     --driver=res://x.gd    add that script as a node under the scene root;
@@ -165,13 +167,14 @@ func _on_session_ended(reason: String) -> void:
 ## "address", "port", "seed" (0 = none given), "sections" (0 = none given or
 ## not a whole number, else clamped to 1..9 by Sections.parse_count),
 ## "sections_text" (what followed --sections=, for the warning), "players" (0 =
-## none given, else clamped to 1..4), "name" (what followed --name=), "level" (-1 =
+## none given, else clamped to 1..4), "name" (what followed --name=), "weapon"
+## (what followed --weapon=), "level" (-1 =
 ## none given, else a Net.Level), "bench", "rifle", "overview", "drivers"
 ## (paths, in order), "screenshot_path" and "screenshot_seconds". A later
 ## argument wins.
 static func parse_launch_arguments(arguments: PackedStringArray) -> Dictionary:
 	var options: Dictionary = {
-		"action": "", "address": "", "port": Net.DEFAULT_PORT, "seed": 0, "sections": 0, "sections_text": "", "players": 0, "name": "", "level": -1,
+		"action": "", "address": "", "port": Net.DEFAULT_PORT, "seed": 0, "sections": 0, "sections_text": "", "players": 0, "name": "", "weapon": "", "level": -1,
 		"bench": false, "rifle": false, "overview": false, "drivers": [] as Array[String],
 		"screenshot_path": "", "screenshot_seconds": 4.0,
 	}
@@ -195,6 +198,8 @@ static func parse_launch_arguments(arguments: PackedStringArray) -> Dictionary:
 			options["players"] = clampi(players_text.to_int(), 1, Net.MAX_PLAYERS) if players_text.is_valid_int() else 0
 		elif argument.begins_with("--name="):
 			options["name"] = argument.trim_prefix("--name=")
+		elif argument.begins_with("--weapon="):
+			options["weapon"] = argument.trim_prefix("--weapon=")
 		elif argument == "--level=room":
 			options["level"] = Net.Level.ROOM
 		elif argument == "--level=city":
@@ -236,6 +241,11 @@ func _apply_launch_arguments() -> void:
 		push_warning("--sections=%s is not a whole number; using %d" % [sections_text, Sections.DEFAULT_COUNT])
 	if options["level"] != -1:
 		Net.next_level = options["level"]
+	if options["weapon"] != "":
+		var kind: int = Weapons.named(options["weapon"])
+		if kind < 0:
+			push_warning("--weapon=%s is not one of %s; using the pistol" % [options["weapon"], ", ".join(Weapons.NAMES)])
+		Net.wanted_weapon = Weapons.valid(kind)
 	if action != "":
 		# A game started by arguments: its own count and name, and no asking.
 		Net.next_party_size = options["players"]

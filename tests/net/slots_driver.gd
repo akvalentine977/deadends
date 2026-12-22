@@ -11,8 +11,10 @@ extends NetDriver
 ## and Jeff are bots. It stops the bots' brains (so they stay where they are
 ## put), moves Jeff's bot, turns it and hurts it, and then starts headless
 ## copies of the game, with this same file, that join over 127.0.0.1:
-##   1. --phase=jeff --name=Jeff: must become Jeff where the bot stood, facing
-##      as it faced, with its health, on both machines; the bot is gone.
+##   1. --phase=jeff --name=Jeff --weapon=shotgun: must become Jeff where the
+##      bot stood, facing as it faced, with its health, on both machines; the
+##      bot is gone; and Jeff carries the shotgun on the host, on its own
+##      machine and on the machine that joins next.
 ##   2. --phase=second --name=Jeff: Jeff is taken, so it gets the first free
 ##      name, Anthony, and that bot is gone. No bots are left.
 ##   3. --phase=full: every place is played; it must be told the game is full.
@@ -119,11 +121,11 @@ func go(step: String) -> void:
 
 # --- What every half looks at --------------------------------------------------
 
-## Every player this machine has: name -> [is a bot, health, alive, x, z, yaw].
+## Every player this machine has: name -> [is a bot, health, alive, x, z, yaw, gun].
 func _roster(main: Node) -> Dictionary:
 	var result: Dictionary = {}
 	for one: Player in main.all_players():
-		result[one.display_name()] = [one.is_bot(), one.health.health, one.is_alive(), one.position.x, one.position.z, one.rotation.y]
+		result[one.display_name()] = [one.is_bot(), one.health.health, one.is_alive(), one.position.x, one.position.z, one.rotation.y, one.weapon.data.display_name]
 	return result
 
 
@@ -136,6 +138,8 @@ func _view(main: Node) -> Dictionary:
 		"yaw": me.rotation.y if me != null else 0.0,
 		"health": me.health.health if me != null else -1.0,
 		"my_slot": Net.my_slot,
+		"gun": me.weapon.data.display_name if me != null else "",
+		"rounds": me.weapon.in_magazine if me != null else -1,
 		"roster": _roster(main),
 	}
 
@@ -158,13 +162,15 @@ func _who(roster: Dictionary) -> String:
 
 # --- Host -------------------------------------------------------------------
 
-func _start_client(phase: String, name: String) -> bool:
+func _start_client(phase: String, name: String, gun: String = "") -> bool:
 	var arguments := PackedStringArray([
 		"--headless", "--path", ProjectSettings.globalize_path("res://"), "--",
 		"--join=127.0.0.1", "--port=%d" % PORT, "--phase=%s" % phase,
 		"--driver=res://tests/net/slots_driver.gd"])
 	if name != "":
 		arguments.append("--name=%s" % name)
+	if gun != "":
+		arguments.append("--weapon=%s" % gun)
 	var pid: int = OS.create_process(OS.get_executable_path(), arguments)
 	_pids[phase] = pid
 	check(pid > 0, "the '%s' client process started, pid %d" % [phase, pid])
@@ -214,7 +220,7 @@ func _run_host() -> void:
 	var bot_at: Vector3 = jeff_bot.position
 
 	# 1. A machine joins as Jeff.
-	if not _start_client("jeff", "Jeff"):
+	if not _start_client("jeff", "Jeff", "shotgun"):
 		return
 	var joined: bool = await wait_until(func() -> bool: return _reports.has("jeff_joined"), JOIN_WAIT)
 	check(joined, "the first client joins and reports within %.0f s, reports so far %s" % [JOIN_WAIT, _reports.keys()])
@@ -234,6 +240,10 @@ func _run_host() -> void:
 			and main.players_root.get_node_or_null(str(Net.bot_id(JEFF))) == null,
 		"on the host Jeff is machine %d's player with health %.0f and the bot is gone: %s" % [jeff_id, jeff.health.health if jeff != null else -1.0, _who(_roster(main))])
 	check(main.all_players().size() == PARTY, "the game still has %d players, got %d" % [PARTY, main.all_players().size()])
+	var shotgun: WeaponData = Weapons.data(Weapons.Kind.SHOTGUN)
+	check(seen["gun"] == shotgun.display_name and seen["rounds"] == shotgun.magazine_size, "started with --weapon=shotgun, the client carries a loaded shotgun: '%s', %d shells" % [seen["gun"], seen["rounds"]])
+	check(jeff != null and jeff.weapon.data == shotgun and main.player.weapon.data.display_name == "Pistol",
+		"and the host has Jeff with the shotgun's numbers, itself with the pistol: '%s', '%s'" % [jeff.weapon.data.display_name if jeff != null else "?", main.player.weapon.data.display_name])
 
 	# 2. A second machine asks for Jeff too and gets what is free.
 	if not _start_client("second", "Jeff"):
@@ -248,6 +258,9 @@ func _run_host() -> void:
 	check(seen["name"] == "Anthony" and seen["slot"] == ANTHONY, "asking for Jeff, who is taken, the second client is the first free name, Anthony: %s" % _text(seen))
 	check(_who(seen["roster"]) == "Anthony Jeff Lynette" and _who(_roster(main)) == "Anthony Jeff Lynette",
 		"no bots are left on either machine: client %s, host %s" % [_who(seen["roster"]), _who(_roster(main))])
+	var guns: Dictionary = seen["roster"]
+	check(guns["Jeff"][6] == "Shotgun" and guns["Lynette"][6] == "Pistol" and seen["gun"] == "Pistol",
+		"the machine that joined later sees Jeff with the shotgun and the others with pistols: Jeff '%s', Lynette '%s', itself '%s'" % [guns["Jeff"][6], guns["Lynette"][6], seen["gun"]])
 
 	# 3. A third machine finds the game full.
 	if not _start_client("full", ""):

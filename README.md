@@ -101,6 +101,14 @@ To try it alone on one PC, start the game twice: host in one window, join
     godot --path . -- --host --players=4 --name=Jeff
     godot --path . -- --join=127.0.0.1 --name=Lynette
 
+`--weapon=shotgun` or `--weapon=rifle` (the assault rifle) starts you with
+that gun in place of the pistol; it is a launch argument only, each player
+gives their own, and it works with `--solo`, `--host`, `--join` and with
+the menu. Shotgun: 8 pellets of 13, 6 shells and 36 spare, one shot per
+0.9 s, 30 m. Assault rifle: 26 a round, automatic at ten a second, 30
+rounds and 150 spare. Both show the rifle model for now. Bots carry the
+pistol.
+
 `--players=N` is the menu's survivor count; without it a game started from
 the shell has four places and NO bots (the tests rely on that). `--name=`
 is who to play; a joiner given a name that is taken, or none, gets the

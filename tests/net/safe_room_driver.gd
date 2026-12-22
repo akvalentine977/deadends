@@ -49,6 +49,21 @@ const MOVE_WAIT: float = 0.5
 const INTERVAL_MARGIN: float = 0.3
 ## Metres from the door's middle a player stands to work it.
 const STAND_OFF: float = 2.0
+## Seconds the host's own level is given to load.
+const HOST_LOAD_WAIT: float = 10.0
+## Seconds a client is given to load the city and be given its player.
+const CLIENT_LOAD_WAIT: float = 15.0
+## Seconds a change this machine was just told of is given to take effect here.
+const CHANGE_WAIT: float = 5.0
+## Seconds a client waits for the host's next go: longer than any host step.
+const GO_WAIT: float = 30.0
+## Seconds past the pause the host gives the next section to load.
+const LOAD_MARGIN: float = 3.0
+## Physics steps the use key is held for one press.
+const PRESS_FRAMES: int = 6
+## Seconds a client gives its last report to leave, and its goodbye after it.
+const FLUSH: float = 0.3
+const GOODBYE: float = 0.2
 
 var _is_host: bool = false
 var _phase: String = ""
@@ -173,13 +188,13 @@ func _start_client(phase: String) -> bool:
 func _ask(step: String) -> Dictionary:
 	go.rpc_id(multiplayer.get_peers()[0], step)
 	var came: bool = await wait_until(func() -> bool: return _reports.has(step), STEP_WAIT)
-	check(came, "the client reports after '%s'" % step)
+	check(came, "the client reports after '%s' within %.0f s, reports so far %s" % [step, STEP_WAIT, _reports.keys()])
 	return _reports.get(step, {})
 
 
 func _client_passed(main: Node, phase: String) -> bool:
 	var exited: bool = await wait_until(func() -> bool: return not OS.is_process_running(_client_pid), JOIN_WAIT)
-	check(exited, "the '%s' client process exits by itself" % phase)
+	check(exited, "the '%s' client process exits by itself within %.0f s, still running=%s" % [phase, JOIN_WAIT, OS.is_process_running(_client_pid)])
 	if not exited:
 		_stop_client()
 		return false
@@ -192,8 +207,8 @@ func _client_passed(main: Node, phase: String) -> bool:
 
 
 func _run_host() -> void:
-	var loaded: bool = await wait_until(func() -> bool: return level() != null and level().player != null, 10.0)
-	check(loaded, "host loads the level and gets its own player")
+	var loaded: bool = await wait_until(func() -> bool: return level() != null and level().player != null, HOST_LOAD_WAIT)
+	check(loaded, "host loads the level and gets its own player within %.0f s, level loaded=%s" % [HOST_LOAD_WAIT, level() != null])
 	if not loaded:
 		return
 	var main: Node = level()
@@ -201,7 +216,7 @@ func _run_host() -> void:
 	main.player.reads_input = false
 	var room: SafeRoom = main.city.safe_room
 	room.door_changed.connect(func(_closed: bool) -> void: _changes += 1)
-	check(not room.is_closed(), "the host's door starts open")
+	check(not room.is_closed(), "the host's door starts open, closed=%s" % room.is_closed())
 	if not _start_client("play"):
 		return
 	var joined: bool = await wait_until(func() -> bool: return main.all_players().size() == 2 and _reports.has("play_joined"), JOIN_WAIT)
@@ -250,7 +265,7 @@ func _run_host() -> void:
 	check(room.is_closed() and Net.section == 0, "the client's %d door messages during the pause left the door shut, closed=%s" % [FLOOD, room.is_closed()])
 
 	# 5. The next section's room.
-	var next: bool = await wait_until(func() -> bool: return Net.section == 1 and main.section_state == main.SectionState.PLAYING, main.SECTION_PAUSE + 3.0)
+	var next: bool = await wait_until(func() -> bool: return Net.section == 1 and main.section_state == main.SectionState.PLAYING, main.SECTION_PAUSE + LOAD_MARGIN)
 	check(next, "after the pause the host is on section 2, section %d" % (Net.section + 1))
 	if not next:
 		_stop_client()
@@ -270,7 +285,7 @@ func _run_host() -> void:
 	if not _start_client("late"):
 		return
 	var late: bool = await wait_until(func() -> bool: return _reports.has("late_joined"), JOIN_WAIT)
-	check(late, "a new client joins and reports")
+	check(late, "a new client joins and reports within %.0f s, reports so far %s" % [JOIN_WAIT, _reports.keys()])
 	if not late:
 		_stop_client()
 		return
@@ -284,34 +299,34 @@ func _run_host() -> void:
 
 ## Waits for the level and this machine's player; null if they never come.
 func _wait_for_level() -> Node:
-	var loaded: bool = await wait_until(func() -> bool: return level() != null and level().player != null and level().city != null, 15.0)
-	check(loaded, "client joins, loads the city and is given its own player")
+	var loaded: bool = await wait_until(func() -> bool: return level() != null and level().player != null and level().city != null, CLIENT_LOAD_WAIT)
+	check(loaded, "client joins, loads the city and is given its own player within %.0f s, level loaded=%s" % [CLIENT_LOAD_WAIT, level() != null])
 	if not loaded:
 		return null
 	var main: Node = level()
 	main.player.reads_input = false
-	check(not _at_player.is_empty(), "the door was recorded as the client's own player entered the tree")
+	check(not _at_player.is_empty(), "the door was recorded as the client's own player entered the tree, %d entries" % _at_player.size())
 	return main
 
 
 ## Waits until the host's driver has said `step`.
 func _wait_go(step: String) -> void:
-	var arrived: bool = await wait_until(func() -> bool: return _go.has(step), 30.0)
-	check(arrived, "the host said go to '%s'" % step)
+	var arrived: bool = await wait_until(func() -> bool: return _go.has(step), GO_WAIT)
+	check(arrived, "the host said go to '%s' within %.0f s, said so far %s" % [step, GO_WAIT, _go])
 
 
 ## Holds the use key for a few physics steps, as a player would.
 func _press_use(main: Node) -> void:
 	main.player.wants_use = true
-	for i in 6:
+	for i in PRESS_FRAMES:
 		await get_tree().physics_frame
 	main.player.wants_use = false
 
 
 func _leave() -> void:
-	await wait_seconds(0.3)
+	await wait_seconds(FLUSH)
 	Net.leave()
-	await wait_seconds(0.2)
+	await wait_seconds(GOODBYE)
 
 
 func _run_client() -> void:
@@ -331,8 +346,8 @@ func _run_client() -> void:
 	await wait_seconds(MOVE_WAIT)
 	check(main.hud.prompt_label.text == "E  close the door", "in reach, the client is offered to close the door: '%s'" % main.hud.prompt_label.text)
 	await _press_use(main)
-	var closed: bool = await wait_until(func() -> bool: return room.is_closed(), 5.0)
-	check(closed, "the client's own door closes when the host says so")
+	var closed: bool = await wait_until(func() -> bool: return room.is_closed(), CHANGE_WAIT)
+	check(closed, "the client's own door closes when the host says so, within %.0f s: %s" % [CHANGE_WAIT, _text(_door(main))])
 	await get_tree().physics_frame
 	report.rpc_id(1, "close", _door(main))
 
@@ -343,8 +358,8 @@ func _run_client() -> void:
 	await _wait_go("flood")
 	for i in FLOOD:
 		room._request_use.rpc_id(1, Net.section)
-	var opened: bool = await wait_until(func() -> bool: return not room.is_closed(), 5.0)
-	check(opened, "the flood opened the client's door")
+	var opened: bool = await wait_until(func() -> bool: return not room.is_closed(), CHANGE_WAIT)
+	check(opened, "the flood opened the client's door within %.0f s: %s" % [CHANGE_WAIT, _text(_door(main))])
 	report.rpc_id(1, "flood", _door(main))
 
 	await _wait_go("inside")
@@ -356,25 +371,25 @@ func _run_client() -> void:
 	report.rpc_id(1, "inside", _door(main))
 
 	await _wait_go("paused")
-	var shown: bool = await wait_until(func() -> bool: return main.section_state == main.SectionState.COMPLETE, 5.0)
-	check(shown and room.is_closed(), "the client has the section complete behind a closed door, state %d" % main.section_state)
+	var shown: bool = await wait_until(func() -> bool: return main.section_state == main.SectionState.COMPLETE, CHANGE_WAIT)
+	check(shown and room.is_closed(), "the client has the section complete behind a closed door: %s" % _text(_door(main)))
 	# Past the door's own interval, so that only the lock can refuse these.
 	await wait_seconds(SafeRoom.USE_INTERVAL + INTERVAL_MARGIN)
 	for i in FLOOD:
 		room._request_use.rpc_id(1, Net.section)
 	await wait_seconds(QUIET)
-	check(room.is_closed(), "the door stays shut on the client during the pause")
+	check(room.is_closed(), "the door stays shut on the client during the pause: %s" % _text(_door(main)))
 	report.rpc_id(1, "paused", _door(main))
 
 	await _wait_go("next")
-	var moved: bool = await wait_until(func() -> bool: return Net.section == 1 and main.section_state == main.SectionState.PLAYING, 5.0)
-	check(moved and main.city.safe_room != room, "the client is on section 2 with a new safe room")
+	var moved: bool = await wait_until(func() -> bool: return Net.section == 1 and main.section_state == main.SectionState.PLAYING, CHANGE_WAIT)
+	check(moved and main.city.safe_room != room, "the client is on section 2 with a new safe room: section %d, state %d, new room=%s" % [Net.section + 1, main.section_state, main.city.safe_room != room])
 	room = main.city.safe_room
 	report.rpc_id(1, "next", _door(main))
 
 	await _wait_go("shut")
-	var shut: bool = await wait_until(func() -> bool: return room.is_closed(), 5.0)
-	check(shut, "the host's closing of section 2's door reaches the client")
+	var shut: bool = await wait_until(func() -> bool: return room.is_closed(), CHANGE_WAIT)
+	check(shut, "the host's closing of section 2's door reaches the client within %.0f s: %s" % [CHANGE_WAIT, _text(_door(main))])
 	report.rpc_id(1, "shut", _door(main))
 	await _leave()
 

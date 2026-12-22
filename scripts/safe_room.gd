@@ -43,6 +43,13 @@ const WALL: float = 0.5
 const DOOR_WIDTH: float = 2.4
 const DOOR_HEIGHT: float = 2.6
 const DOOR_THICKNESS: float = 0.2
+## Thickness of the floor slab; its top is at ground level.
+const FLOOR_THICKNESS: float = 1.0
+## The piece over the doorway is never thinner than this, whatever the front wall's height.
+const MIN_LINTEL: float = 0.1
+## How much darker than the walls the floor and the roof are (fraction).
+const FLOOR_DARKEN: float = 0.3
+const ROOF_DARKEN: float = 0.2
 ## A player can work the door from within this many metres of its middle,
 ## measured flat, from either side.
 const USE_RANGE: float = 3.0
@@ -84,13 +91,13 @@ static func create(front_thickness: float, front_height: float, front_color: Col
 	var outer_width: float = WIDTH + WALL * 2.0
 	var middle_z: float = -(front_thickness + DEPTH / 2.0)
 	var slab_z: float = -(front_thickness + (DEPTH + WALL) / 2.0)
-	room._add_box("Floor", Vector3(outer_width, 1.0, DEPTH + WALL), Vector3(0.0, -0.5, slab_z), WALL_COLOR.darkened(0.3))
+	room._add_box("Floor", Vector3(outer_width, FLOOR_THICKNESS, DEPTH + WALL), Vector3(0.0, -FLOOR_THICKNESS / 2.0, slab_z), WALL_COLOR.darkened(FLOOR_DARKEN))
 	room._add_box("WallWest", Vector3(WALL, HEIGHT, DEPTH), Vector3(-(WIDTH + WALL) / 2.0, HEIGHT / 2.0, middle_z), WALL_COLOR)
 	room._add_box("WallEast", Vector3(WALL, HEIGHT, DEPTH), Vector3((WIDTH + WALL) / 2.0, HEIGHT / 2.0, middle_z), WALL_COLOR)
 	room._add_box("WallBack", Vector3(outer_width, HEIGHT, WALL), Vector3(0.0, HEIGHT / 2.0, -(front_thickness + DEPTH + WALL / 2.0)), WALL_COLOR)
-	room._add_box("Roof", Vector3(outer_width, WALL, DEPTH + WALL), Vector3(0.0, HEIGHT + WALL / 2.0, slab_z), WALL_COLOR.darkened(0.2))
+	room._add_box("Roof", Vector3(outer_width, WALL, DEPTH + WALL), Vector3(0.0, HEIGHT + WALL / 2.0, slab_z), WALL_COLOR.darkened(ROOF_DARKEN))
 	# The piece of the front wall over the doorway.
-	var over: float = maxf(front_height - DOOR_HEIGHT, 0.1)
+	var over: float = maxf(front_height - DOOR_HEIGHT, MIN_LINTEL)
 	room._add_box("Lintel", Vector3(DOOR_WIDTH, over, front_thickness), Vector3(0.0, DOOR_HEIGHT + over / 2.0, -front_thickness / 2.0), front_color)
 	room._add_door()
 	var lamp := OmniLight3D.new()

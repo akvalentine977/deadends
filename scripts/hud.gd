@@ -30,23 +30,27 @@ var message_label: Label
 ## the door"); empty when nothing is in reach.
 var prompt_label: Label
 
+## Font size of every line on the HUD, and of the large centred message.
+const FONT_SIZE: int = 28
+const MESSAGE_FONT_SIZE: int = 48
+
 var _reloading: bool = false
 var _last_magazine: int = 0
 var _last_reserve: int = 0
 
 
 func _ready() -> void:
-	crosshair = _make_label("+", Control.PRESET_CENTER, 28)
-	health_label = _make_label("Health 0 / 0", Control.PRESET_BOTTOM_LEFT, 28)
-	ammo_label = _make_label("0 / 0", Control.PRESET_BOTTOM_RIGHT, 28)
-	kills_label = _make_label("Kills 0", Control.PRESET_TOP_RIGHT, 28)
-	wave_label = _make_label("", Control.PRESET_TOP_LEFT, 28)
-	section_label = _make_label("", Control.PRESET_CENTER_TOP, 28)
+	crosshair = _make_label("+", Control.PRESET_CENTER, FONT_SIZE)
+	health_label = _make_label("Health 0 / 0", Control.PRESET_BOTTOM_LEFT, FONT_SIZE)
+	ammo_label = _make_label("0 / 0", Control.PRESET_BOTTOM_RIGHT, FONT_SIZE)
+	kills_label = _make_label("Kills 0", Control.PRESET_TOP_RIGHT, FONT_SIZE)
+	wave_label = _make_label("", Control.PRESET_TOP_LEFT, FONT_SIZE)
+	section_label = _make_label("", Control.PRESET_CENTER_TOP, FONT_SIZE)
 	section_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	message_label = _make_label("", Control.PRESET_CENTER, 48)
+	message_label = _make_label("", Control.PRESET_CENTER, MESSAGE_FONT_SIZE)
 	message_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	message_label.visible = false
-	prompt_label = _make_label("", Control.PRESET_CENTER_BOTTOM, 28)
+	prompt_label = _make_label("", Control.PRESET_CENTER_BOTTOM, FONT_SIZE)
 	prompt_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 
 

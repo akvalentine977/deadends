@@ -99,8 +99,11 @@ const SECTION_PAUSE: float = 4.0
 ## position sent before it was moved to the new start may still arrive, and
 ## must not count as standing at the new finish.
 const SECTION_SETTLE: float = 1.0
-## The use key as shown to the player.
+## The use key as shown to the player, and what it is offered for at the
+## safe room's door.
 const USE_KEY_NAME: String = "E"
+const PROMPT_CLOSE_DOOR: String = USE_KEY_NAME + "  close the door"
+const PROMPT_OPEN_DOOR: String = USE_KEY_NAME + "  open the door"
 
 ## The number this level is built from, the same on every machine: the
 ## current section's map seed. The test room ignores it.
@@ -292,7 +295,7 @@ func _handle_use() -> void:
 	if not in_reach:
 		hud.set_prompt("")
 		return
-	hud.set_prompt("%s  %s" % [USE_KEY_NAME, "open the door" if room.is_closed() else "close the door"])
+	hud.set_prompt(PROMPT_OPEN_DOOR if room.is_closed() else PROMPT_CLOSE_DOOR)
 	if fresh:
 		room.use(player)
 

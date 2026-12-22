@@ -26,6 +26,9 @@ var wave_label: Label
 var section_label: Label
 ## Centred, large, hidden until show_message().
 var message_label: Label
+## Bottom-middle of the screen: what the use key would do here ("E  close
+## the door"); empty when nothing is in reach.
+var prompt_label: Label
 
 var _reloading: bool = false
 var _last_magazine: int = 0
@@ -43,6 +46,8 @@ func _ready() -> void:
 	message_label = _make_label("", Control.PRESET_CENTER, 48)
 	message_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	message_label.visible = false
+	prompt_label = _make_label("", Control.PRESET_CENTER_BOTTOM, 28)
+	prompt_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 
 
 ## A Label with the given preset, font size and a 24-pixel edge margin.
@@ -68,6 +73,9 @@ func _make_label(text: String, preset: Control.LayoutPreset, font_size: int) -> 
 			label.grow_horizontal = Control.GROW_DIRECTION_BEGIN
 		Control.PRESET_CENTER_TOP:
 			label.grow_horizontal = Control.GROW_DIRECTION_BOTH
+		Control.PRESET_CENTER_BOTTOM:
+			label.grow_horizontal = Control.GROW_DIRECTION_BOTH
+			label.grow_vertical = Control.GROW_DIRECTION_BEGIN
 	return label
 
 
@@ -113,6 +121,11 @@ func show_message(text: String) -> void:
 ## Hides the large centred label.
 func hide_message() -> void:
 	message_label.visible = false
+
+
+## Shows what the use key would do here, or nothing for "".
+func set_prompt(text: String) -> void:
+	prompt_label.text = text
 
 
 func _rewrite_ammo() -> void:

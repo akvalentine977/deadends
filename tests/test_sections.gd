@@ -19,8 +19,6 @@ const PHYSICS_FPS: int = 60
 const NOTICE_FRAMES: int = 10
 ## Physics steps beyond the level's pause before the next section must be in.
 const LOAD_MARGIN_FRAMES: int = 20
-## A point this far inside / outside the finish radius, in metres.
-const EDGE_MARGIN: float = 0.1
 ## Net id given to a second, remote player made inside this test.
 const OTHER_ID: int = 2
 ## Damage that kills anything in the game at once.
@@ -38,40 +36,22 @@ func run() -> void:
 # --- The completion rule --------------------------------------------------------
 
 func _check_completion_rule() -> void:
-	var finish := Vector3(10.0, 0.0, -20.0)
-	var near: Vector3 = finish + Vector3(2.0, 0.0, -1.0)
-	var far: Vector3 = finish + Vector3(40.0, 0.0, 0.0)
-	var r: float = Sections.FINISH_RADIUS
-	var result: bool = Sections.is_complete(_points([far, far]), _flags([true, true]), finish)
-	check(not result, "nobody at the finish: not complete, expected false, got %s" % result)
-	result = Sections.is_complete(_points([near, far]), _flags([true, true]), finish)
-	check(not result, "one of two living players there: not complete, expected false, got %s" % result)
-	result = Sections.is_complete(_points([near, near]), _flags([true, true]), finish)
-	check(result, "both living players there: complete, expected true, got %s" % result)
-	result = Sections.is_complete(_points([near, far, near]), _flags([true, false, true]), finish)
-	check(result, "every living player there and one dead elsewhere: complete, expected true, got %s" % result)
-	result = Sections.is_complete(_points([near, near]), _flags([false, false]), finish)
-	check(not result, "nobody alive, even standing at the finish: not complete, expected false, got %s" % result)
-	result = Sections.is_complete(_points([]), _flags([]), finish)
+	var result: bool = Sections.is_complete(_flags([false, false]), _flags([true, true]), true)
+	check(not result, "nobody in the safe room: not complete, expected false, got %s" % result)
+	result = Sections.is_complete(_flags([true, false]), _flags([true, true]), true)
+	check(not result, "one of two living players inside: not complete, expected false, got %s" % result)
+	result = Sections.is_complete(_flags([true, true]), _flags([true, true]), true)
+	check(result, "both living players inside and the door closed: complete, expected true, got %s" % result)
+	result = Sections.is_complete(_flags([true, true]), _flags([true, true]), false)
+	check(not result, "both inside but the door open: not complete, expected false, got %s" % result)
+	result = Sections.is_complete(_flags([true, false, true]), _flags([true, false, true]), true)
+	check(result, "every living player inside and one dead outside: complete, expected true, got %s" % result)
+	result = Sections.is_complete(_flags([true, true]), _flags([false, false]), true)
+	check(not result, "nobody alive, even lying in the room: not complete, expected false, got %s" % result)
+	result = Sections.is_complete(_flags([]), _flags([]), true)
 	check(not result, "no players at all: not complete, expected false, got %s" % result)
-	var inside: Vector3 = finish + Vector3(r - EDGE_MARGIN, 0.0, 0.0)
-	var outside: Vector3 = finish + Vector3(0.0, 0.0, r + EDGE_MARGIN)
-	result = Sections.is_complete(_points([inside]), _flags([true]), finish)
-	check(result, "%.1f m from the centre (radius %.1f) counts, expected true, got %s" % [r - EDGE_MARGIN, r, result])
-	result = Sections.is_complete(_points([outside]), _flags([true]), finish)
-	check(not result, "%.1f m from the centre (radius %.1f) does not, expected false, got %s" % [r + EDGE_MARGIN, r, result])
-	var jumping: Vector3 = near + Vector3(0.0, 1.5, 0.0)
-	result = Sections.is_complete(_points([jumping]), _flags([true]), finish)
-	check(result, "height is ignored (a player in mid-jump counts), expected true, got %s" % result)
-	result = Sections.is_complete(_points([near]), _flags([true, true]), finish)
+	result = Sections.is_complete(_flags([true]), _flags([true, true]), true)
 	check(not result, "arrays of different lengths are never complete, expected false, got %s" % result)
-
-
-## `items` as a typed array of positions.
-func _points(items: Array) -> Array[Vector3]:
-	var result: Array[Vector3] = []
-	result.assign(items)
-	return result
 
 
 ## `items` as a typed array of alive flags.
@@ -208,7 +188,7 @@ func _check_section_change() -> void:
 	me.reads_input = false
 	check(main.section_state == main.SectionState.PLAYING and main.hud.section_label.text == "Section 1 of 2",
 		"section 1 is being played and the HUD says so: '%s'" % main.hud.section_label.text)
-	check(not main.finish_reached(), "a player at the start is not at the finish, finish_reached=%s" % main.finish_reached())
+	check(not main.finish_reached(), "a player at the start has not finished, finish_reached=%s" % main.finish_reached())
 
 	# State that must not survive: a hurt barricade, a zombie, a dead player.
 	var old_city: Node = main.city.root
@@ -220,14 +200,18 @@ func _check_section_change() -> void:
 	other.health.apply_damage(LETHAL)
 	check(not other.is_alive() and main.anyone_alive(), "a second player is dead at the start while this one lives, expected dead/alive, got alive=%s/%s" % [other.is_alive(), me.is_alive()])
 
-	# Every living player at the finish (the dead one stays at the start).
-	var finish_at: Vector3 = main.city.cell_center(main.city.plan.finish)
-	_stand(me, finish_at + Vector3(1.0, 0.0, 1.0))
+	# Every living player in the safe room (the dead one stays at the start).
+	var room: SafeRoom = main.city.safe_room
+	_stand(me, room.center() + Vector3(1.0, 0.0, 1.0))
 	var zombie: Zombie = main.spawner.spawn_at(main.city.cell_center(main.city.plan.start))
 	check(zombie != null and main.spawner.alive_count() == 1, "a zombie is about, alive=%d" % main.spawner.alive_count())
 	await physics_frames(NOTICE_FRAMES)
+	check(main.section_state == main.SectionState.PLAYING and not room.is_closed(),
+		"in the safe room with its door open the section goes on, state %d, closed=%s" % [main.section_state, room.is_closed()])
+	room.host_set_closed(true)
+	await physics_frames(NOTICE_FRAMES)
 	check(main.section_state == main.SectionState.COMPLETE,
-		"every living player at the finish, one dead elsewhere: the section is complete, state %d expected %d" % [main.section_state, main.SectionState.COMPLETE])
+		"every living player in the safe room with the door closed, one dead elsewhere: the section is complete, state %d expected %d" % [main.section_state, main.SectionState.COMPLETE])
 	check(main.hud.message_label.visible and main.hud.message_label.text.begins_with("Section 1 of 2 complete"),
 		"the HUD says which section of how many: '%s'" % main.hud.message_label.text.replace("\n", " | "))
 	check(main.spawner.alive_count() == 0 and not main.spawner.enabled,
@@ -267,10 +251,11 @@ func _check_section_change() -> void:
 	# A player who leaves does not hold the section up; the last one ends the run.
 	main._remove_player(OTHER_ID)
 	await physics_frames(int(main.SECTION_SETTLE * PHYSICS_FPS))
-	_stand(me, main.city.cell_center(main.city.plan.finish))
+	_stand(me, main.city.safe_room.center())
+	main.city.safe_room.host_set_closed(true)
 	await physics_frames(NOTICE_FRAMES)
 	check(main.section_state == main.SectionState.RUN_OVER,
-		"with the other player gone, reaching the last finish ends the run, state %d expected %d" % [main.section_state, main.SectionState.RUN_OVER])
+		"with the other player gone, closing the last safe room's door ends the run, state %d expected %d" % [main.section_state, main.SectionState.RUN_OVER])
 	check(main.hud.message_label.visible and main.hud.message_label.text.begins_with("Run complete"),
 		"the HUD says the run is complete: '%s'" % main.hud.message_label.text.replace("\n", " | "))
 	await physics_frames(int(main.SECTION_PAUSE * PHYSICS_FPS) + LOAD_MARGIN_FRAMES)

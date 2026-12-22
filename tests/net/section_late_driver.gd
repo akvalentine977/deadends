@@ -217,10 +217,12 @@ func _client_passed(main: Node, phase: String) -> bool:
 	return code == 0 and alone
 
 
-## Puts the host's own player on the finish square, standing still.
-func _stand_at_finish(main: Node) -> void:
-	main.player.position = main.city.cell_center(main.city.plan.finish) + Vector3(0.0, 0.05, 0.0)
+## Puts the host's own player in the safe room, standing still, and closes
+## the door behind it.
+func _finish_section(main: Node) -> void:
+	main.player.position = main.city.safe_room.center() + Vector3(0.0, 0.05, 0.0)
 	main.player.velocity = Vector3.ZERO
+	main.city.safe_room.host_set_closed(true)
 
 
 func _run_host() -> void:
@@ -246,9 +248,9 @@ func _run_host() -> void:
 
 ## Phase "pause". Returns whether the test can go on.
 func _join_during_the_pause(main: Node, first_signature: String, second_signature: String) -> bool:
-	_stand_at_finish(main)
+	_finish_section(main)
 	var complete: bool = await wait_until(func() -> bool: return main.section_state == main.SectionState.COMPLETE, 5.0)
-	check(complete, "alone on the finish, the host completes section 1, state %d" % main.section_state)
+	check(complete, "alone in the safe room with its door closed, the host completes section 1, state %d" % main.section_state)
 	if not complete:
 		return false
 	# Held, so the client can start and join while the message shows.
@@ -343,9 +345,9 @@ func _join_after_damage(main: Node, second_signature: String) -> bool:
 
 ## Phase "over".
 func _join_after_the_run(main: Node, first_signature: String) -> void:
-	_stand_at_finish(main)
+	_finish_section(main)
 	var over: bool = await wait_until(func() -> bool: return main.section_state == main.SectionState.RUN_OVER, 5.0)
-	check(over, "alone on the last finish, the host ends the run, state %d" % main.section_state)
+	check(over, "alone in the last safe room with its door closed, the host ends the run, state %d" % main.section_state)
 	if not over:
 		return
 	if not _start_client("over"):

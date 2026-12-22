@@ -15,8 +15,9 @@ extends NetDriver
 ##      given; they must be the host's (section 1 of 2).
 ##   2. The host hurts Barricade0 and kills the client's player; the client
 ##      sees both.
-##   3. The host's player, the only living one, walks onto the finish: section
-##      1 is complete on both machines, with the message on the client.
+##   3. The host's player, the only living one, goes into the safe room and
+##      the door is closed: section 1 is complete on both machines, with the
+##      message on the client.
 ##   4. After the pause both machines are on section 2: the client's map has
 ##      the same plan signature as the host's and is section 2's (not section
 ##      1's); the client's player is alive, with full health, on the ground in
@@ -25,8 +26,9 @@ extends NetDriver
 ##   5. Late join without a third process: the client leaves and joins again
 ##      (same process, a new network id). It must arrive in section 2 of 2 on
 ##      the host's map, in the start square.
-##   6. Both players stand on the finish: the run is over on both machines, and
-##      nothing loads after the pause.
+##   6. Both players stand in the safe room, where nothing happens until the
+##      door is closed: then the run is over on both machines, and nothing
+##      loads after the pause.
 ## The two halves keep step with `go` (host to client) and `report` (client to
 ## host) messages, sent through this node.
 ## Side effects: starts that one child process and kills it if the test
@@ -130,9 +132,9 @@ func _view(main: Node) -> Dictionary:
 	}
 
 
-## Puts `player` (this machine's own) on the finish square, standing still.
-func _stand_at_finish(main: Node, player: Player, offset: Vector3) -> void:
-	player.position = main.city.cell_center(main.city.plan.finish) + offset + Vector3(0.0, 0.05, 0.0)
+## Puts `player` (this machine's own) in the safe room, standing still.
+func _stand_in_room(main: Node, player: Player, offset: Vector3) -> void:
+	player.position = main.city.safe_room.center() + offset + Vector3(0.0, 0.05, 0.0)
 	player.velocity = Vector3.ZERO
 
 
@@ -187,10 +189,11 @@ func _run_host() -> void:
 	check(not _reports["hurt"]["alive"] and is_equal_approx(_reports["hurt"]["first_health"], barricade.health.max_health - hit * HITS),
 		"the client sees its player dead and Barricade0 at %.0f, sees alive=%s, %.0f" % [barricade.health.max_health - hit * HITS, _reports["hurt"]["alive"], _reports["hurt"]["first_health"]])
 
-	# The only living player walks onto the finish.
-	_stand_at_finish(main, main.player, Vector3.ZERO)
+	# The only living player goes into the safe room and the door is closed.
+	_stand_in_room(main, main.player, Vector3.ZERO)
+	main.city.safe_room.host_set_closed(true)
 	var complete: bool = await wait_until(func() -> bool: return main.section_state == main.SectionState.COMPLETE, 5.0)
-	check(complete, "with the only living player on the finish and a dead one at the start, section 1 is complete on the host, state %d" % main.section_state)
+	check(complete, "with the only living player in the safe room, its door closed and a dead one at the start, section 1 is complete on the host, state %d" % main.section_state)
 	if not complete:
 		_stop_client()
 		return
@@ -250,10 +253,15 @@ func _run_host() -> void:
 		"alive in the start square, HUD '%s'" % seen["line"])
 
 	# Both on the finish: the run is over.
-	_stand_at_finish(main, main.player, Vector3(1.0, 0.0, 0.0))
+	_stand_in_room(main, main.player, Vector3(1.0, 0.0, 0.0))
 	go.rpc_id(client_id, "finish")
+	var both_in: bool = await wait_until(func() -> bool:
+		return main.all_players().size() == 2 and main.city.safe_room.contains(main.all_players()[1].position), STEP_WAIT)
+	check(both_in and main.section_state == main.SectionState.PLAYING,
+		"both players are in the last safe room and, with the door open, the run goes on, state %d" % main.section_state)
+	main.city.safe_room.host_set_closed(true)
 	var over: bool = await wait_until(func() -> bool: return main.section_state == main.SectionState.RUN_OVER, STEP_WAIT)
-	check(over, "with both players on the last finish the run is over on the host, state %d" % main.section_state)
+	check(over, "with both players in the last safe room and its door closed the run is over on the host, state %d" % main.section_state)
 	check(main.hud.message_label.visible and main.hud.message_label.text.begins_with("Run complete"),
 		"the host shows '%s'" % main.hud.message_label.text.replace("\n", " | "))
 	var ended: bool = await wait_until(func() -> bool: return _reports.has("over"), STEP_WAIT + main.SECTION_PAUSE)
@@ -313,7 +321,7 @@ func _run_client() -> void:
 
 	await _wait_go("finish")
 	main.player.reads_input = false
-	_stand_at_finish(main, main.player, Vector3(-1.0, 0.0, 0.0))
+	_stand_in_room(main, main.player, Vector3(-1.0, 0.0, 0.0))
 	var over: bool = await wait_until(func() -> bool: return main.section_state == main.SectionState.RUN_OVER, STEP_WAIT)
 	check(over and main.hud.message_label.text.begins_with("Run complete"),
 		"the client shows the run complete: '%s'" % main.hud.message_label.text.replace("\n", " | "))

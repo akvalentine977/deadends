@@ -1,0 +1,278 @@
+class_name SafeRoom
+extends Node3D
+## SafeRoom -- the room at the end of a section, with a door players close
+## behind them.
+##
+## Purpose: a section of a run ends when every living player is inside this
+## room and its door is closed (scripts/sections.gd has the rule, scripts/main.gd
+## applies it). CityBuilder puts one beyond the north edge of the map, behind a
+## doorway in the edge wall at the finish square, as City/SafeRoom.
+## Shape, in this node's own axes: the origin is on the ground in the middle of
+## the doorway, on the street side of the edge wall, and the room lies toward
+## -Z. The edge wall (FRONT thick) is the room's front; behind it are two side
+## walls, a back wall, a floor and a roof, all solid boxes on the world physics
+## layer, and a lamp. The door is a slab in the doorway.
+## The door: open or closed. Closed it is solid on the world layer, so players,
+## zombies and bullets all stop at it. Open it is not solid and its panel is
+## swung aside. It starts open, which is also how the zombies' walkable-area
+## map is worked out, so zombies can follow players in until it is shut.
+## Networking: only the host changes the door. A player uses it with use():
+## the host applies the rules itself, a client sends `_request_use`, with NO
+## figures in it but the section number, and the host checks who sent it (a
+## living player), that it stands within USE_RANGE of the door, that nobody
+## living stands in the doorway when closing, that the door is not locked, and
+## that the last change was not a moment ago. Every machine builds its own
+## copy at the same path, and `_receive_closed` sets it. The section number
+## rides in both messages, because a new section's room takes the old one's
+## path: a message meant for the old map must not move the new door. A late
+## joiner is sent the door with the rest of the world (send_state_to).
+## Side effects: adds its walls, door, lamp and their meshes as children;
+## sends the messages above. Writes no files.
+## Scope: one room, one door, nothing inside it yet (no supplies, no health
+## packs, no gun rack: those come with the items). Zombies do not break in.
+
+## Emitted on every machine when the door opens or closes.
+signal door_changed(closed: bool)
+
+## Inside width (across the doorway) and depth (away from the street), metres.
+const WIDTH: float = 10.0
+const DEPTH: float = 8.0
+## Inside height, and the thickness of the side walls, back wall and roof.
+const HEIGHT: float = 4.5
+const WALL: float = 0.5
+const DOOR_WIDTH: float = 2.4
+const DOOR_HEIGHT: float = 2.6
+const DOOR_THICKNESS: float = 0.2
+## A player can work the door from within this many metres of its middle,
+## measured flat, from either side.
+const USE_RANGE: float = 3.0
+## Nobody living may stand within this many metres of the door's plane,
+## inside the doorway, when it closes: the slab would shut on them.
+const DOORWAY_CLEARANCE: float = 0.7
+## The host ignores a use within this many seconds of the last change, so a
+## held key or a flood of requests cannot make the door flap.
+const USE_INTERVAL: float = 0.4
+const WALL_COLOR := Color(0.33, 0.4, 0.36)
+const DOOR_COLOR := Color(0.75, 0.2, 0.16)
+## The lamp inside: how far it reaches, in metres, and how high it hangs.
+const LAMP_RANGE: float = 14.0
+const LAMP_HEIGHT: float = 3.6
+
+## Thickness of the wall the doorway passes through (the map's edge wall).
+var front: float = 1.0
+## Host only: true once the section is complete, so the door stays shut.
+var locked: bool = false
+
+var _closed: bool = false
+var _door: StaticBody3D
+var _door_shape: CollisionShape3D
+## The door panel hangs from this, at the doorway's west edge; turning it
+## swings the panel into the room.
+var _hinge: Node3D
+## Seconds of game time since the door last changed (counted in physics
+## steps, so it is the same however fast the game runs).
+var _since_change: float = USE_INTERVAL
+
+
+## Makes a room whose doorway passes through a wall `front_thickness` thick,
+## `front_height` tall and coloured `front_color`. The caller sets its position (see the header for
+## where the origin is) and adds it to the tree.
+static func create(front_thickness: float, front_height: float, front_color: Color = WALL_COLOR) -> SafeRoom:
+	var room := SafeRoom.new()
+	room.name = "SafeRoom"
+	room.front = front_thickness
+	var outer_width: float = WIDTH + WALL * 2.0
+	var middle_z: float = -(front_thickness + DEPTH / 2.0)
+	var slab_z: float = -(front_thickness + (DEPTH + WALL) / 2.0)
+	room._add_box("Floor", Vector3(outer_width, 1.0, DEPTH + WALL), Vector3(0.0, -0.5, slab_z), WALL_COLOR.darkened(0.3))
+	room._add_box("WallWest", Vector3(WALL, HEIGHT, DEPTH), Vector3(-(WIDTH + WALL) / 2.0, HEIGHT / 2.0, middle_z), WALL_COLOR)
+	room._add_box("WallEast", Vector3(WALL, HEIGHT, DEPTH), Vector3((WIDTH + WALL) / 2.0, HEIGHT / 2.0, middle_z), WALL_COLOR)
+	room._add_box("WallBack", Vector3(outer_width, HEIGHT, WALL), Vector3(0.0, HEIGHT / 2.0, -(front_thickness + DEPTH + WALL / 2.0)), WALL_COLOR)
+	room._add_box("Roof", Vector3(outer_width, WALL, DEPTH + WALL), Vector3(0.0, HEIGHT + WALL / 2.0, slab_z), WALL_COLOR.darkened(0.2))
+	# The piece of the front wall over the doorway.
+	var over: float = maxf(front_height - DOOR_HEIGHT, 0.1)
+	room._add_box("Lintel", Vector3(DOOR_WIDTH, over, front_thickness), Vector3(0.0, DOOR_HEIGHT + over / 2.0, -front_thickness / 2.0), front_color)
+	room._add_door()
+	var lamp := OmniLight3D.new()
+	lamp.name = "Lamp"
+	lamp.omni_range = LAMP_RANGE
+	lamp.position = Vector3(0.0, LAMP_HEIGHT, middle_z)
+	room.add_child(lamp)
+	room._apply(false)
+	return room
+
+
+func _physics_process(delta: float) -> void:
+	_since_change += delta
+
+
+func is_closed() -> bool:
+	return _closed
+
+
+## True when world position `at` is inside the room: past the front wall,
+## between the side and back walls. Height is ignored. The doorway itself is
+## not inside.
+func contains(at: Vector3) -> bool:
+	var local: Vector3 = to_local(at)
+	return absf(local.x) <= WIDTH / 2.0 and local.z <= -front and local.z >= -(front + DEPTH)
+
+
+## World position of the middle of the room's floor.
+func center() -> Vector3:
+	return to_global(Vector3(0.0, 0.0, -(front + DEPTH / 2.0)))
+
+
+## World position of the middle of the doorway, at ground level.
+func door_position() -> Vector3:
+	return to_global(Vector3(0.0, 0.0, -front / 2.0))
+
+
+## True when world position `at` is where the closing door would be.
+func in_doorway(at: Vector3) -> bool:
+	var local: Vector3 = to_local(at)
+	return absf(local.x) <= DOOR_WIDTH / 2.0 and absf(local.z + front / 2.0) <= DOORWAY_CLEARANCE
+
+
+## True when a player at world position `at` is close enough to work the door.
+func in_use_range(at: Vector3) -> bool:
+	var door: Vector3 = door_position()
+	return Vector2(at.x - door.x, at.z - door.z).length() <= USE_RANGE
+
+
+## Any machine: `user`, this machine's own player, works the door. The host
+## applies it; a client asks the host.
+func use(user: Player) -> void:
+	if not is_inside_tree() or user == null:
+		return
+	if multiplayer.is_server():
+		host_use(user)
+	else:
+		_request_use.rpc_id(1, Net.section)
+
+
+## Host: `user` works the door, if the rules in the header allow. Returns true
+## when the door changed. Public so tests can call it without a network.
+func host_use(user: Player) -> bool:
+	if not multiplayer.is_server() or locked or user == null or not user.is_alive() or not is_inside_tree():
+		return false
+	if not in_use_range(user.global_position):
+		return false
+	if _since_change < USE_INTERVAL:
+		return false
+	if not _closed and _someone_in_doorway():
+		return false
+	host_set_closed(not _closed)
+	return true
+
+
+## Host: sets the door on every machine, with no questions asked (a new round
+## opens it this way).
+func host_set_closed(value: bool) -> void:
+	if not multiplayer.is_server():
+		return
+	_apply(value)
+	Net.send_ready(self, &"_receive_closed", [Net.section, value])
+
+
+## Host: tells machine `peer` how the door stands now.
+func send_state_to(peer: int) -> void:
+	if multiplayer.is_server() and is_inside_tree():
+		_receive_closed.rpc_id(peer, Net.section, _closed)
+
+
+## Runs on the host: a client's player wants to work the door of section
+## `section`.
+@rpc("any_peer", "call_remote", "reliable")
+func _request_use(section: int) -> void:
+	if not multiplayer.is_server() or section != Net.section:
+		return
+	host_use(_player_of(multiplayer.get_remote_sender_id()))
+
+
+## Runs on a client: the host says how the door of section `section` stands.
+@rpc("authority", "call_remote", "reliable")
+func _receive_closed(section: int, value: bool) -> void:
+	if section != Net.section:
+		return
+	_apply(value)
+
+
+## The player node of machine `id`, or null.
+func _player_of(id: int) -> Player:
+	for node: Node in get_tree().get_nodes_in_group("players"):
+		var one := node as Player
+		if one != null and one.peer_id == id and not one.is_queued_for_deletion():
+			return one
+	return null
+
+
+func _someone_in_doorway() -> bool:
+	for node: Node in get_tree().get_nodes_in_group("players"):
+		var one := node as Player
+		if one != null and one.is_alive() and not one.is_queued_for_deletion() and in_doorway(one.global_position):
+			return true
+	return false
+
+
+## Solid and shut, or not solid and swung aside, at once.
+func _apply(value: bool) -> void:
+	var changed: bool = value != _closed
+	_closed = value
+	_door_shape.disabled = not value
+	_door.collision_layer = 1 if value else 0
+	_hinge.rotation.y = 0.0 if value else PI / 2.0
+	if changed:
+		_since_change = 0.0
+		door_changed.emit(value)
+
+
+func _add_door() -> void:
+	_door = StaticBody3D.new()
+	_door.name = "Door"
+	_door.collision_mask = 0
+	_door.position = Vector3(0.0, DOOR_HEIGHT / 2.0, -front / 2.0)
+	var shape := BoxShape3D.new()
+	shape.size = Vector3(DOOR_WIDTH, DOOR_HEIGHT, DOOR_THICKNESS)
+	_door_shape = CollisionShape3D.new()
+	_door_shape.name = "CollisionShape3D"
+	_door_shape.shape = shape
+	_door.add_child(_door_shape)
+	add_child(_door)
+	_hinge = Node3D.new()
+	_hinge.name = "Hinge"
+	_hinge.position = Vector3(-DOOR_WIDTH / 2.0, 0.0, -front / 2.0)
+	add_child(_hinge)
+	var material := StandardMaterial3D.new()
+	material.albedo_color = DOOR_COLOR
+	var box := BoxMesh.new()
+	box.size = shape.size
+	box.material = material
+	var panel := MeshInstance3D.new()
+	panel.name = "Panel"
+	panel.mesh = box
+	panel.position = Vector3(DOOR_WIDTH / 2.0, DOOR_HEIGHT / 2.0, 0.0)
+	_hinge.add_child(panel)
+
+
+## Adds a solid, immovable box on the world layer.
+func _add_box(box_name: String, size: Vector3, at: Vector3, color: Color) -> void:
+	var body := StaticBody3D.new()
+	body.name = box_name
+	body.collision_layer = 1
+	body.collision_mask = 0
+	var shape := BoxShape3D.new()
+	shape.size = size
+	var collision := CollisionShape3D.new()
+	collision.shape = shape
+	body.add_child(collision)
+	var material := StandardMaterial3D.new()
+	material.albedo_color = color
+	var box := BoxMesh.new()
+	box.size = size
+	box.material = material
+	var mesh := MeshInstance3D.new()
+	mesh.mesh = box
+	body.add_child(mesh)
+	body.position = at
+	add_child(body)

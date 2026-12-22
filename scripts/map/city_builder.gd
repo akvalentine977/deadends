@@ -7,7 +7,8 @@ extends RefCounted
 ## building side has doors (a door model with a window, a dark panel headless),
 ## a pile of boxes where rubble closes a street, a Barricade (scripts/barricade.gd,
 ## named Barricade0, Barricade1, ... in barricade_edges() order) where the plan
-## has one, and a green pillar of light on the finish square. It also answers where things
+## has one, a safe room (scripts/safe_room.gd, City/SafeRoom) beyond the north edge wall
+## behind a doorway at the finish square, and a green pillar of light over it. It also answers where things
 ## go in the world: cell_center(), player_spawns(), zombie_spawn_points().
 ## Every machine must end up with the same solid shapes, because each player
 ## collides with its own copy: nothing here uses the global random numbers,
@@ -30,6 +31,7 @@ const CELL_SIZE: float = 16.0
 ## Height of the wall round the edge of the map.
 const EDGE_WALL_HEIGHT: float = 8.0
 const EDGE_WALL_THICKNESS: float = 1.0
+const EDGE_WALL_COLOR := Color(0.25, 0.25, 0.27)
 ## Rubble boxes are all taller than a player can jump (about 1.1 m) so a pile
 ## cannot be climbed.
 const RUBBLE_MIN_HEIGHT: float = 2.4
@@ -48,6 +50,8 @@ const PLAYER_OFFSETS: Array[Vector3] = [
 var plan: CityPlan
 ## The node everything is added under.
 var root: Node3D
+## The room that ends the section, north of the finish square.
+var safe_room: SafeRoom
 
 
 ## Builds `city_plan` under `level` and returns the builder, which then
@@ -70,6 +74,7 @@ static func build(level: Node3D, city_plan: CityPlan) -> CityBuilder:
 	for pair: Array in city_plan.barricade_edges():
 		builder._add_barricade(pair[0], pair[1], number)
 		number += 1
+	builder._add_safe_room()
 	builder._add_finish_marker()
 	return builder
 
@@ -123,11 +128,12 @@ func zombie_spawn_points() -> Array[Vector3]:
 
 
 ## The slice of the world the walkable-area map needs to cover: the whole
-## map from just below the ground to above head height. Leaving the roofs
-## out keeps the bake quick.
+## map and the safe room north of it, from just below the ground to above
+## head height. Leaving the roofs out keeps the bake quick.
 func walkable_bounds() -> AABB:
 	var size: Vector2 = map_size()
-	return AABB(Vector3(-size.x / 2.0 - 2.0, -1.0, -size.y / 2.0 - 2.0), Vector3(size.x + 4.0, 5.0, size.y + 4.0))
+	var north: float = EDGE_WALL_THICKNESS + SafeRoom.DEPTH + SafeRoom.WALL
+	return AABB(Vector3(-size.x / 2.0 - 2.0, -1.0, -size.y / 2.0 - 2.0 - north), Vector3(size.x + 4.0, 5.0, size.y + 4.0 + north))
 
 
 # --- Pieces ------------------------------------------------------------------
@@ -150,8 +156,15 @@ func _add_edge_walls() -> void:
 	var size: Vector2 = map_size()
 	var t: float = EDGE_WALL_THICKNESS
 	var y: float = EDGE_WALL_HEIGHT / 2.0
-	var color := Color(0.25, 0.25, 0.27)
-	_add_box(Vector3(size.x + t * 2.0, EDGE_WALL_HEIGHT, t), Vector3(0.0, y, -size.y / 2.0 - t / 2.0), color).name = "EdgeNorth"
+	var color: Color = EDGE_WALL_COLOR
+	# The north wall in two pieces, leaving the safe room's doorway at the
+	# finish square; the room adds the piece over the door.
+	var west_end: float = -size.x / 2.0 - t
+	var east_end: float = size.x / 2.0 + t
+	var door_west: float = cell_center(plan.finish).x - SafeRoom.DOOR_WIDTH / 2.0
+	var door_east: float = door_west + SafeRoom.DOOR_WIDTH
+	_add_box(Vector3(door_west - west_end, EDGE_WALL_HEIGHT, t), Vector3((west_end + door_west) / 2.0, y, -size.y / 2.0 - t / 2.0), color).name = "EdgeNorthWest"
+	_add_box(Vector3(east_end - door_east, EDGE_WALL_HEIGHT, t), Vector3((door_east + east_end) / 2.0, y, -size.y / 2.0 - t / 2.0), color).name = "EdgeNorthEast"
 	_add_box(Vector3(size.x + t * 2.0, EDGE_WALL_HEIGHT, t), Vector3(0.0, y, size.y / 2.0 + t / 2.0), color).name = "EdgeSouth"
 	_add_box(Vector3(t, EDGE_WALL_HEIGHT, size.y + t * 2.0), Vector3(-size.x / 2.0 - t / 2.0, y, 0.0), color).name = "EdgeWest"
 	_add_box(Vector3(t, EDGE_WALL_HEIGHT, size.y + t * 2.0), Vector3(size.x / 2.0 + t / 2.0, y, 0.0), color).name = "EdgeEast"
@@ -251,7 +264,15 @@ func _add_barricade(c: Vector2i, dir: int, number: int) -> void:
 	root.add_child(barricade)
 
 
-## A tall green light on the finish square, so players can see where to go.
+## The safe room, beyond the north edge wall, its doorway in the middle of
+## the finish square's north side.
+func _add_safe_room() -> void:
+	safe_room = SafeRoom.create(EDGE_WALL_THICKNESS, EDGE_WALL_HEIGHT, EDGE_WALL_COLOR)
+	safe_room.position = cell_center(plan.finish) + Vector3(0.0, 0.0, -CELL_SIZE / 2.0)
+	root.add_child(safe_room)
+
+
+## A tall green light over the safe room, so players can see where to go.
 ## Nothing solid.
 func _add_finish_marker() -> void:
 	var material := StandardMaterial3D.new()
@@ -266,7 +287,8 @@ func _add_finish_marker() -> void:
 	var mesh := MeshInstance3D.new()
 	mesh.mesh = pillar
 	mesh.name = "FinishMarker"
-	mesh.position = cell_center(plan.finish) + Vector3(0.0, 20.0, 0.0)
+	# From the roof up, so it does not stand inside the room.
+	mesh.position = safe_room.center() + Vector3(0.0, SafeRoom.HEIGHT + SafeRoom.WALL + pillar.height / 2.0, 0.0)
 	root.add_child(mesh)
 
 

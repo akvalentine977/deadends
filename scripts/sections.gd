@@ -1,12 +1,12 @@
 class_name Sections
 extends RefCounted
 ## Sections -- the rules of a run: a run is a number of sections, each one a
-## city map played from its start square to its finish square.
+## city map played from its start square to the safe room at its finish.
 ##
 ## Purpose: the pure rules the level (scripts/main.gd) applies, kept apart so
 ## they can be tested without a scene or a network:
-##   - when a section is complete (is_complete): every LIVING player stands
-##     within FINISH_RADIUS of the finish square's centre, and at least one
+##   - when a section is complete (is_complete): the safe room's door is
+##     closed, every LIVING player is inside the room, and at least one
 ##     player is alive;
 ##   - which map a section is (section_seed): worked out from the run's first
 ##     seed and the section number by plain integer arithmetic, so every
@@ -26,12 +26,6 @@ const DEFAULT_COUNT: int = 5
 ## The fewest and most sections a run may have (--sections is clamped to these).
 const MIN_COUNT: int = 1
 const MAX_COUNT: int = 9
-
-## A living player counts as at the finish within this many metres of the
-## finish square's centre, measured flat (height ignored, so a jump still
-## counts). A square is CityBuilder.CELL_SIZE (16 m) across, so 6 m keeps
-## everyone inside the finish square, round the green pillar.
-const FINISH_RADIUS: float = 6.0
 
 ## Seed arithmetic: everything is reduced modulo this prime (2^31 - 1, the
 ## largest seed Net picks), so every product below fits in a 64-bit integer
@@ -101,19 +95,19 @@ static func is_last(section: int, count: int) -> bool:
 
 ## The completion rule. `positions[i]` and `alive[i]` describe player i (both
 ## arrays the same length; the caller leaves out players that have left).
-## True when at least one player is alive and every living one is within
-## `radius` metres of `finish`, measured flat. Dead players are not waited
-## for, wherever they lie.
-static func is_complete(positions: Array[Vector3], alive: Array[bool], finish: Vector3, radius: float = FINISH_RADIUS) -> bool:
-	if positions.size() != alive.size():
+## True when the safe room's door is closed, at least one player is alive and
+## every living one is inside the room. `inside` and `alive` hold one entry
+## for each player, in the same order. Dead players are not waited for,
+## wherever they lie.
+static func is_complete(inside: Array[bool], alive: Array[bool], door_closed: bool) -> bool:
+	if not door_closed or inside.size() != alive.size():
 		return false
 	var living: int = 0
-	for i in positions.size():
+	for i in alive.size():
 		if not alive[i]:
 			continue
 		living += 1
-		var flat := Vector2(positions[i].x - finish.x, positions[i].z - finish.z)
-		if flat.length() > radius:
+		if not inside[i]:
 			return false
 	return living > 0
 

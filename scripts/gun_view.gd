@@ -15,15 +15,21 @@ extends Node3D
 ##                brings the gun up out of it for SPRINT_FIRE_HOLD seconds
 ##   equip        the gun rises into view on spawn, respawn and refill
 ##   reload       the whole gun dips and tilts so the magazine shows, scaled to
-##                the reload time (works for a gun with no moving parts)
+##                the reload time (works for a gun with no moving parts); a
+##                one-round-at-a-time gun (the shotgun) is rolled instead so its
+##                loading port faces the player, for as long as the reload lasts
 ##   dry click    a small twitch when the trigger is pulled on an empty gun
 ## and it shows the visuals of a shot: the muzzle flash and the ejected shell.
 ## Everything is driven by the weapon's signals and by the player's intent and
 ## head state (move_intent, wants_sprint, velocity, head rotation), never by
 ## the mouse or keyboard, so a VR hand can reuse the same weapon-side code.
+##   pump gun     after each shot the pump is worked (GunModel.play_pump) and the
+##                spent shell is thrown when it is full back, not by the shot
 ##   reload parts the old magazine falls to the floor (a DroppedMagazine, a
 ##                world object that stays until the end of the map section) and
 ##                the whole gun jolts up when the new one seats
+## Recoil, camera kick and the flash are scaled by the weapon data's recoil_scale
+## and flash_scale; the shell thrown is the data's casing.
 ## Side effects: adds a MuzzleFlash and, per shot, an EjectedShell as children;
 ## adds a DroppedMagazine to the level (the topmost ancestor below the tree
 ## root) per reload; moves itself (position and rotation) every frame; calls
@@ -55,6 +61,15 @@ const SPRING_STIFFNESS: float = 480.0
 const SPRING_DAMPING: float = 24.0
 ## Longest step the spring is integrated in at once, seconds.
 const SPRING_MAX_STEP: float = 1.0 / 120.0
+
+## --- Pump gun -------------------------------------------------------------
+## After a shot the pump starts this many seconds later (the kick goes first; it
+## is never later than a quarter of the fire interval), takes at most
+## PUMP_MAX_SECONDS, and is done PUMP_END_MARGIN seconds before the next shot is
+## allowed (the fire interval includes the pump).
+const PUMP_START_DELAY: float = 0.2
+const PUMP_MAX_SECONDS: float = 0.5
+const PUMP_END_MARGIN: float = 0.05
 
 ## --- Dry click ------------------------------------------------------------
 const DRY_BACK: float = 0.010
@@ -108,6 +123,19 @@ const RELOAD_OFFSET: Vector3 = Vector3(-0.06, 0.08, 0.0)
 const RELOAD_TURN_DEGREES: Vector3 = Vector3(10.0, -55.0, 12.0)
 const RELOAD_EASE: float = 0.2
 const RELOAD_FOLLOW_RATE: float = 18.0
+
+## --- Shotgun reload pose ----------------------------------------------------
+## While a one-round-at-a-time reload lasts the gun is rolled onto its left side
+## (so the loading port on its underside turns toward the player), its muzzle
+## swung to the left across the body and tipped up, and it comes to the middle.
+## Offset (camera space, metres) and turn (degrees about X, Y, Z, applied roll
+## first); it follows the reload (weight toward 1 while reloading, toward 0 when
+## it ends or a shot cancels it) at RELOAD_FOLLOW_RATE.
+const SHOTGUN_RELOAD_OFFSET: Vector3 = Vector3(-0.12, 0.06, 0.02)
+const SHOTGUN_RELOAD_TURN_DEGREES: Vector3 = Vector3(20.0, 50.0, -80.0)
+## A round going in jolts the gun a little (the magazine's seat jolt is bigger).
+const SHELL_JOLT_PITCH_DEGREES: float = 1.0
+const SHELL_JOLT_LIFT: float = 0.005
 
 ## --- Magazine swap --------------------------------------------------------
 ## The gun jolts when the new magazine seats: its muzzle rises this many
@@ -198,9 +226,13 @@ func setup(player: Player, weapon: Weapon, gun: Node3D, held_at: Vector3) -> voi
 	weapon.reload_started.connect(_on_reload_started)
 	weapon.reload_finished.connect(_on_reload_finished)
 	weapon.dry_fired.connect(_on_dry_fired)
+	weapon.round_loading.connect(_on_round_loading)
+	weapon.round_loaded.connect(_on_round_loaded)
+	weapon.chambering.connect(_on_chambering)
 	if _model != null:
 		_model.magazine_dropped.connect(_on_magazine_dropped)
 		_model.magazine_seated.connect(_on_magazine_seated)
+		_model.shell_ejected.connect(_eject_shell)
 	_last_yaw = player.rotation.y
 	_last_pitch = player.head.rotation.x
 	equip()
@@ -297,13 +329,18 @@ func _process(delta: float) -> void:
 
 	# Reload: the whole gun dips and tilts, over the time the reload takes.
 	var reload_target: float = 0.0
+	var rolled: bool = _loads_one_at_a_time()
 	if _reloading:
 		_reload_age += step
-		var progress: float = clampf(_reload_age / maxf(_reload_seconds, 0.01), 0.0, 1.0)
-		reload_target = smoothstep(0.0, RELOAD_EASE, progress) * (1.0 - smoothstep(1.0 - RELOAD_EASE, 1.0, progress))
+		if rolled:
+			# As long as the loading lasts, no more.
+			reload_target = 1.0
+		else:
+			var progress: float = clampf(_reload_age / maxf(_reload_seconds, 0.01), 0.0, 1.0)
+			reload_target = smoothstep(0.0, RELOAD_EASE, progress) * (1.0 - smoothstep(1.0 - RELOAD_EASE, 1.0, progress))
 	_reload_weight = lerpf(_reload_weight, reload_target, 1.0 - exp(-RELOAD_FOLLOW_RATE * step))
-	offset += RELOAD_OFFSET * _reload_weight
-	turn += _radians(RELOAD_TURN_DEGREES) * _reload_weight
+	offset += (SHOTGUN_RELOAD_OFFSET if rolled else RELOAD_OFFSET) * _reload_weight
+	turn += _radians(SHOTGUN_RELOAD_TURN_DEGREES if rolled else RELOAD_TURN_DEGREES) * _reload_weight
 
 	# Equip: starts lowered, rises with an ease-out.
 	if _equip_age < EQUIP_SECONDS:
@@ -326,23 +363,57 @@ func _on_shot_fired(_from: Vector3, _to: Vector3, _hit: Object) -> void:
 	if frame == _last_shot_frame:
 		return
 	_last_shot_frame = frame
+	var data: WeaponData = _weapon.data
+	var recoil: float = data.recoil_scale if data != null else 1.0
 	if _model != null:
 		_model.play_fire(_weapon.in_magazine <= 0)
-	_kick(RECOIL_BACK, deg_to_rad(RECOIL_PITCH_DEGREES), true)
-	_cam_pitch += deg_to_rad(CAMERA_KICK_PITCH_DEGREES)
-	_cam_yaw += deg_to_rad(_rng.randf_range(-CAMERA_KICK_YAW_DEGREES, CAMERA_KICK_YAW_DEGREES))
+	_kick(RECOIL_BACK * recoil, deg_to_rad(RECOIL_PITCH_DEGREES) * recoil, true, recoil)
+	_cam_pitch += deg_to_rad(CAMERA_KICK_PITCH_DEGREES) * recoil
+	_cam_yaw += deg_to_rad(_rng.randf_range(-CAMERA_KICK_YAW_DEGREES, CAMERA_KICK_YAW_DEGREES)) * recoil
 	_since_shot = 0.0
+	_flash.strength = data.flash_scale if data != null else 1.0
 	_flash.global_transform = muzzle_transform()
 	_flash.flash()
-	_eject_shell()
+	if data != null and data.pump_action:
+		# The pump throws the shell, a moment later (GunModel.shell_ejected).
+		if _model != null:
+			var delay: float = minf(PUMP_START_DELAY, data.fire_interval * 0.25)
+			var span: float = clampf(data.fire_interval - delay - PUMP_END_MARGIN, GunModel.MIN_PUMP_SECONDS, PUMP_MAX_SECONDS)
+			_model.play_pump(span, delay, true)
+	else:
+		_eject_shell()
 
 
 func _on_reload_started(duration: float) -> void:
 	_reloading = true
 	_reload_age = 0.0
 	_reload_seconds = duration
-	if _model != null:
+	if _model != null and not _loads_one_at_a_time():
 		_model.play_reload(duration)
+
+
+## A one-round-at-a-time reload loads its next round: the shell comes in, to
+## arrive when the round counts as loaded (`duration` from now).
+func _on_round_loading(duration: float) -> void:
+	if _model != null:
+		_model.play_shell_insert(duration)
+
+
+## A round went in: the gun jolts a little.
+func _on_round_loaded(_in_magazine: int) -> void:
+	_kick_pitch += deg_to_rad(SHELL_JOLT_PITCH_DEGREES)
+	_kick_lift += SHELL_JOLT_LIFT
+
+
+## The first round of a reload from empty is in: the pump that chambers it.
+func _on_chambering(duration: float) -> void:
+	if _model != null:
+		_model.play_pump(duration, 0.0, false)
+
+
+## True when the weapon's reload loads one round at a time.
+func _loads_one_at_a_time() -> bool:
+	return _weapon != null and _weapon.data != null and _weapon.data.reload_one_at_a_time
 
 
 ## The old magazine has left the grip: a copy of it falls to the floor, with the
@@ -402,13 +473,13 @@ func _on_dry_fired() -> void:
 
 
 ## Jumps the spring: `back` metres toward the player and `pitch` radians
-## (positive: muzzle up), with a random side and roll when `random`.
-func _kick(back: float, pitch: float, random: bool) -> void:
+## (positive: muzzle up), with a random side and roll when `random` (times `amount`).
+func _kick(back: float, pitch: float, random: bool, amount: float = 1.0) -> void:
 	_kick_back += back
 	_kick_pitch += pitch
 	if random:
-		_kick_side += _rng.randf_range(-RECOIL_SIDE, RECOIL_SIDE)
-		_kick_roll += deg_to_rad(_rng.randf_range(-RECOIL_ROLL_DEGREES, RECOIL_ROLL_DEGREES))
+		_kick_side += _rng.randf_range(-RECOIL_SIDE, RECOIL_SIDE) * amount
+		_kick_roll += deg_to_rad(_rng.randf_range(-RECOIL_ROLL_DEGREES, RECOIL_ROLL_DEGREES)) * amount
 
 
 ## Integrates the springs (all with the same stiffness and damping).
@@ -447,6 +518,7 @@ func _eject_shell() -> void:
 	var port: Transform3D = _model.get_ejection_transform() if _model != null \
 			else global_transform
 	var shell := EjectedShell.new()
+	shell.kind = EjectedShell.Kind.SHOTSHELL_12GA if _weapon.data.casing == 1 else EjectedShell.Kind.BRASS_9MM
 	shell.top_level = true
 	add_child(shell)
 	var local_velocity := Vector3(

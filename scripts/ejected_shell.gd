@@ -1,9 +1,11 @@
 class_name EjectedShell
 extends Node3D
-## EjectedShell -- one spent brass case flying out of the gun.
+## EjectedShell -- one spent case flying out of the gun.
 ##
-## Purpose: a small brass cylinder (a 9 mm case: 19 mm long, 10 mm across, real
-## size) that is thrown with a velocity and a spin, falls under gravity for
+## Purpose: a small cylinder of one of two kinds, set with `kind` before it is
+## added to the tree: a 9 mm brass case (19 mm long, 10 mm across, real size) or
+## a 12-gauge shotshell (70 mm long, 21 mm across: a red hull with a brass head
+## on the back end). It is thrown with a velocity and a spin, falls under gravity for
 ## about 0.8 s and frees itself. It is moved by code, not by the physics
 ## engine: no body, no collision, nothing the host or another player can feel.
 ## One stand-in for the floor: once it falls to `floor_y` it lies still there,
@@ -12,9 +14,18 @@ extends Node3D
 ## created headless. Add it as a child, set top_level = true BEFORE launch() so
 ## it flies in the world and not with the camera it hangs under.
 
+## The kinds of case (WeaponData.casing is the same index).
+enum Kind { BRASS_9MM, SHOTSHELL_12GA }
 ## Real size of a 9 mm case, metres.
 const CASE_LENGTH: float = 0.019
 const CASE_DIAMETER: float = 0.010
+## Real size of a 12-gauge shell, metres, and the length of its brass head.
+const SHELL_LENGTH: float = 0.070
+const SHELL_DIAMETER: float = 0.021
+const SHELL_HEAD_LENGTH: float = 0.013
+## The hull's colour and look (plastic, so not metallic).
+const SHELL_HULL_COLOR: Color = Color(0.75, 0.08, 0.06)
+const SHELL_HULL_ROUGHNESS: float = 0.55
 ## Seconds until it is freed.
 const LIFETIME: float = 0.8
 ## Gravity in m/s^2 (the project's own setting is used when it can be read).
@@ -30,18 +41,44 @@ var velocity: Vector3 = Vector3.ZERO
 var spin: Vector3 = Vector3.ZERO
 ## World height where it lies still (the shooter's feet).
 var floor_y: float = -INF
+## Which case this is. Set before add_child(); changing it later changes nothing.
+var kind: Kind = Kind.BRASS_9MM
 
 var _age: float = 0.0
 var _gravity: float = ProjectSettings.get_setting("physics/3d/default_gravity", FALLBACK_GRAVITY)
 
 static var _mesh: CylinderMesh = null
+static var _hull_mesh: CylinderMesh = null
+static var _head_mesh: CylinderMesh = null
 
 
 func _ready() -> void:
+	if kind == Kind.SHOTSHELL_12GA:
+		_build_shotshell()
+		return
 	var instance := MeshInstance3D.new()
 	instance.mesh = _shared_mesh()
 	instance.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(instance)
+
+
+## The diameter of this kind of case, metres (how high it lies above the floor).
+func case_diameter() -> float:
+	return SHELL_DIAMETER if kind == Kind.SHOTSHELL_12GA else CASE_DIAMETER
+
+
+## A shotshell: the hull and, at one end (-Y of the cylinder), the brass head.
+func _build_shotshell() -> void:
+	var hull := MeshInstance3D.new()
+	hull.mesh = _shared_shell_mesh(false)
+	hull.position = Vector3(0.0, SHELL_HEAD_LENGTH * 0.5, 0.0)
+	hull.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(hull)
+	var head := MeshInstance3D.new()
+	head.mesh = _shared_shell_mesh(true)
+	head.position = Vector3(0.0, -(SHELL_LENGTH - SHELL_HEAD_LENGTH) * 0.5, 0.0)
+	head.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(head)
 
 
 ## Starts the flight from `at` (position and orientation) with the given
@@ -65,8 +102,9 @@ func _process(delta: float) -> void:
 	var angle: float = spin.length() * delta
 	if angle > 0.0:
 		global_transform.basis = Basis(spin.normalized(), angle) * global_transform.basis
-	if moved.y <= floor_y + CASE_DIAMETER * 0.5:
-		moved.y = floor_y + CASE_DIAMETER * 0.5
+	var rest_height: float = case_diameter() * 0.5
+	if moved.y <= floor_y + rest_height:
+		moved.y = floor_y + rest_height
 		velocity = Vector3.ZERO
 		spin = Vector3.ZERO
 	global_position = moved
@@ -86,3 +124,27 @@ static func _shared_mesh() -> CylinderMesh:
 		material.roughness = BRASS_ROUGHNESS
 		_mesh.material = material
 	return _mesh
+
+
+## One part of the shotshell's mesh, built once and shared: the red hull, or
+## (`head`) the brass head, as cylinders along Y.
+static func _shared_shell_mesh(head: bool) -> CylinderMesh:
+	if _hull_mesh == null:
+		_hull_mesh = _make_shell_part(SHELL_LENGTH - SHELL_HEAD_LENGTH, SHELL_HULL_COLOR, 0.0, SHELL_HULL_ROUGHNESS)
+		_head_mesh = _make_shell_part(SHELL_HEAD_LENGTH, BRASS_COLOR, BRASS_METALLIC, BRASS_ROUGHNESS)
+	return _head_mesh if head else _hull_mesh
+
+
+static func _make_shell_part(length: float, color: Color, metallic: float, roughness: float) -> CylinderMesh:
+	var mesh := CylinderMesh.new()
+	mesh.top_radius = SHELL_DIAMETER * 0.5
+	mesh.bottom_radius = SHELL_DIAMETER * 0.5
+	mesh.height = length
+	mesh.radial_segments = RADIAL_SEGMENTS
+	mesh.rings = 1
+	var material := StandardMaterial3D.new()
+	material.albedo_color = color
+	material.metallic = metallic
+	material.roughness = roughness
+	mesh.material = material
+	return mesh

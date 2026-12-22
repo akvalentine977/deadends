@@ -19,7 +19,7 @@ extends Resource
 ## Spare rounds carried at the start, outside the magazine. -1 means the spare
 ## rounds never run out (the HUD shows an infinity sign).
 @export var starting_reserve: int = 60
-## Seconds a reload takes.
+## Seconds a reload takes; with `reload_one_at_a_time`, seconds PER ROUND.
 @export var reload_time: float = 1.4
 ## How far a shot reaches, in metres.
 @export var max_range: float = 100.0
@@ -27,3 +27,30 @@ extends Resource
 @export var pellets: int = 1
 ## Half-angle of the random cone each pellet is fired into, in degrees.
 @export var spread_degrees: float = 0.0
+
+## --- Reloading one round at a time (a pump shotgun's tube) -------------------
+
+## True: a reload loads ONE round per `reload_time` until the magazine is full
+## or the reserve is empty, and firing (with at least one round loaded) cancels
+## it. False: one reload takes `reload_time` and fills the whole magazine.
+@export var reload_one_at_a_time: bool = false
+## Seconds to chamber after a one-at-a-time reload that began with an EMPTY
+## magazine (a pump to bring the first round up). Nothing fires in that time.
+## Unused when `reload_one_at_a_time` is false.
+@export var chamber_time: float = 0.45
+
+## --- Looks (read by scripts/gun_view.gd and scripts/player.gd) ---------------
+
+## True: the action is cycled (pumped) after EVERY shot. The spent shell is
+## thrown out by the pump at the end of its backward stroke, not by the shot.
+@export var pump_action: bool = false
+## How hard the shot kicks the gun and the camera, as a multiple of the
+## pistol's (1.0).
+@export var recoil_scale: float = 1.0
+## How big the muzzle flash is, as a multiple of the pistol's (1.0).
+@export var flash_scale: float = 1.0
+## The case this gun throws out: 0 a 9 mm brass case, 1 a 12-gauge shotshell.
+@export_enum("9mm", "12 gauge") var casing: int = 0
+## The wrapper scene held in the hand (grip at its origin, barrel along -Z);
+## empty keeps the player's default (the pistol).
+@export_file("*.tscn") var model_path: String = ""

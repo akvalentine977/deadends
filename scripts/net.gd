@@ -15,7 +15,7 @@ extends Node
 ## either. Nothing is written to disk and nothing is contacted except the
 ## address given to join().
 ## Joining: the host answers a new connection with a welcome carrying the
-## level kind, the run's first seed, the section being played and how many
+## level kind, the weapon kind, the run's first seed, the section being played and how many
 ## sections the run has; the joiner works the map seed (the number every
 ## machine builds the same map from) out of the first two (Sections.section_seed),
 ## and only then loads the level. A fifth player is told the game is full.
@@ -46,6 +46,14 @@ enum Mode { NONE, SOLO, HOST, CLIENT }
 ## Which level a session plays in: the generated city, or the one grey room
 ## the game began with, which the tests still use.
 enum Level { ROOM, CITY }
+## Which gun every player in a session carries (no inventory yet: one setting
+## the host chooses, D17 in the plan is still open). Index = WEAPON_PATHS index.
+enum WeaponKind { PISTOL, SHOTGUN }
+## The WeaponData file of each WeaponKind.
+const WEAPON_PATHS: Array[String] = [
+	"res://data/weapons/pistol.tres",
+	"res://data/weapons/shotgun.tres",
+]
 
 ## Emitted when a game is ready to load its level: at once for solo and host,
 ## and for a client when the host's welcome (with the map seed) arrives.
@@ -81,6 +89,12 @@ var forced_seed: int = 0
 var level: Level = Level.ROOM
 ## The level the next solo or hosted game uses (--level=room, and tests).
 var next_level: Level = Level.CITY
+## The gun this session gives every player, the same on every machine (a client
+## is sent it in the welcome). PISTOL until a session starts, so a test that
+## loads the level scene directly gets the pistol.
+var weapon_kind: WeaponKind = WeaponKind.PISTOL
+## The gun the next solo or hosted game uses (--weapon=shotgun, and tests).
+var next_weapon_kind: WeaponKind = WeaponKind.PISTOL
 ## The seed the run began with (the first section's map seed). The same on
 ## every machine; map_seed is worked out from it and `section`.
 var run_seed: int = 0
@@ -132,6 +146,7 @@ func start_solo() -> void:
 	ready_peers = [1]
 	_start_run()
 	level = next_level
+	weapon_kind = next_weapon_kind
 	session_started.emit()
 
 
@@ -150,8 +165,16 @@ func host(port: int = DEFAULT_PORT) -> Error:
 	ready_peers = [1]
 	_start_run()
 	level = next_level
+	weapon_kind = next_weapon_kind
 	session_started.emit()
 	return OK
+
+
+## The WeaponData every player carries in this session (the Player node gives it
+## to its Weapon when it enters the tree). Loaded files are shared, as the
+## scene's own pistol resource is.
+func weapon_data() -> WeaponData:
+	return load(WEAPON_PATHS[weapon_kind]) as WeaponData
 
 
 ## Starts connecting to a host. session_started follows if it answers,
@@ -262,7 +285,7 @@ func _on_peer_connected(id: int) -> void:
 			if _refused.has(id) and multiplayer.multiplayer_peer is ENetMultiplayerPeer:
 				(multiplayer.multiplayer_peer as ENetMultiplayerPeer).disconnect_peer(id))
 		return
-	_receive_welcome.rpc_id(id, run_seed, section, section_count, int(level))
+	_receive_welcome.rpc_id(id, run_seed, section, section_count, int(level), int(weapon_kind))
 	peer_joined.emit(id)
 
 
@@ -281,12 +304,14 @@ func _on_connected_to_server() -> void:
 
 ## Runs on a client: the host has let it in. Loads the level from here.
 @rpc("authority", "call_remote", "reliable")
-func _receive_welcome(first_seed: int, section_number: int, count: int, level_kind: int) -> void:
+func _receive_welcome(first_seed: int, section_number: int, count: int, level_kind: int, weapon_kind_index: int) -> void:
 	if mode != Mode.CLIENT or not is_connecting:
 		return
 	is_connecting = false
 	begin_section(first_seed, section_number, count)
 	level = Level.CITY if level_kind == Level.CITY else Level.ROOM
+	# An index this build does not know falls back to the pistol.
+	weapon_kind = WeaponKind.SHOTGUN if weapon_kind_index == WeaponKind.SHOTGUN else WeaponKind.PISTOL
 	session_started.emit()
 
 

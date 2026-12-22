@@ -104,10 +104,12 @@ func _check_place(main: Node3D, room: SafeRoom) -> void:
 	var wrongly: Array[bool] = [room.contains(finish), room.contains(door), room.contains(city.cell_center(city.plan.start))]
 	check(not wrongly.has(true), "the finish square, the doorway and the start are not inside: inside=%s" % [wrongly])
 	check(room.center().z < edge - CityBuilder.EDGE_WALL_THICKNESS, "the room lies beyond the north edge wall, centre z %.1f, wall from %.1f" % [room.center().z, edge])
-	check(not room.is_closed() and (room.get_node("Door") as StaticBody3D).collision_layer == 0
-			and (room.get_node("Door/CollisionShape3D") as CollisionShape3D).disabled,
-		"the door starts open and not solid, closed=%s, layer %d, shape off=%s" % [room.is_closed(), (room.get_node("Door") as StaticBody3D).collision_layer,
+	check(room.is_closed() and (room.get_node("Door") as StaticBody3D).collision_layer == 1
+			and not (room.get_node("Door/CollisionShape3D") as CollisionShape3D).disabled,
+		"the door starts closed and solid, closed=%s, layer %d, shape off=%s" % [room.is_closed(), (room.get_node("Door") as StaticBody3D).collision_layer,
 			(room.get_node("Door/CollisionShape3D") as CollisionShape3D).disabled])
+	room.host_set_closed(false)
+	check(not room.is_closed() and (room.get_node("Door") as StaticBody3D).collision_layer == 0, "opened, it is not solid: closed=%s, layer %d" % [room.is_closed(), (room.get_node("Door") as StaticBody3D).collision_layer])
 	var from: Vector3 = finish + Vector3(0.0, RAY_HEIGHT, 0.0)
 	var into: Vector3 = room.center() + Vector3(0.0, RAY_HEIGHT, -SafeRoom.DEPTH)
 	check(_ray_hits(main, from, into) == "WallBack", "a ray from the finish square through the open doorway reaches the room's back wall, hit '%s'" % _ray_hits(main, from, into))
@@ -294,8 +296,8 @@ func _check_sections_and_rounds(main: Node3D, room: SafeRoom, me: Player) -> voi
 	check(Net.section == 1 and next_room != null and not is_instance_valid(room), "the next section has a new safe room and the old one is gone, section %d, new room=%s, old still there=%s" % [Net.section + 1, next_room != null, is_instance_valid(room)])
 	if next_room == null:
 		return
-	check(not next_room.is_closed() and not next_room.locked and main.get_node_or_null("City/SafeRoom") == next_room,
-		"its door is open and unlocked, at the same path: closed=%s, locked=%s" % [next_room.is_closed(), next_room.locked])
+	check(next_room.is_closed() and not next_room.locked and main.get_node_or_null("City/SafeRoom") == next_room,
+		"its door is closed and unlocked, at the same path: closed=%s, locked=%s" % [next_room.is_closed(), next_room.locked])
 	await _check_start_room(main, next_room, me)
 
 

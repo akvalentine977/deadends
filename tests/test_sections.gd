@@ -206,6 +206,8 @@ func _check_section_change() -> void:
 
 	# Every living player in the safe room (the dead one stays at the start).
 	var room: SafeRoom = main.city.safe_room
+	check(room.is_closed(), "the safe room's door starts closed, closed=%s" % room.is_closed())
+	room.host_set_closed(false)
 	_stand(me, room.center() + Vector3(1.0, 0.0, 1.0))
 	var zombie: Zombie = main.spawner.spawn_at(main.city.cell_center(main.city.plan.start))
 	check(zombie != null and main.spawner.alive_count() == 1, "a zombie is about, alive=%d" % main.spawner.alive_count())

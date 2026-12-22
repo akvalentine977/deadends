@@ -294,7 +294,7 @@ func _add_barricade(c: Vector2i, dir: int, number: int) -> void:
 ## The safe room, beyond the north edge wall, its doorway in the middle of
 ## the finish square's north side.
 func _add_safe_room() -> void:
-	safe_room = SafeRoom.create(EDGE_WALL_THICKNESS, EDGE_WALL_HEIGHT, EDGE_WALL_COLOR)
+	safe_room = SafeRoom.create(EDGE_WALL_THICKNESS, EDGE_WALL_HEIGHT, EDGE_WALL_COLOR, true)
 	safe_room.position = cell_center(plan.finish) + Vector3(0.0, 0.0, -CELL_SIZE / 2.0)
 	root.add_child(safe_room)
 

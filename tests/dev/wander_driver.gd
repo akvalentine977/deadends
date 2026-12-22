@@ -34,7 +34,8 @@ extends NetDriver
 ## door, to one side of the doorway (zombies are shot only when closer than
 ## SAFE_ROOM_FIGHT on the way). Standing there, it closes the door with the
 ## use intent, but only when every OTHER living player is inside the room and
-## nobody stands in the doorway. It never opens a door.
+## nobody stands in the doorway. Arriving outside a closed door it opens it
+## to get in; it opens no other door.
 ## Turning is smooth: the driver never snaps the view. It keeps a wanted
 ## direction (yaw and pitch) and every physics frame turns the player toward it
 ## by at most MAX_YAW_RATE / MAX_PITCH_RATE degrees per second (yaw the short
@@ -704,7 +705,8 @@ func _tick_safe_room(delta: float) -> bool:
 			_want_point(Vector3(door.x, _me.head.global_position.y, door.z))
 		_tick_close(room)
 		return true
-	_me.wants_use = false
+	# Still outside, the door shut and in reach: open it to get in.
+	_tick_press(not room.contains(_me.global_position) and room.is_closed() and room.in_use_range(_me.global_position), "opening the safe room's door to get in")
 	_path_left -= delta
 	if _path_left <= 0.0:
 		_path_left = REPATH_INTERVAL
@@ -717,10 +719,16 @@ func _tick_safe_room(delta: float) -> bool:
 	return true
 
 
-## Standing inside: presses the use intent to shut the door, when it is open,
-## every other living player is inside and nobody stands in the doorway.
-## One short press, then a rest, so the door cannot flap.
+## Standing inside: shuts the door when it is open, every other living player
+## is inside and nobody stands in the doorway.
 func _tick_close(room: SafeRoom) -> void:
+	_tick_press(not room.is_closed() and not room.doorway_blocked() and _others_inside(room) and room.in_use_range(_me.global_position),
+		"everyone is in; closing the safe room's door")
+
+
+## The use intent: one short press when `wanted`, then a rest, so that a door
+## cannot flap. Call every frame while a door is being dealt with.
+func _tick_press(wanted: bool, what: String) -> void:
 	if _use_frames > 0:
 		_use_frames -= 1
 		_me.wants_use = _use_frames > 0
@@ -731,11 +739,11 @@ func _tick_close(room: SafeRoom) -> void:
 	if _use_frames < 0:
 		_use_frames += 1
 		return
-	if room.is_closed() or room.doorway_blocked() or not _others_inside(room) or not room.in_use_range(_me.global_position):
+	if not wanted:
 		return
 	_use_frames = USE_HOLD_FRAMES
 	_me.wants_use = true
-	print("[wander] follow: everyone is in; closing the safe room's door")
+	print("[wander] follow: ", what)
 
 
 ## Counts the seconds spent beyond FAR_DISTANCE and says so once; nothing else

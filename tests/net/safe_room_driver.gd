@@ -21,13 +21,13 @@ extends NetDriver
 ##   4. Both players go inside and the client closes the door: the section is
 ##      complete on both machines, and the door is locked (the client's
 ##      messages during the pause do not open it).
-##   5. Section 2 has a new room with an open door on both machines, and
+##   5. Section 2 has a new room with a closed door on both machines, and
 ##      begins in a start room whose door is closed on both, with both players
 ##      inside. The client opens that door with the use key.
-##   6. The host closes the end room's door with everyone outside, the client
+##   6. The host opens the end room's door, the client
 ##      leaves, and a third process joins (--phase=late): in the very call
 ##      that puts its own player into the tree, the end room's door is already
-##      closed and solid and the start room's already open.
+##      open and not solid, and so is the start room's.
 ## The host keeps step with each client by `go` (host to client) and `report`
 ## (client to host) messages, sent through this node.
 ## Side effects: starts those two child processes, one at a time, and kills
@@ -227,7 +227,7 @@ func _run_host() -> void:
 	main.player.reads_input = false
 	var room: SafeRoom = main.city.safe_room
 	room.door_changed.connect(func(_closed: bool) -> void: _changes += 1)
-	check(not room.is_closed(), "the host's door starts open, closed=%s" % room.is_closed())
+	check(room.is_closed(), "the host's door starts closed, closed=%s" % room.is_closed())
 	if not _start_client("play"):
 		return
 	var joined: bool = await wait_until(func() -> bool: return main.all_players().size() == 2 and _reports.has("play_joined"), JOIN_WAIT)
@@ -236,8 +236,13 @@ func _run_host() -> void:
 		_stop_client()
 		return
 	var seen: Dictionary = _reports["play_joined"]
-	check(seen["has_room"] and not seen["closed"] and seen["layer"] == 0, "when its player appeared the client's door was open: %s" % _text(seen))
+	check(seen["has_room"] and seen["closed"] and seen["layer"] == 1, "when its player appeared the client's door was closed, as a section's begins: %s" % _text(seen))
 	check(not seen["has_start"] and main.city.start_room == null, "the first section has no start room on either machine: client %s, host %s" % [seen["has_start"], main.city.start_room != null])
+
+	# The steps below begin from an open door.
+	room.host_set_closed(false)
+	await wait_seconds(QUIET)
+	_changes = 0
 
 	# 1. Out of reach.
 	await _ask("far")
@@ -283,9 +288,9 @@ func _run_host() -> void:
 		_stop_client()
 		return
 	room = main.city.safe_room
-	check(not room.is_closed() and not room.locked, "section 2's door is open and unlocked on the host, closed=%s, locked=%s" % [room.is_closed(), room.locked])
+	check(room.is_closed() and not room.locked, "section 2's door is closed and unlocked on the host, closed=%s, locked=%s" % [room.is_closed(), room.locked])
 	seen = await _ask("next")
-	check(seen.get("section", -1) == 1 and not seen.get("closed", true) and seen.get("layer", 1) == 0, "and open on the client: %s" % _text(seen))
+	check(seen.get("section", -1) == 1 and seen.get("closed", false) and seen.get("layer", 0) == 1, "and closed on the client: %s" % _text(seen))
 	var start: SafeRoom = main.city.start_room
 	check(start != null and start.is_closed() and start.contains(main.player.position),
 		"the host begins section 2 inside a start room with its door closed: room=%s, closed=%s" % [start != null, start != null and start.is_closed()])
@@ -303,12 +308,12 @@ func _run_host() -> void:
 	check(main.section_state == main.SectionState.PLAYING and Net.section == 1, "which does not end or change the section, state %d, section %d" % [main.section_state, Net.section + 1])
 
 	# 6. A late joiner finds it as it stands.
-	room.host_set_closed(true)
+	room.host_set_closed(false)
 	seen = await _ask("shut")
-	check(seen.get("closed", false) and seen.get("section", -1) == 1, "the host closing section 2's door reaches the client: %s" % _text(seen))
+	check(not seen.get("closed", true) and seen.get("section", -1) == 1, "the host opening section 2's end door reaches the client: %s" % _text(seen))
 	if not await _client_passed(main, "play"):
 		return
-	check(main.section_state == main.SectionState.PLAYING and room.is_closed(), "the door is still closed and section 2 goes on, state %d" % main.section_state)
+	check(main.section_state == main.SectionState.PLAYING and not room.is_closed(), "the door is still open and section 2 goes on, state %d" % main.section_state)
 	if not _start_client("late"):
 		return
 	var late: bool = await wait_until(func() -> bool: return _reports.has("late_joined"), JOIN_WAIT)
@@ -317,9 +322,9 @@ func _run_host() -> void:
 		_stop_client()
 		return
 	seen = _reports["late_joined"]
-	check(seen["has_room"] and seen["closed"] and seen["layer"] == 1 and not seen["shape_off"] and seen["section"] == 1,
-		"when its player appeared the late joiner's door was already closed and solid: %s, shape_off=%s" % [_text(seen), seen.get("shape_off", "?")])
-	check(seen.get("has_start", false) and not seen.get("start_closed", true), "and its start room's door, which begins closed, was already open: %s" % _text(seen))
+	check(seen["has_room"] and not seen["closed"] and seen["layer"] == 0 and seen["shape_off"] and seen["section"] == 1,
+		"when its player appeared the late joiner's end door, which begins closed, was already open and not solid: %s, shape_off=%s" % [_text(seen), seen.get("shape_off", "?")])
+	check(seen.get("has_start", false) and not seen.get("start_closed", true), "and so was its start room's door: %s" % _text(seen))
 	await _client_passed(main, "late")
 
 
@@ -430,8 +435,8 @@ func _run_client() -> void:
 	report.rpc_id(1, "out", _door(main))
 
 	await _wait_go("shut")
-	var shut: bool = await wait_until(func() -> bool: return room.is_closed(), CHANGE_WAIT)
-	check(shut, "the host's closing of section 2's door reaches the client within %.0f s: %s" % [CHANGE_WAIT, _text(_door(main))])
+	var shut: bool = await wait_until(func() -> bool: return not room.is_closed(), CHANGE_WAIT)
+	check(shut, "the host's opening of section 2's end door reaches the client within %.0f s: %s" % [CHANGE_WAIT, _text(_door(main))])
 	report.rpc_id(1, "shut", _door(main))
 	await _leave()
 
@@ -440,6 +445,6 @@ func _run_late_client() -> void:
 	var main: Node = await _wait_for_level()
 	if main == null:
 		return
-	check(_at_player.get("closed", false), "joined to a closed door: %s" % _text(_at_player))
+	check(not _at_player.get("closed", true), "joined to an open end door: %s" % _text(_at_player))
 	report.rpc_id(1, "late_joined", _at_player)
 	await _leave()

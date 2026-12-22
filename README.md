@@ -45,8 +45,8 @@ map: get from the start square to the **safe room**, a room behind a red door
 in the north edge wall at the finish square (the green pillar of light stands
 over it). A section is complete when every LIVING player is inside the room
 and its door is closed (at least one must be alive; the dead are not waited
-for, and a player who has left is not counted). Any living player within 3 m
-of the door opens or closes it with E, from either side and facing any way;
+for, and a player who has left is not counted). The door starts closed. Any living player within 3 m
+of it opens or closes it with E, from either side and facing any way;
 an open door lets zombies in, a closed one stops players and zombies, and it
 will not close while someone stands in the doorway itself (the screen says
 so). The door has a barred window: zombies pile up against a closed door

@@ -23,8 +23,8 @@ extends Node3D
 ## The door: open or closed. Closed it is solid on the world layer, so players
 ## and zombies stop at it, except for a barred window (WINDOW_* below) that
 ## is a hole in what is solid: bullets pass through it, bodies do not. Open
-## it is not solid and its panel is swung aside. The room that ends a
-## section starts open, the room that begins one starts closed.
+## it is not solid and its panel is swung aside. Every door starts closed:
+## the players open the one they leave by and the one they arrive at.
 ## Zombies: the walkable-area map is worked out as if every door were open
 ## (see passable_for_bake), so zombies come in through an open door and walk
 ## up to a closed one and pile against it. A zombie cannot hit a player on

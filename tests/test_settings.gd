@@ -20,6 +20,32 @@ func run() -> void:
 	check(saved["port"] == 24565,
 		"load_join() with no file defaults the port to 24565, got %s" % saved["port"])
 
+	# Who the player last was: the first name with no file, a saved one after.
+	check(Settings.load_player_slot() == 0, "load_player_slot() with no file gives slot 0, got %d" % Settings.load_player_slot())
+	check(Settings.save_player_slot(2) == OK and Settings.load_player_slot() == 2,
+		"after save_player_slot(2), load_player_slot() gives 2 (Lynette), got %d" % Settings.load_player_slot())
+	check(Settings.save_player_slot(9) == ERR_INVALID_PARAMETER and Settings.load_player_slot() == 2,
+		"a slot with no name is refused and what was saved stands, got %d" % Settings.load_player_slot())
+	var name_file := ConfigFile.new()
+	name_file.load(Settings.path)
+	check(name_file.get_value("player", "name", "") == "Lynette", "the file holds the name, not the number: '%s'" % name_file.get_value("player", "name", ""))
+	name_file.set_value("player", "name", "Nobody")
+	name_file.save(Settings.path)
+	check(Settings.load_player_slot() == 0, "a saved name that is not one of the four gives slot 0, got %d" % Settings.load_player_slot())
+	Settings.save_player_slot(3)
+	var name_menu := Menu.new()
+	root.add_child(name_menu)
+	await physics_frames(1)
+	name_menu.set_player_default(Settings.load_player_slot())
+	check(name_menu.chosen_slot() == 3, "Menu.set_player_default() selects the saved name, slot %d expected 3" % name_menu.chosen_slot())
+	name_menu.show_slot_choice(PackedInt32Array([1, 3]))
+	check(name_menu.slot_buttons[3].has_focus(), "offered the saved name, the joiner's choice starts on it: focus on Jessica=%s" % name_menu.slot_buttons[3].has_focus())
+	name_menu.show_slot_choice(PackedInt32Array([1, 2]))
+	check(name_menu.slot_buttons[1].has_focus(), "not offered it, the choice starts on the first name offered: focus on Jeff=%s" % name_menu.slot_buttons[1].has_focus())
+	name_menu.queue_free()
+	await physics_frames(1)
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(Settings.path))
+
 	# A saved join comes back.
 	var error: Error = Settings.save_join("10.1.2.3", 24600)
 	check(error == OK, "save_join(\"10.1.2.3\", 24600) returns OK, got %s" % error_string(error))

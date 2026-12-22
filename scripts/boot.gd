@@ -31,12 +31,15 @@ extends Control
 ## Side effects: changes scene to the level; through Net, opens a network port
 ## or connection; loads and runs the --driver script if one is named; reads
 ## the player's settings file (scripts/settings.gd) when the menu is shown,
-## and writes it after a join that succeeded from the menu button; with
+## and writes it after a join that succeeded from the menu button and when a
+## name is picked in the menu; with
 ## --screenshot, writes that one picture file; quits the program when Quit is
 ## pressed.
 ## From the menu, a game has the player count and the name chosen there, and
 ## a joiner is asked which of the host's free names to play.
-## Scope: no settings screen; the count and name are not remembered.
+## The name played from the menu is remembered (scripts/settings.gd) and
+## offered first next time.
+## Scope: no settings screen; the player count is not remembered.
 
 const LEVEL_SCENE_PATH: String = "res://scenes/main.tscn"
 
@@ -65,6 +68,8 @@ func _ready() -> void:
 	# defaults when nothing usable was saved.
 	var saved_join: Dictionary = Settings.load_join()
 	menu.set_join_defaults(str(saved_join["address"]), int(saved_join["port"]))
+	# And "Play as" shows who the player last was.
+	menu.set_player_default(Settings.load_player_slot())
 	menu.solo_pressed.connect(func() -> void:
 		_use_menu_party()
 		_on_solo_pressed())
@@ -74,6 +79,9 @@ func _ready() -> void:
 	menu.join_pressed.connect(_on_menu_join_pressed)
 	menu.slot_chosen.connect(func(slot: int) -> void:
 		menu.set_status("Joining as %s ..." % Net.slot_name(slot))
+		# Remembered, and shown in "Play as" from now on.
+		Settings.save_player_slot(slot)
+		menu.set_player_default(slot)
 		Net.choose_slot(slot))
 	menu.choice_cancelled.connect(func() -> void: Net.leave())
 	Net.slot_choice_needed.connect(_on_slot_choice_needed)
@@ -89,10 +97,12 @@ func _ready() -> void:
 		_apply_launch_arguments.call_deferred()
 
 
-## The menu's player count and name become the next game's.
+## The menu's player count and name become the next game's, and the name is
+## remembered.
 func _use_menu_party() -> void:
 	Net.next_party_size = menu.player_count()
 	Net.wanted_slot = menu.chosen_slot()
+	Settings.save_player_slot(menu.chosen_slot())
 
 
 ## The host offers these names: let the player pick.

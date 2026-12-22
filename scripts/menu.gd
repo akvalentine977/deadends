@@ -192,14 +192,26 @@ func chosen_slot() -> int:
 	return name_option.selected
 
 
+## Selects the name of place `slot` in the "Play as" list. Game code calls
+## this (from the settings file) before showing the menu.
+func set_player_default(slot: int) -> void:
+	if slot >= 0 and slot < name_option.item_count:
+		name_option.select(slot)
+
+
 ## Shows the joiner's choice in place of the usual controls: the names in
-## `offered` can be picked, the others are shown as taken.
+## `offered` can be picked, the others are shown as taken. The keyboard
+## focus starts on the name the player has in "Play as" when it is offered
+## (Enter or Space takes it), else on the first name offered.
 func show_slot_choice(offered: PackedInt32Array) -> void:
 	for slot: int in slot_buttons.size():
 		slot_buttons[slot].disabled = not offered.has(slot)
 		slot_buttons[slot].text = Net.SLOT_NAMES[slot] if offered.has(slot) else "%s (not free)" % Net.SLOT_NAMES[slot]
 	main_box.visible = false
 	choice_box.visible = true
+	var first: int = chosen_slot() if offered.has(chosen_slot()) else (offered[0] if not offered.is_empty() else -1)
+	if first >= 0:
+		slot_buttons[first].grab_focus()
 
 
 ## Back to the usual controls.

@@ -80,7 +80,8 @@ apply to **Play alone** and **Host a game**. Every place no person plays is
 played by a **bot**, which follows the nearest person, shoots zombies and
 barricades, goes into the safe room and closes its door once everyone is
 in; a bot's spare rounds never run out. The names are shown over the other
-players' heads.
+players' heads. The menu remembers the name you last played and offers it
+first next time, in its own list and among the names a host offers.
 
 One player presses **Host a game**. The others type that machine's address
 into the address box and press **Join a game**, and are then asked who to

@@ -57,6 +57,21 @@ const RELEASE: float = 0.2
 const STEP_WAIT: float = 15.0
 ## Seconds a new client process is given to start, join and report.
 const JOIN_WAIT: float = 20.0
+## Seconds the host's own level is given to load.
+const HOST_LOAD_WAIT: float = 10.0
+## Seconds a client is given to load the city and be given its player.
+const CLIENT_LOAD_WAIT: float = 15.0
+## Seconds a change this machine was just told of is given to take effect here.
+const CHANGE_WAIT: float = 5.0
+## Seconds a client waits for the host's next go: longer than any host step.
+const GO_WAIT: float = 30.0
+## Seconds the late joiner waits before looking at the world a second time.
+const SETTLE: float = 1.0
+## Seconds past the pause the host waits to see that nothing loaded.
+const PAUSE_MARGIN: float = 1.0
+## Seconds a client gives its last report to leave, and its goodbye after it.
+const FLUSH: float = 0.3
+const GOODBYE: float = 0.2
 
 var _is_host: bool = false
 ## Client: which moment this process joins at ("pause", "late" or "over").
@@ -205,7 +220,7 @@ func _start_client(phase: String) -> bool:
 ## host to have dropped it. Returns whether all of that happened.
 func _client_passed(main: Node, phase: String) -> bool:
 	var exited: bool = await wait_until(func() -> bool: return not OS.is_process_running(_client_pid), JOIN_WAIT)
-	check(exited, "the '%s' client process exits by itself" % phase)
+	check(exited, "the '%s' client process exits by itself within %.0f s, still running=%s" % [phase, JOIN_WAIT, OS.is_process_running(_client_pid)])
 	if not exited:
 		_stop_client()
 		return false
@@ -224,8 +239,8 @@ func _stand_at_finish(main: Node) -> void:
 
 
 func _run_host() -> void:
-	var loaded: bool = await wait_until(func() -> bool: return level() != null and level().player != null, 10.0)
-	check(loaded, "host loads the level and gets its own player")
+	var loaded: bool = await wait_until(func() -> bool: return level() != null and level().player != null, HOST_LOAD_WAIT)
+	check(loaded, "host loads the level and gets its own player within %.0f s, level loaded=%s" % [HOST_LOAD_WAIT, level() != null])
 	if not loaded:
 		return
 	var main: Node = level()
@@ -247,7 +262,7 @@ func _run_host() -> void:
 ## Phase "pause". Returns whether the test can go on.
 func _join_during_the_pause(main: Node, first_signature: String, second_signature: String) -> bool:
 	_stand_at_finish(main)
-	var complete: bool = await wait_until(func() -> bool: return main.section_state == main.SectionState.COMPLETE, 5.0)
+	var complete: bool = await wait_until(func() -> bool: return main.section_state == main.SectionState.COMPLETE, CHANGE_WAIT)
 	check(complete, "alone on the finish, the host completes section 1, state %d" % main.section_state)
 	if not complete:
 		return false
@@ -269,16 +284,16 @@ func _join_during_the_pause(main: Node, first_signature: String, second_signatur
 		"the join did not disturb the host's pause: state %d, section %d" % [main.section_state, Net.section + 1])
 
 	main._section_timer = RELEASE
-	var next: bool = await wait_until(func() -> bool: return Net.section == 1 and main.section_state == main.SectionState.PLAYING, 5.0)
+	var next: bool = await wait_until(func() -> bool: return Net.section == 1 and main.section_state == main.SectionState.PLAYING, CHANGE_WAIT)
 	check(next and Net.map_seed == SECOND_SEED and main.city.plan.signature() == second_signature,
 		"when the pause ends the host is on section 2, map seed %d expected, got section %d, map seed %d" % [SECOND_SEED, Net.section + 1, Net.map_seed])
-	check(second_signature != first_signature, "section 2's map is not section 1's")
+	check(second_signature != first_signature, "section 2's map is not section 1's: %s and %s" % [second_signature.left(12), first_signature.left(12)])
 	if not next:
 		_stop_client()
 		return false
 	go.rpc_id(multiplayer.get_peers()[0], "next")
 	var arrived: bool = await wait_until(func() -> bool: return _reports.has("next"), STEP_WAIT)
-	check(arrived, "the joiner reports from section 2")
+	check(arrived, "the joiner reports from section 2 within %.0f s, reports so far %s" % [STEP_WAIT, _reports.keys()])
 	if not arrived:
 		_stop_client()
 		return false
@@ -309,14 +324,14 @@ func _join_after_damage(main: Node, second_signature: String) -> bool:
 	if not _start_client("late"):
 		return false
 	var joined: bool = await wait_until(func() -> bool: return _reports.has("late_joined"), JOIN_WAIT)
-	check(joined, "the client joins in section 2 and reports")
+	check(joined, "the client joins in section 2 and reports within %.0f s, reports so far %s" % [JOIN_WAIT, _reports.keys()])
 	if not joined:
 		_stop_client()
 		return false
 	for step: String in ["late_joined", "late_settled"]:
 		if step == "late_settled":
 			var settled: bool = await wait_until(func() -> bool: return _reports.has("late_settled"), STEP_WAIT)
-			check(settled, "the client reports again a second later")
+			check(settled, "the client reports again a second later, within %.0f s, reports so far %s" % [STEP_WAIT, _reports.keys()])
 			if not settled:
 				_stop_client()
 				return false
@@ -344,7 +359,7 @@ func _join_after_damage(main: Node, second_signature: String) -> bool:
 ## Phase "over".
 func _join_after_the_run(main: Node, first_signature: String) -> void:
 	_stand_at_finish(main)
-	var over: bool = await wait_until(func() -> bool: return main.section_state == main.SectionState.RUN_OVER, 5.0)
+	var over: bool = await wait_until(func() -> bool: return main.section_state == main.SectionState.RUN_OVER, CHANGE_WAIT)
 	check(over, "alone on the last finish, the host ends the run, state %d" % main.section_state)
 	if not over:
 		return
@@ -361,15 +376,15 @@ func _join_after_the_run(main: Node, first_signature: String) -> void:
 	check(str(seen["message"]).begins_with("Run complete") and str(seen["message"]).contains("Waiting for the host"),
 		"and was told it waits for the host: '%s'" % str(seen["message"]).replace("\n", " | "))
 	# Past the pause a section change would take: nothing must load by itself.
-	await wait_seconds(main.SECTION_PAUSE + 1.0)
+	await wait_seconds(main.SECTION_PAUSE + PAUSE_MARGIN)
 	check(main.section_state == main.SectionState.RUN_OVER and Net.section == 1,
 		"the join started nothing: after %.0f s the host is still at the end of the run, state %d, section %d" % [
-			main.SECTION_PAUSE + 1.0, main.section_state, Net.section + 1])
+			main.SECTION_PAUSE + PAUSE_MARGIN, main.section_state, Net.section + 1])
 
 	# What Enter does on the host.
-	check(main.can_restart(), "the host may start a new run")
+	check(main.can_restart(), "the host may start a new run, can_restart=%s, state %d" % [main.can_restart(), main.section_state])
 	main.restart_round()
-	var again: bool = await wait_until(func() -> bool: return Net.section == 0 and main.section_state == main.SectionState.PLAYING, 5.0)
+	var again: bool = await wait_until(func() -> bool: return Net.section == 0 and main.section_state == main.SectionState.PLAYING, CHANGE_WAIT)
 	check(again and Net.map_seed == SEED and main.city.plan.signature() == first_signature,
 		"the host is on section 1 of a new run, map seed %d expected, got section %d, map seed %d" % [SEED, Net.section + 1, Net.map_seed])
 	if not again:
@@ -377,7 +392,7 @@ func _join_after_the_run(main: Node, first_signature: String) -> void:
 		return
 	go.rpc_id(multiplayer.get_peers()[0], "newrun")
 	var arrived: bool = await wait_until(func() -> bool: return _reports.has("newrun"), STEP_WAIT)
-	check(arrived, "the joiner reports from the new run")
+	check(arrived, "the joiner reports from the new run within %.0f s, reports so far %s" % [STEP_WAIT, _reports.keys()])
 	if not arrived:
 		_stop_client()
 		return
@@ -393,13 +408,13 @@ func _join_after_the_run(main: Node, first_signature: String) -> void:
 
 func _run_client() -> void:
 	check(["pause", "late", "over"].has(_phase), "the client was told its phase, '%s'" % _phase)
-	var loaded: bool = await wait_until(func() -> bool: return level() != null and level().player != null and level().city != null, 15.0)
-	check(loaded, "client joins, loads the city and is given its own player")
+	var loaded: bool = await wait_until(func() -> bool: return level() != null and level().player != null and level().city != null, CLIENT_LOAD_WAIT)
+	check(loaded, "client joins, loads the city and is given its own player within %.0f s, level loaded=%s" % [CLIENT_LOAD_WAIT, level() != null])
 	if not loaded:
 		return
 	var main: Node = level()
 	main.player.reads_input = false
-	check(not _at_player.is_empty(), "the world was recorded as the client's own player entered the tree")
+	check(not _at_player.is_empty(), "the world was recorded as the client's own player entered the tree, %d entries" % _at_player.size())
 	if _at_player.is_empty():
 		return
 	report.rpc_id(1, "%s_joined" % _phase, _at_player)
@@ -410,31 +425,31 @@ func _run_client() -> void:
 			await _wait_go("next")
 			var moved: bool = await wait_until(func() -> bool:
 				return Net.section == 1 and main.section_state == main.SectionState.PLAYING and main.player.is_alive() \
-					and main.player.is_on_floor() and main.city.cell_at(main.player.position) == main.city.plan.start, 5.0)
+					and main.player.is_on_floor() and main.city.cell_at(main.player.position) == main.city.plan.start, CHANGE_WAIT)
 			check(moved, "followed the host to section 2, alive in the start square: %s" % _where(_view(main)))
 			report.rpc_id(1, "next", _view(main))
 		"late":
 			check(_at_player["section"] == 1 and _at_player["state"] == main.SectionState.PLAYING,
 				"joined in section 2: %s" % _where(_at_player))
 			# Nothing that arrives afterwards may undo what was there at the start.
-			await wait_seconds(1.0)
+			await wait_seconds(SETTLE)
 			report.rpc_id(1, "late_settled", _world(main))
 		"over":
 			check(_at_player["state"] == main.SectionState.RUN_OVER, "joined after the run was over: %s" % _where(_at_player))
 			await _wait_go("newrun")
 			var began: bool = await wait_until(func() -> bool:
 				return Net.section == 0 and main.section_state == main.SectionState.PLAYING and main.player.is_alive() \
-					and main.player.is_on_floor() and main.city.cell_at(main.player.position) == main.city.plan.start, 5.0)
+					and main.player.is_on_floor() and main.city.cell_at(main.player.position) == main.city.plan.start, CHANGE_WAIT)
 			check(began, "followed the host into the new run, alive in the start square: %s" % _where(_view(main)))
 			report.rpc_id(1, "newrun", _view(main))
 	# Time for the last report to leave, then a clean goodbye so the host
 	# need not wait for a timeout.
-	await wait_seconds(0.3)
+	await wait_seconds(FLUSH)
 	Net.leave()
-	await wait_seconds(0.2)
+	await wait_seconds(GOODBYE)
 
 
 ## Waits until the host's driver has said `step`.
 func _wait_go(step: String) -> void:
-	var arrived: bool = await wait_until(func() -> bool: return _go.has(step), 30.0)
-	check(arrived, "the host said go to '%s'" % step)
+	var arrived: bool = await wait_until(func() -> bool: return _go.has(step), GO_WAIT)
+	check(arrived, "the host said go to '%s' within %.0f s, said so far %s" % [step, GO_WAIT, _go])

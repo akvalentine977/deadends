@@ -116,17 +116,25 @@ func _test_gun_model() -> void:
 	var deepest: float = 0.0
 	var slide_moved: float = 0.0
 	var direction_ok: bool = true
-	for i in _frames(0.52):
+	var released: Array = []
+	gun.magazine_dropped.connect(func(node: Node3D, speed: Vector3) -> void: released.append([node.position, speed]))
+	for i in _frames(0.24):
 		await physics_frames(1)
+		if not magazine.visible:
+			break
 		var step: Vector3 = magazine.position - magazine_rest.origin
 		deepest = maxf(deepest, step.length())
 		slide_moved = maxf(slide_moved, _off(slide, slide_rest))
 		if step.length() > 0.05:
 			direction_ok = direction_ok and step.normalized().dot(magazine_rest.basis.y.normalized() * -1.0) > 0.99
-	check(deepest > 0.4, "the magazine is out by about 0.45 mid-reload, deepest %.3f" % deepest)
-	check(direction_ok, "the magazine drops along its own -Y")
+	check(released.size() == 1 and (released[0][0] as Vector3).distance_to(magazine_rest.origin) > 0.4 \
+			and (released[0][0] as Vector3).distance_to(magazine_rest.origin) < 0.5,
+		"the old magazine is let go once, about 0.45 below its rest, %s" % [released])
+	check(released.size() == 1 and (released[0][1] as Vector3).y < -0.1, "it is let go moving downward")
+	check(deepest > 0.3, "the magazine slides out before it is let go, deepest %.3f" % deepest)
+	check(direction_ok, "the old magazine drops along its own -Y")
+	await physics_frames(_frames(0.8))
 	check(slide_moved < REST_TOLERANCE, "a reload with rounds left does not move the slide")
-	await physics_frames(_frames(0.5))
 	check(_off(magazine, magazine_rest) < REST_TOLERANCE, "after a reload the magazine is at rest")
 
 	# The last round: the slide stays back, through the reload, until it ends.

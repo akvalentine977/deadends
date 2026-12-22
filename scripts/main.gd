@@ -335,6 +335,8 @@ func _complete_section() -> void:
 ## navigation map) and builds the one for Net.map_seed in its place. The old
 ## nodes leave the tree at once, so the new ones take their names and paths.
 func _load_section_here() -> void:
+	# The magazines dropped in reloads lie on this map; they go with it.
+	DroppedMagazine.clear_all(get_tree())
 	for old_name: String in ["City", "Navigation"]:
 		var old: Node = get_node_or_null(old_name)
 		if old != null:
@@ -558,6 +560,8 @@ func _receive_round_restarted() -> void:
 
 
 func _round_restarted() -> void:
+	# Magazines dropped in the round that ended stay behind with it.
+	DroppedMagazine.clear_all(get_tree())
 	hud.hide_message()
 	hud.set_reloading(false)
 	# On the host this resets each barricade's Health, which also tells the

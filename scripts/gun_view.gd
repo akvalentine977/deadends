@@ -21,9 +21,14 @@ extends Node3D
 ## Everything is driven by the weapon's signals and by the player's intent and
 ## head state (move_intent, wants_sprint, velocity, head rotation), never by
 ## the mouse or keyboard, so a VR hand can reuse the same weapon-side code.
+##   reload parts the old magazine falls to the floor (a DroppedMagazine, a
+##                world object that stays until the end of the map section) and
+##                the whole gun jolts up when the new one seats
 ## Side effects: adds a MuzzleFlash and, per shot, an EjectedShell as children;
-## moves itself (position and rotation) every frame; calls GunModel's
-## animation methods. No physics, network or file effects.
+## adds a DroppedMagazine to the level (the topmost ancestor below the tree
+## root) per reload; moves itself (position and rotation) every frame; calls
+## GunModel's animation methods. No network or file effects; the only physics is
+## the DroppedMagazine's ray cast down.
 ## Scope: looks only. Owner's machine, with a window, only (never headless).
 
 ## --- Held position -------------------------------------------------------
@@ -104,6 +109,16 @@ const RELOAD_TURN_DEGREES: Vector3 = Vector3(10.0, -55.0, 12.0)
 const RELOAD_EASE: float = 0.2
 const RELOAD_FOLLOW_RATE: float = 18.0
 
+## --- Magazine swap --------------------------------------------------------
+## The gun jolts when the new magazine seats: its muzzle rises this many
+## degrees and the gun lifts this many metres, then the spring brings it home.
+const SEAT_JOLT_PITCH_DEGREES: float = 2.5
+const SEAT_JOLT_LIFT: float = 0.012
+## The dropped magazine takes the gun's motion (relative to the camera) plus
+## the player's velocity; the gun's own part is capped at this speed (m/s) so a
+## hitch cannot throw it.
+const MAX_GUN_VELOCITY: float = 4.0
+
 ## --- Shot visuals ---------------------------------------------------------
 ## The shell leaves toward the gun's right (+X), up (+Y) and a little back
 ## (+Z), speeds in m/s, random between the two; spin in rad/s per axis.
@@ -135,6 +150,14 @@ var _kick_pitch: float = 0.0
 var _kick_pitch_speed: float = 0.0
 var _kick_roll: float = 0.0
 var _kick_roll_speed: float = 0.0
+## The seat jolt's lift (Y, metres) and its speed.
+var _kick_lift: float = 0.0
+var _kick_lift_speed: float = 0.0
+## How the gun moves relative to the camera, in world directions (m/s), and
+## where it was in the camera's space last frame.
+var _gun_velocity: Vector3 = Vector3.ZERO
+var _last_gun_local: Vector3 = Vector3.ZERO
+var _has_last_gun: bool = false
 ## The camera's kick: pitch and yaw (radians) and their speeds.
 var _cam_pitch: float = 0.0
 var _cam_pitch_speed: float = 0.0
@@ -175,6 +198,9 @@ func setup(player: Player, weapon: Weapon, gun: Node3D, held_at: Vector3) -> voi
 	weapon.reload_started.connect(_on_reload_started)
 	weapon.reload_finished.connect(_on_reload_finished)
 	weapon.dry_fired.connect(_on_dry_fired)
+	if _model != null:
+		_model.magazine_dropped.connect(_on_magazine_dropped)
+		_model.magazine_seated.connect(_on_magazine_seated)
 	_last_yaw = player.rotation.y
 	_last_pitch = player.head.rotation.x
 	equip()
@@ -194,6 +220,8 @@ func equip() -> void:
 	_kick_pitch_speed = 0.0
 	_kick_roll = 0.0
 	_kick_roll_speed = 0.0
+	_kick_lift = 0.0
+	_kick_lift_speed = 0.0
 	_cam_pitch = 0.0
 	_cam_pitch_speed = 0.0
 	_cam_yaw = 0.0
@@ -229,7 +257,7 @@ func _process(delta: float) -> void:
 	var turn: Vector3 = Vector3.ZERO
 
 	# Recoil.
-	offset += Vector3(_kick_side, 0.0, _kick_back)
+	offset += Vector3(_kick_side, _kick_lift, _kick_back)
 	turn += Vector3(_kick_pitch, 0.0, _kick_roll)
 
 	# Sway: the gun lags behind the head turning.
@@ -289,6 +317,7 @@ func _process(delta: float) -> void:
 	rotation = turn
 	if _flash != null and _flash.is_active() and _model != null:
 		_flash.global_transform = muzzle_transform()
+	_track_gun_motion(step)
 
 
 func _on_shot_fired(_from: Vector3, _to: Vector3, _hit: Object) -> void:
@@ -316,6 +345,52 @@ func _on_reload_started(duration: float) -> void:
 		_model.play_reload(duration)
 
 
+## The old magazine has left the grip: a copy of it falls to the floor, with the
+## gun's motion (relative to the camera), the player's velocity and the speed it
+## slid out at.
+func _on_magazine_dropped(magazine: Node3D, release_velocity: Vector3) -> void:
+	var source := magazine as MeshInstance3D
+	if _player == null or source == null or not is_inside_tree():
+		return
+	var dropped := DroppedMagazine.new()
+	dropped.name = "DroppedMagazine"
+	_level_root().add_child(dropped)
+	if not dropped.build_from(source):
+		dropped.queue_free()
+		return
+	dropped.launch(release_velocity + _gun_velocity + _player.velocity, _player.global_position.y)
+
+
+## The new magazine is home: the whole gun jolts up a little.
+func _on_magazine_seated() -> void:
+	_kick_pitch += deg_to_rad(SEAT_JOLT_PITCH_DEGREES)
+	_kick_lift += SEAT_JOLT_LIFT
+
+
+## The node dropped magazines are added to: the topmost ancestor below the tree
+## root (the level in the game), so they are not carried with the camera or
+## listed among the players.
+func _level_root() -> Node:
+	var top: Node = self
+	while top.get_parent() != null and top.get_parent() != get_tree().root:
+		top = top.get_parent()
+	return top
+
+
+## Works out how fast the gun moves relative to the camera (in world
+## directions), from where it is in the camera's space now and last frame.
+func _track_gun_motion(step: float) -> void:
+	var camera := get_parent() as Camera3D
+	if camera == null or _model == null:
+		return
+	var local: Vector3 = camera.global_transform.affine_inverse() * _model.global_position
+	if _has_last_gun:
+		var in_camera: Vector3 = (local - _last_gun_local) / step
+		_gun_velocity = (camera.global_transform.basis * in_camera).limit_length(MAX_GUN_VELOCITY)
+	_last_gun_local = local
+	_has_last_gun = true
+
+
 func _on_reload_finished() -> void:
 	_reloading = false
 	if _model != null:
@@ -336,7 +411,7 @@ func _kick(back: float, pitch: float, random: bool) -> void:
 		_kick_roll += deg_to_rad(_rng.randf_range(-RECOIL_ROLL_DEGREES, RECOIL_ROLL_DEGREES))
 
 
-## Integrates the four springs (all with the same stiffness and damping).
+## Integrates the springs (all with the same stiffness and damping).
 func _step_kick(delta: float) -> void:
 	var left: float = delta
 	while left > 0.0:
@@ -350,6 +425,8 @@ func _step_kick(delta: float) -> void:
 		_kick_pitch += _kick_pitch_speed * h
 		_kick_roll_speed += (-SPRING_STIFFNESS * _kick_roll - SPRING_DAMPING * _kick_roll_speed) * h
 		_kick_roll += _kick_roll_speed * h
+		_kick_lift_speed += (-SPRING_STIFFNESS * _kick_lift - SPRING_DAMPING * _kick_lift_speed) * h
+		_kick_lift += _kick_lift_speed * h
 		_cam_pitch_speed += (-SPRING_STIFFNESS * _cam_pitch - SPRING_DAMPING * _cam_pitch_speed) * h
 		_cam_pitch += _cam_pitch_speed * h
 		_cam_yaw_speed += (-SPRING_STIFFNESS * _cam_yaw - SPRING_DAMPING * _cam_yaw_speed) * h

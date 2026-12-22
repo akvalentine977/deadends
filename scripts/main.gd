@@ -18,13 +18,14 @@ extends Node3D
 ## Barricades: a newcomer is sent every barricade's health with the rest of the
 ## world, and a round restart mends them all on every machine.
 ## Runs and sections (city only; rules in scripts/sections.gd): the host
-## checks every physics step whether every living player stands at the
-## finish. When they do the section is complete: zombies are cleared from
+## checks every physics step whether every living player is inside the safe
+## room (scripts/safe_room.gd) with its door closed. When they are the section is complete: zombies are cleared from
 ## every machine and spawning stops (nothing can hurt anyone during the
-## message), every machine shows "Section n of N complete", and after
-## SECTION_PAUSE seconds the host loads the next section everywhere
+## change), and the host loads the next section everywhere at once: no
+## message and no wait (`section_pause` is 0 in play). The last section
+## ends the run instead, with a message
 ## (_receive_section). Loading a section, on every machine, TEARS DOWN the
-## City node (buildings, rubble, barricades, the finish pillar) and the
+## City node (buildings, rubble, barricades, the safe room and its door, the finish pillar) and the
 ## Navigation node, and builds both again from the new section's seed; the
 ## host also clears the zombies and kills, resets the waves, brings every
 ## player back alive with full health and a full gun at the new start. What
@@ -39,8 +40,13 @@ extends Node3D
 ## Side effects: adds all of those as child nodes, sends the messages above,
 ## and returns to the menu scene when the session ends. Writes no files.
 ## Scope: one level scene per session; the city inside it is rebuilt for each
-## section. No safe room, score or loot between sections (load_section is the
-## place for them).
+## section. The safe room holds nothing yet, and there is no score or loot
+## between sections (load_section is the place for them).
+## The use key: every machine watches its own player's `wants_use` intent
+## (_handle_use), shows what it would do when a safe room's door is in
+## reach, and passes a fresh press to the door, which asks the host.
+## Every section after the first begins inside a safe room (City/StartRoom)
+## with its door closed: the players open it and walk out into the new map.
 
 const PLAYER_SCENE: PackedScene = preload("res://scenes/player.tscn")
 const ZOMBIE_SCENE: PackedScene = preload("res://scenes/zombie.tscn")
@@ -85,17 +91,26 @@ const CRATES: Array[Array] = [
 ]
 
 ## What the section is doing. PLAYING: the finish is watched. COMPLETE: the
-## message is up and the next section loads soon. RUN_OVER: the last section
+## door is shut on everyone and the next section is about to load. RUN_OVER: the last section
 ## is done and the host's Enter starts a new run. The host decides it; the
 ## other machines are told. The test room is always PLAYING.
 enum SectionState { PLAYING, COMPLETE, RUN_OVER }
-## Seconds the "Section n of N complete" message shows before the next
-## section loads.
-const SECTION_PAUSE: float = 4.0
+## Seconds between a section's completion and the loading of the next. 0 in
+## play: the next map loads at once, behind the closed doors, and the only
+## wait is the loading itself. Tests lengthen it to act inside that gap,
+## which in play is as long as a map takes to load.
+var section_pause: float = 0.0
 ## Seconds after a section starts before the finish is watched: a client's
 ## position sent before it was moved to the new start may still arrive, and
 ## must not count as standing at the new finish.
 const SECTION_SETTLE: float = 1.0
+## The use key as shown to the player, and what it is offered for at the
+## safe room's door.
+const USE_KEY_NAME: String = "E"
+const PROMPT_CLOSE_DOOR: String = USE_KEY_NAME + "  close the door"
+const PROMPT_OPEN_DOOR: String = USE_KEY_NAME + "  open the door"
+## Shown in place of the offer to close while somebody stands in the doorway.
+const PROMPT_DOORWAY_BLOCKED: String = "Someone is standing in the doorway"
 
 ## The number this level is built from, the same on every machine: the
 ## current section's map seed. The test room ignores it.
@@ -104,6 +119,8 @@ var section_state: SectionState = SectionState.PLAYING
 ## Host only: seconds left of the completion message (COMPLETE), or of the
 ## settling time after a section starts (PLAYING).
 var _section_timer: float = 0.0
+## Whether this machine's player held the use key last physics step.
+var _use_was_down: bool = false
 ## The generated city, or null in the test room.
 var city: CityBuilder
 ## Where players start in this level, one per person.
@@ -242,6 +259,12 @@ func restart_round() -> void:
 		one.respawn(player_spawns[slot % player_spawns.size()])
 		slot += 1
 	spawner.enabled = true
+	if city != null:
+		# Every door shut: the room the players are back in, and the one
+		# they have yet to reach.
+		city.safe_room.host_set_closed(true)
+		if city.start_room != null:
+			city.start_room.host_set_closed(true)
 	_round_restarted()
 	Net.send_ready(self, &"_receive_round_restarted")
 
@@ -258,6 +281,7 @@ func _on_wave_finished(_finished: int) -> void:
 # --- Sections ------------------------------------------------------------------
 
 func _physics_process(delta: float) -> void:
+	_handle_use()
 	if not multiplayer.is_server() or city == null:
 		return
 	_section_timer -= delta
@@ -268,18 +292,50 @@ func _physics_process(delta: float) -> void:
 		_complete_section()
 
 
+## This machine's own player and the safe room's door: shows what the use
+## key would do while the door is in reach, and works the door on a fresh
+## press. Reads the player's intent, never the keyboard.
+func _handle_use() -> void:
+	var down: bool = player != null and player.wants_use
+	var fresh: bool = down and not _use_was_down
+	_use_was_down = down
+	if city == null or player == null:
+		return
+	var room: SafeRoom = _door_in_reach()
+	if room == null:
+		hud.set_prompt("")
+		return
+	if room.is_closed():
+		hud.set_prompt(PROMPT_OPEN_DOOR)
+	else:
+		hud.set_prompt(PROMPT_DOORWAY_BLOCKED if room.doorway_blocked() else PROMPT_CLOSE_DOOR)
+	if fresh:
+		room.use(player)
+
+
+## The safe room whose door this machine's living player can reach while the
+## section is being played, or null.
+func _door_in_reach() -> SafeRoom:
+	if city == null or player == null or not player.is_alive() or section_state != SectionState.PLAYING:
+		return null
+	for room: SafeRoom in [city.safe_room, city.start_room]:
+		if room != null and room.in_use_range(player.global_position):
+			return room
+	return null
+
+
 ## True when the section's completion rule holds now (Sections.is_complete)
 ## for the players in the game; false in the test room. Host's view: a
 ## client's player is where its last position message put it.
 func finish_reached() -> bool:
 	if city == null:
 		return false
-	var positions: Array[Vector3] = []
+	var inside: Array[bool] = []
 	var alive: Array[bool] = []
 	for one: Player in all_players():
-		positions.append(one.global_position)
+		inside.append(city.safe_room.contains(one.global_position))
 		alive.append(one.is_alive())
-	return Sections.is_complete(positions, alive, city.cell_center(city.plan.finish))
+	return Sections.is_complete(inside, alive, city.safe_room.is_closed())
 
 
 ## Host only: loads section `section_number` of the current run on every
@@ -323,7 +379,9 @@ func _start_section_everywhere() -> void:
 ## machine, and starts the pause before the next section, or ends the run.
 func _complete_section() -> void:
 	section_state = SectionState.RUN_OVER if Sections.is_last(Net.section, Net.section_count) else SectionState.COMPLETE
-	_section_timer = SECTION_PAUSE
+	_section_timer = section_pause
+	# The door stays shut from here on.
+	city.safe_room.locked = true
 	spawner.reset()
 	waves.reset()
 	_refresh_round()
@@ -356,23 +414,37 @@ func _load_section_here() -> void:
 ## Builds the city for `seed_value` under this node, with its navigation map.
 func _build_city(seed_value: int) -> void:
 	map_seed = seed_value
-	city = CityBuilder.build(self, CityPlan.generate(seed_value))
+	# Every section after the first begins in a safe room.
+	city = CityBuilder.build(self, CityPlan.generate(seed_value), Net.section > 0)
 	player_spawns = city.player_spawns()
+	# The walkable-area map runs through every doorway, closed or not: a
+	# closed door stops a zombie by being solid, not by being off its map.
+	var rooms: Array[SafeRoom] = [city.safe_room]
+	if city.start_room != null:
+		rooms.append(city.start_room)
+	for room: SafeRoom in rooms:
+		room.passable_for_bake(true)
 	LevelNav.bake(self, city.walkable_bounds())
+	for room: SafeRoom in rooms:
+		room.passable_for_bake(false)
 
 
 func _show_section_line() -> void:
 	hud.set_section(Sections.status_text(Net.section, Net.section_count) if city != null else "")
 
 
-## The completion message for this machine.
+## The message for the end of the run, on this machine. The end of a
+## section that is not the last shows nothing.
 func _show_completion() -> void:
 	var text: String = Sections.complete_text(Net.section, Net.section_count)
 	if section_state == SectionState.RUN_OVER:
 		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 		text += "\nPress Enter to start a new run" if multiplayer.is_server() else "\nWaiting for the host to start a new run"
 	else:
-		text += "\nNext section in %d s" % ceili(SECTION_PAUSE)
+		# Between sections nothing is said: the next map is loading. A dead
+		# player's own message goes too, since it is about to come back.
+		hud.hide_message()
+		return
 	hud.show_message(text)
 
 
@@ -428,6 +500,11 @@ func request_world() -> void:
 	# down earlier is already gone when its player is created.
 	for barricade: Barricade in all_barricades():
 		barricade.health.send_state_to(id)
+	# And the safe rooms' doors, the same way.
+	if city != null:
+		city.safe_room.send_state_to(id)
+		if city.start_room != null:
+			city.start_room.send_state_to(id)
 	# ...then the newcomer's own player, created on every machine.
 	Net.ready_peers.append(id)
 	_create_player_everywhere(id)

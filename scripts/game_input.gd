@@ -17,6 +17,7 @@ const KEY_ACTIONS: Dictionary = {
 	"jump": [KEY_SPACE],
 	"sprint": [KEY_SHIFT],
 	"reload": [KEY_R],
+	"use": [KEY_E],
 	"restart": [KEY_ENTER],
 	"release_mouse": [KEY_ESCAPE],
 }

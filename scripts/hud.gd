@@ -26,6 +26,13 @@ var wave_label: Label
 var section_label: Label
 ## Centred, large, hidden until show_message().
 var message_label: Label
+## Bottom-middle of the screen: what the use key would do here ("E  close
+## the door"); empty when nothing is in reach.
+var prompt_label: Label
+
+## Font size of every line on the HUD, and of the large centred message.
+const FONT_SIZE: int = 28
+const MESSAGE_FONT_SIZE: int = 48
 
 var _reloading: bool = false
 var _last_magazine: int = 0
@@ -33,16 +40,18 @@ var _last_reserve: int = 0
 
 
 func _ready() -> void:
-	crosshair = _make_label("+", Control.PRESET_CENTER, 28)
-	health_label = _make_label("Health 0 / 0", Control.PRESET_BOTTOM_LEFT, 28)
-	ammo_label = _make_label("0 / 0", Control.PRESET_BOTTOM_RIGHT, 28)
-	kills_label = _make_label("Kills 0", Control.PRESET_TOP_RIGHT, 28)
-	wave_label = _make_label("", Control.PRESET_TOP_LEFT, 28)
-	section_label = _make_label("", Control.PRESET_CENTER_TOP, 28)
+	crosshair = _make_label("+", Control.PRESET_CENTER, FONT_SIZE)
+	health_label = _make_label("Health 0 / 0", Control.PRESET_BOTTOM_LEFT, FONT_SIZE)
+	ammo_label = _make_label("0 / 0", Control.PRESET_BOTTOM_RIGHT, FONT_SIZE)
+	kills_label = _make_label("Kills 0", Control.PRESET_TOP_RIGHT, FONT_SIZE)
+	wave_label = _make_label("", Control.PRESET_TOP_LEFT, FONT_SIZE)
+	section_label = _make_label("", Control.PRESET_CENTER_TOP, FONT_SIZE)
 	section_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	message_label = _make_label("", Control.PRESET_CENTER, 48)
+	message_label = _make_label("", Control.PRESET_CENTER, MESSAGE_FONT_SIZE)
 	message_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	message_label.visible = false
+	prompt_label = _make_label("", Control.PRESET_CENTER_BOTTOM, FONT_SIZE)
+	prompt_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 
 
 ## A Label with the given preset, font size and a 24-pixel edge margin.
@@ -68,6 +77,9 @@ func _make_label(text: String, preset: Control.LayoutPreset, font_size: int) -> 
 			label.grow_horizontal = Control.GROW_DIRECTION_BEGIN
 		Control.PRESET_CENTER_TOP:
 			label.grow_horizontal = Control.GROW_DIRECTION_BOTH
+		Control.PRESET_CENTER_BOTTOM:
+			label.grow_horizontal = Control.GROW_DIRECTION_BOTH
+			label.grow_vertical = Control.GROW_DIRECTION_BEGIN
 	return label
 
 
@@ -113,6 +125,11 @@ func show_message(text: String) -> void:
 ## Hides the large centred label.
 func hide_message() -> void:
 	message_label.visible = false
+
+
+## Shows what the use key would do here, or nothing for "".
+func set_prompt(text: String) -> void:
+	prompt_label.text = text
 
 
 func _rewrite_ammo() -> void:

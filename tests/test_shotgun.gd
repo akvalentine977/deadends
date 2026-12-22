@@ -321,37 +321,21 @@ func _test_session_setting() -> void:
 	var shotgun: Dictionary = boot.parse_launch_arguments(PackedStringArray(["--solo", "--weapon=shotgun"]))
 	var pistol: Dictionary = boot.parse_launch_arguments(PackedStringArray(["--weapon=shotgun", "--weapon=pistol"]))
 	var unknown: Dictionary = boot.parse_launch_arguments(PackedStringArray(["--weapon=bazooka"]))
-	check(none["weapon"] == -1 and shotgun["weapon"] == Net.WeaponKind.SHOTGUN and pistol["weapon"] == Net.WeaponKind.PISTOL and unknown["weapon"] == -1,
-		"--weapon=shotgun is read, a later one wins, none or an unknown one is -1: %s %s %s %s" % [none["weapon"], shotgun["weapon"], pistol["weapon"], unknown["weapon"]])
+	check(none["weapon"] == "" and Weapons.named(shotgun["weapon"]) == Weapons.Kind.SHOTGUN and Weapons.named(pistol["weapon"]) == Weapons.Kind.PISTOL and Weapons.named(unknown["weapon"]) == -1,
+		"--weapon=shotgun is read, a later one wins, none is empty and an unknown one is no kind: '%s' '%s' '%s' '%s'" % [none["weapon"], shotgun["weapon"], pistol["weapon"], unknown["weapon"]])
 
-	var saved_kind: Net.WeaponKind = Net.weapon_kind
-	var saved_next: Net.WeaponKind = Net.next_weapon_kind
-	var saved_level: Net.Level = Net.next_level
-	Net.next_level = Net.Level.ROOM
-	check(Net.weapon_data().display_name == "Pistol", "by default the session's data is the pistol's")
-	Net.next_weapon_kind = Net.WeaponKind.SHOTGUN
-	Net.start_solo()
-	check(Net.weapon_kind == Net.WeaponKind.SHOTGUN and Net.weapon_data().pellets == 8, "a solo game takes the chosen weapon")
-	var player: Player = add_player(Vector3(0.0, 0.2, 0.0))
+	# Each Player carries the gun of its own kind (Player.weapon_kind, which the
+	# level sets from what that player's machine asked for), remote copies too.
+	check(Weapons.data(Weapons.Kind.PISTOL).display_name == "Pistol" and Weapons.data(Weapons.Kind.SHOTGUN).pellets == 8,
+		"the kinds name the pistol's and the shotgun's data: '%s', %d pellets" % [Weapons.data(Weapons.Kind.PISTOL).display_name, Weapons.data(Weapons.Kind.SHOTGUN).pellets])
+	var player: Player = _player_of_kind(Weapons.Kind.SHOTGUN, Vector3(0.0, 0.2, 0.0), "P1")
 	check(player.weapon.data.display_name == "Shotgun" and player.weapon.in_magazine == 6 and player.weapon.in_reserve == 36,
 		"the Player's Weapon gets the shotgun's data and starts with a full tube: %s %d/%d" % [player.weapon.data.display_name, player.weapon.in_magazine, player.weapon.in_reserve])
-	var other: Player = add_player(Vector3(2.0, 0.2, 0.0))
-	other.name = "P2"
-	check(other.weapon.data.display_name == "Shotgun", "every Player node of the session has it, remote copies included")
+	var plain: Player = _player_of_kind(Weapons.Kind.PISTOL, Vector3(2.0, 0.2, 0.0), "P2")
+	check(plain.weapon.data.display_name == "Pistol" and plain.weapon.in_magazine == 12 and player.weapon.data.display_name == "Shotgun",
+		"a pistol player beside it has the pistol, and the first keeps its shotgun: '%s' %d, '%s'" % [plain.weapon.data.display_name, plain.weapon.in_magazine, player.weapon.data.display_name])
 	player.queue_free()
-	other.queue_free()
-	await physics_frames(2)
-
-	Net.next_weapon_kind = Net.WeaponKind.PISTOL
-	Net.start_solo()
-	var plain: Player = add_player(Vector3(0.0, 0.2, 0.0))
-	check(Net.weapon_kind == Net.WeaponKind.PISTOL and plain.weapon.data.display_name == "Pistol" and plain.weapon.in_magazine == 12,
-		"back to the pistol, a new Player has the pistol")
 	plain.queue_free()
-	Net._close_peer()
-	Net.weapon_kind = saved_kind
-	Net.next_weapon_kind = saved_next
-	Net.next_level = saved_level
 	await physics_frames(2)
 
 
@@ -575,3 +559,14 @@ func _test_gun_view() -> void:
 		"when it ends the shell is gone and the gun is back in its held position")
 	check(log.finished == 2 and log.started == 2, "(setup) the weapon's own pair: two reloads started and finished, %d and %d" % [log.started, log.finished])
 	view.queue_free()
+
+
+## A Player carrying gun `kind`, added to the tree at `at` under the name `node_name`.
+func _player_of_kind(kind: int, at: Vector3, node_name: String) -> Player:
+	var player: Player = (load("res://scenes/player.tscn") as PackedScene).instantiate()
+	player.reads_input = false
+	player.weapon_kind = kind
+	player.name = node_name
+	player.position = at
+	root.add_child(player)
+	return player

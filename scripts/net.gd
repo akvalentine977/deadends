@@ -15,15 +15,23 @@ extends Node
 ## either. Nothing is written to disk and nothing is contacted except the
 ## address given to join().
 ## Joining: the host answers a new connection with a welcome carrying the
-## level kind, the weapon kind, the run's first seed, the section being played and how many
+## level kind, the run's first seed, the section being played and how many
 ## sections the run has; the joiner works the map seed (the number every
 ## machine builds the same map from) out of the first two (Sections.section_seed),
-## and only then loads the level. A fifth player is told the game is full.
+## and only then loads the level.
+## Slots: a game has `party_size` places (1 to 4) out of the four named ones
+## (SLOT_NAMES): the host's own, then the others in order (`slots_in_play`). `slot_owner` says which machine plays each; 0 is nobody,
+## which the level fills with a bot when `bots` is on. The host takes its
+## place at once. A joiner is offered the places nobody plays in its welcome,
+## picks one (choose_slot; by itself when `auto_slot` is on) and the host
+## confirms or offers again; only then does the joiner load the level, where
+## it takes over that place's bot. With no place free it is told the game is
+## full. A machine that leaves gives its place back.
 ## Runs and sections: a run is `section_count` sections (scripts/sections.gd).
 ## This node only holds which section is being played; scripts/main.gd decides
 ## when one is complete and tells the other machines to load the next.
 ## Scope: private games by address only. No matchmaking, no dedicated server,
-## no cheat protection, no player names yet.
+## no cheat protection. The names are fixed placeholders.
 
 const DEFAULT_PORT: int = 24565
 const MAX_PLAYERS: int = 4
@@ -40,20 +48,18 @@ const EXTRA_CHANNELS: int = 1
 ## loading a level, is dropped, so level loading must stay quicker than it.
 const PEER_TIMEOUT_MIN_MS: int = 2000
 const PEER_TIMEOUT_MAX_MS: int = 3000
+## Seconds a refused machine is given to leave by itself before it is cut off.
+const REFUSAL_GRACE: float = 2.0
 const GAME_FULL_REASON: String = "The game is full"
+## The name of each place in a game, by slot number. Placeholders.
+const SLOT_NAMES: Array[String] = ["Anthony", "Jeff", "Lynette", "Jessica"]
+## In `slot_owner`: nobody plays this place.
+const NOBODY: int = 0
 
 enum Mode { NONE, SOLO, HOST, CLIENT }
 ## Which level a session plays in: the generated city, or the one grey room
 ## the game began with, which the tests still use.
 enum Level { ROOM, CITY }
-## Which gun every player in a session carries (no inventory yet: one setting
-## the host chooses, D17 in the plan is still open). Index = WEAPON_PATHS index.
-enum WeaponKind { PISTOL, SHOTGUN }
-## The WeaponData file of each WeaponKind.
-const WEAPON_PATHS: Array[String] = [
-	"res://data/weapons/pistol.tres",
-	"res://data/weapons/shotgun.tres",
-]
 
 ## Emitted when a game is ready to load its level: at once for solo and host,
 ## and for a client when the host's welcome (with the map seed) arrives.
@@ -64,6 +70,10 @@ signal session_ended(reason: String)
 ## Another machine joined or left. Emitted on every machine in the game.
 signal peer_joined(id: int)
 signal peer_left(id: int)
+## On a joining machine with `auto_slot` off: the host offers these places
+## (slot numbers); answer with choose_slot(). Emitted again, with what is
+## left, when the choice had just been taken by someone else.
+signal slot_choice_needed(offered: PackedInt32Array)
 
 var mode: Mode = Mode.NONE
 ## True from join() until the host answers or the attempt fails.
@@ -89,12 +99,6 @@ var forced_seed: int = 0
 var level: Level = Level.ROOM
 ## The level the next solo or hosted game uses (--level=room, and tests).
 var next_level: Level = Level.CITY
-## The gun this session gives every player, the same on every machine (a client
-## is sent it in the welcome). PISTOL until a session starts, so a test that
-## loads the level scene directly gets the pistol.
-var weapon_kind: WeaponKind = WeaponKind.PISTOL
-## The gun the next solo or hosted game uses (--weapon=shotgun, and tests).
-var next_weapon_kind: WeaponKind = WeaponKind.PISTOL
 ## The seed the run began with (the first section's map seed). The same on
 ## every machine; map_seed is worked out from it and `section`.
 var run_seed: int = 0
@@ -105,6 +109,34 @@ var section_count: int = Sections.DEFAULT_COUNT
 ## When not 0, the next solo or hosted game has this many sections instead of
 ## Sections.DEFAULT_COUNT (--sections=N, and tests). Already clamped.
 var forced_sections: int = 0
+
+## How many places this game has, 1 to MAX_PLAYERS. The host's; a client is
+## not told (it only ever needs its own place).
+var party_size: int = MAX_PLAYERS
+## Host: true when a place nobody plays is filled with a bot.
+var bots: bool = false
+## The next solo or hosted game has this many places, the empty ones filled
+## with bots (the menu's player count, --players=N). 0: four places and no
+## bots, which is what the tests and plain --host get.
+var next_party_size: int = 0
+## The place this machine's own player wants: the host's and solo player's
+## choice, and a joiner's when `auto_slot` is on (taken if offered, else the
+## first offered).
+var wanted_slot: int = 0
+## The gun this machine's own player starts with (a Weapons.Kind): the
+## launch argument --weapon=NAME, else the pistol.
+var wanted_weapon: int = 0
+## The place this machine's own player has, or -1 before it has one.
+var my_slot: int = -1
+## Host: the slot numbers this game uses, in order; `party_size` of them.
+var slots_in_play: Array[int] = [0, 1, 2, 3]
+## Host: which machine plays each place, by slot number (NOBODY: none).
+var slot_owner: Array[int] = [NOBODY, NOBODY, NOBODY, NOBODY]
+## Joining: true picks a place without asking (launch arguments, tests);
+## false emits slot_choice_needed and waits for choose_slot() (the menu).
+var auto_slot: bool = true
+## True on a joining machine between the host's welcome and its place being confirmed.
+var is_choosing: bool = false
 
 var _join_time_left: float = 0.0
 ## Host only: machines turned away because the game was full. They get no
@@ -144,9 +176,9 @@ func start_solo() -> void:
 	_close_peer()
 	mode = Mode.SOLO
 	ready_peers = [1]
+	_start_party()
 	_start_run()
 	level = next_level
-	weapon_kind = next_weapon_kind
 	session_started.emit()
 
 
@@ -163,18 +195,11 @@ func host(port: int = DEFAULT_PORT) -> Error:
 	multiplayer.multiplayer_peer = peer
 	mode = Mode.HOST
 	ready_peers = [1]
+	_start_party()
 	_start_run()
 	level = next_level
-	weapon_kind = next_weapon_kind
 	session_started.emit()
 	return OK
-
-
-## The WeaponData every player carries in this session (the Player node gives it
-## to its Weapon when it enters the tree). Loaded files are shared, as the
-## scene's own pistol resource is.
-func weapon_data() -> WeaponData:
-	return load(WEAPON_PATHS[weapon_kind]) as WeaponData
 
 
 ## Starts connecting to a host. session_started follows if it answers,
@@ -191,6 +216,47 @@ func join(address: String, port: int = DEFAULT_PORT) -> Error:
 	is_connecting = true
 	_join_time_left = JOIN_TIMEOUT
 	return OK
+
+
+## The id of the bot that plays place `slot`: below zero, which no machine's
+## network id is.
+static func bot_id(slot: int) -> int:
+	return -(slot + 1)
+
+
+## The name of place `slot`, or "" when there is no such place.
+static func slot_name(slot: int) -> String:
+	return SLOT_NAMES[slot] if slot >= 0 and slot < SLOT_NAMES.size() else ""
+
+
+## The slot number of the place called `name` (any letter case), or -1.
+static func slot_named(name: String) -> int:
+	for slot: int in SLOT_NAMES.size():
+		if SLOT_NAMES[slot].to_lower() == name.strip_edges().to_lower():
+			return slot
+	return -1
+
+
+## Host: the place machine `id` plays, or -1.
+func slot_of(id: int) -> int:
+	return slot_owner.find(id) if id != NOBODY else -1
+
+
+## Host: the places of this game nobody plays, in order.
+func free_slots() -> PackedInt32Array:
+	var result := PackedInt32Array()
+	for slot: int in slots_in_play:
+		if slot_owner[slot] == NOBODY:
+			result.append(slot)
+	return result
+
+
+## Joining: asks the host for place `slot`, one of those it offered. The
+## level loads when the host confirms; slot_choice_needed comes again if
+## someone else had just taken it.
+func choose_slot(slot: int) -> void:
+	if mode == Mode.CLIENT and is_choosing:
+		_request_slot.rpc_id(1, slot)
 
 
 ## Leaves the session by the player's own choice.
@@ -231,12 +297,29 @@ func begin_section(first_seed: int, section_number: int, count: int) -> void:
 	map_seed = Sections.section_seed(run_seed, section)
 
 
+## Host or solo: the places of a new game, and this machine's own.
+func _start_party() -> void:
+	bots = next_party_size > 0
+	party_size = clampi(next_party_size, 1, MAX_PLAYERS) if bots else MAX_PLAYERS
+	slot_owner = [NOBODY, NOBODY, NOBODY, NOBODY]
+	my_slot = wanted_slot if wanted_slot >= 0 and wanted_slot < SLOT_NAMES.size() else 0
+	slot_owner[my_slot] = multiplayer.get_unique_id()
+	# This machine's own place, then the others in order, up to the party's size.
+	slots_in_play = [my_slot]
+	for slot: int in SLOT_NAMES.size():
+		if slot != my_slot and slots_in_play.size() < party_size:
+			slots_in_play.append(slot)
+	slots_in_play.sort()
+
+
 func _start_run() -> void:
 	begin_section(_pick_seed(), 0, forced_sections if forced_sections != 0 else Sections.DEFAULT_COUNT)
 
 
 func _close_peer() -> void:
 	is_connecting = false
+	is_choosing = false
+	my_slot = -1
 	var peer: MultiplayerPeer = multiplayer.multiplayer_peer
 	if peer != null and not (peer is OfflineMultiplayerPeer):
 		peer.close()
@@ -275,18 +358,24 @@ func _on_peer_connected(id: int) -> void:
 		peer_joined.emit(id)
 		return
 	_shorten_timeout(id)
-	var playing: int = multiplayer.get_peers().size() - _refused.size()
-	if playing > MAX_PLAYERS - 1:
-		_refused.append(id)
-		_receive_refusal.rpc_id(id, GAME_FULL_REASON)
-		# The refused machine leaves by itself on the message; this is in case
-		# it never arrives.
-		get_tree().create_timer(2.0).timeout.connect(func() -> void:
-			if _refused.has(id) and multiplayer.multiplayer_peer is ENetMultiplayerPeer:
-				(multiplayer.multiplayer_peer as ENetMultiplayerPeer).disconnect_peer(id))
+	var offered: PackedInt32Array = free_slots()
+	if offered.is_empty():
+		_refuse(id)
 		return
-	_receive_welcome.rpc_id(id, run_seed, section, section_count, int(level), int(weapon_kind))
+	_receive_welcome.rpc_id(id, run_seed, section, section_count, int(level), offered)
 	peer_joined.emit(id)
+
+
+## Host: turns machine `id` away because every place is played.
+func _refuse(id: int) -> void:
+	if not _refused.has(id):
+		_refused.append(id)
+	_receive_refusal.rpc_id(id, GAME_FULL_REASON)
+	# The refused machine leaves by itself on the message; this is in case
+	# it never arrives.
+	get_tree().create_timer(REFUSAL_GRACE).timeout.connect(func() -> void:
+		if _refused.has(id) and multiplayer.multiplayer_peer is ENetMultiplayerPeer:
+			(multiplayer.multiplayer_peer as ENetMultiplayerPeer).disconnect_peer(id))
 
 
 func _on_peer_disconnected(id: int) -> void:
@@ -294,6 +383,10 @@ func _on_peer_disconnected(id: int) -> void:
 		_refused.erase(id)
 		return
 	ready_peers.erase(id)
+	# Its place is free again. The level, told next, puts a bot back in it.
+	var slot: int = slot_of(id)
+	if slot >= 0:
+		slot_owner[slot] = NOBODY
 	peer_left.emit(id)
 
 
@@ -302,17 +395,64 @@ func _on_connected_to_server() -> void:
 	_shorten_timeout(1)
 
 
-## Runs on a client: the host has let it in. Loads the level from here.
+## Runs on a client: the host has let it in and offers the places in
+## `offered`. The level loads once one of them is confirmed.
 @rpc("authority", "call_remote", "reliable")
-func _receive_welcome(first_seed: int, section_number: int, count: int, level_kind: int, weapon_kind_index: int) -> void:
+func _receive_welcome(first_seed: int, section_number: int, count: int, level_kind: int, offered: PackedInt32Array) -> void:
 	if mode != Mode.CLIENT or not is_connecting:
 		return
 	is_connecting = false
 	begin_section(first_seed, section_number, count)
 	level = Level.CITY if level_kind == Level.CITY else Level.ROOM
-	# An index this build does not know falls back to the pistol.
-	weapon_kind = WeaponKind.SHOTGUN if weapon_kind_index == WeaponKind.SHOTGUN else WeaponKind.PISTOL
+	is_choosing = true
+	_offer(offered)
+
+
+## Joining: picks from `offered` by itself, or asks whoever listens.
+func _offer(offered: PackedInt32Array) -> void:
+	if offered.is_empty():
+		_end_session(GAME_FULL_REASON)
+	elif auto_slot:
+		choose_slot(wanted_slot if offered.has(wanted_slot) else offered[0])
+	else:
+		slot_choice_needed.emit(offered)
+
+
+## Runs on the host: a joining machine asks for place `slot`.
+@rpc("any_peer", "call_remote", "reliable")
+func _request_slot(slot: int) -> void:
+	if not multiplayer.is_server():
+		return
+	var id: int = multiplayer.get_remote_sender_id()
+	if _refused.has(id) or slot_of(id) >= 0:
+		return
+	if slots_in_play.has(slot) and slot_owner[slot] == NOBODY:
+		slot_owner[slot] = id
+		_receive_slot.rpc_id(id, slot)
+		return
+	# Taken a moment ago, or never offered: say what is left, if anything.
+	var offered: PackedInt32Array = free_slots()
+	if offered.is_empty():
+		_refuse(id)
+	else:
+		_receive_slot_refused.rpc_id(id, offered)
+
+
+## Runs on a client: the host confirms its place. Loads the level from here.
+@rpc("authority", "call_remote", "reliable")
+func _receive_slot(slot: int) -> void:
+	if mode != Mode.CLIENT or not is_choosing:
+		return
+	is_choosing = false
+	my_slot = slot
 	session_started.emit()
+
+
+## Runs on a client: the place it asked for is not to be had; these are.
+@rpc("authority", "call_remote", "reliable")
+func _receive_slot_refused(offered: PackedInt32Array) -> void:
+	if mode == Mode.CLIENT and is_choosing:
+		_offer(offered)
 
 
 ## Runs on a client the host turned away.

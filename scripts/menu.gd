@@ -1,11 +1,17 @@
 class_name Menu
 extends Control
-## Menu -- the start menu: the title, the four ways to play, and a status line.
+## Menu -- the start menu: the title, how many play and as whom, the four
+## ways to play, a status line, and the joiner's choice of who to play.
 ##
 ## Purpose: shows the start-menu controls and emits signals when they are
 ## pressed. It does NOT start a game, open a network connection or change
 ## scene itself; game code connects the signals and does the work.
 ## Side effects: creates and arranges its own child controls in _ready().
+## Places: `count_option` is how many survivors the game has (the rest are
+## bots) and `name_option` who this player is, for playing alone and for
+## hosting; game code reads player_count() and chosen_slot(). A joiner is
+## shown the names the host offers instead (show_slot_choice) and the pick
+## comes back as slot_chosen.
 ## Scope: presentation and signal emission only. The status line is written
 ## by set_status()/set_busy(), which game code calls.
 
@@ -17,16 +23,34 @@ signal host_pressed(port: int)
 signal join_pressed(address: String, port: int)
 ## Emitted when the player asks to quit.
 signal quit_pressed
+## Emitted when a joiner picks who to play: a slot number the host offered.
+signal slot_chosen(slot: int)
+## Emitted when a joiner backs out of that choice.
+signal choice_cancelled
 
 ## The picture behind the menu. It has the game's title painted across its top.
 const BACKGROUND_PATH: String = "res://assets/menu/menu-background-2x.png"
 ## Share of the window's height the picture's title takes, kept clear of controls.
 const TITLE_FRACTION: float = 0.26
 
+## The most survivors a game has, and how many the menu starts on.
+const MAX_COUNT: int = 4
+const DEFAULT_COUNT: int = 4
+
 ## The background picture, or null if its file is missing.
 var background: TextureRect
 ## The text title "Dead Ends". Hidden when the picture, which has its own, is shown.
 var title_label: Label
+## How many survivors the game has, 1 to 4; item i is i + 1 of them.
+var count_option: OptionButton
+## Who this player is; item i is slot i.
+var name_option: OptionButton
+## The usual controls, hidden while a joiner chooses.
+var main_box: VBoxContainer
+## The joiner's choice: a line of words, one button per name, and Cancel.
+var choice_box: VBoxContainer
+var slot_buttons: Array[Button] = []
+var cancel_button: Button
 ## "Play alone".
 var solo_button: Button
 ## "Host a game".
@@ -75,10 +99,14 @@ func _ready() -> void:
 	panel.add_theme_stylebox_override("panel", style)
 	centre.add_child(panel)
 
+	var stack := VBoxContainer.new()
+	panel.add_child(stack)
 	var box := VBoxContainer.new()
 	box.custom_minimum_size = Vector2(360, 0)
 	box.add_theme_constant_override("separation", 12)
-	panel.add_child(box)
+	stack.add_child(box)
+	main_box = box
+	_build_choice(stack)
 
 	title_label = Label.new()
 	title_label.text = "Dead Ends"
@@ -87,6 +115,20 @@ func _ready() -> void:
 	# The picture carries the title; the text one is the fallback without it.
 	title_label.visible = picture == null
 	box.add_child(title_label)
+
+	count_option = OptionButton.new()
+	count_option.add_theme_font_size_override("font_size", 24)
+	for count: int in range(1, MAX_COUNT + 1):
+		count_option.add_item("1 survivor, no bots" if count == 1 else "%d survivors (bots fill in)" % count)
+	count_option.select(DEFAULT_COUNT - 1)
+	box.add_child(count_option)
+
+	name_option = OptionButton.new()
+	name_option.add_theme_font_size_override("font_size", 24)
+	for slot_name: String in Net.SLOT_NAMES:
+		name_option.add_item("Play as %s" % slot_name)
+	name_option.select(0)
+	box.add_child(name_option)
 
 	solo_button = _make_button("Play alone")
 	solo_button.pressed.connect(func() -> void: solo_pressed.emit())
@@ -116,6 +158,66 @@ func _ready() -> void:
 	status_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	status_label.add_theme_font_size_override("font_size", 20)
 	box.add_child(status_label)
+
+
+## The joiner's choice, hidden until show_slot_choice().
+func _build_choice(parent: Control) -> void:
+	choice_box = VBoxContainer.new()
+	choice_box.custom_minimum_size = Vector2(360, 0)
+	choice_box.add_theme_constant_override("separation", 12)
+	choice_box.visible = false
+	parent.add_child(choice_box)
+	var words := Label.new()
+	words.text = "Who will you play?"
+	words.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	words.add_theme_font_size_override("font_size", 28)
+	choice_box.add_child(words)
+	for slot: int in Net.SLOT_NAMES.size():
+		var button: Button = _make_button(Net.SLOT_NAMES[slot])
+		button.pressed.connect(func() -> void: slot_chosen.emit(slot))
+		choice_box.add_child(button)
+		slot_buttons.append(button)
+	cancel_button = _make_button("Cancel")
+	cancel_button.pressed.connect(func() -> void: choice_cancelled.emit())
+	choice_box.add_child(cancel_button)
+
+
+## How many survivors the player asked for, 1 to MAX_COUNT.
+func player_count() -> int:
+	return count_option.selected + 1
+
+
+## The slot number of the name the player picked for itself.
+func chosen_slot() -> int:
+	return name_option.selected
+
+
+## Selects the name of place `slot` in the "Play as" list. Game code calls
+## this (from the settings file) before showing the menu.
+func set_player_default(slot: int) -> void:
+	if slot >= 0 and slot < name_option.item_count:
+		name_option.select(slot)
+
+
+## Shows the joiner's choice in place of the usual controls: the names in
+## `offered` can be picked, the others are shown as taken. The keyboard
+## focus starts on the name the player has in "Play as" when it is offered
+## (Enter or Space takes it), else on the first name offered.
+func show_slot_choice(offered: PackedInt32Array) -> void:
+	for slot: int in slot_buttons.size():
+		slot_buttons[slot].disabled = not offered.has(slot)
+		slot_buttons[slot].text = Net.SLOT_NAMES[slot] if offered.has(slot) else "%s (not free)" % Net.SLOT_NAMES[slot]
+	main_box.visible = false
+	choice_box.visible = true
+	var first: int = chosen_slot() if offered.has(chosen_slot()) else (offered[0] if not offered.is_empty() else -1)
+	if first >= 0:
+		slot_buttons[first].grab_focus()
+
+
+## Back to the usual controls.
+func hide_slot_choice() -> void:
+	choice_box.visible = false
+	main_box.visible = true
 
 
 ## A 24-pixel-font button with the given text.
@@ -189,3 +291,5 @@ func set_busy(busy: bool) -> void:
 	join_button.disabled = busy
 	address_edit.editable = not busy
 	port_edit.editable = not busy
+	count_option.disabled = busy
+	name_option.disabled = busy

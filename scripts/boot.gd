@@ -12,14 +12,20 @@ extends Control
 ##                            (default random); later sections follow from it
 ##     --sections=N           sections in a run, 1 to 9 (default 5), for --solo /
 ##                            --host; clients are told by the host
+##     --players=N            survivors in the game, 1 to 4, for --solo / --host:
+##                            the places no person plays are bots. Not given: four
+##                            places and no bots
+##     --name=NAME            who to play (Anthony, Jeff, Lynette or Jessica). With
+##                            --join: taken if the host offers it, else the first
+##                            name it does offer
+##     --weapon=NAME          the gun to start with: pistol (default), shotgun,
+##                            rifle (the assault rifle) or sniper. Launch argument only
 ##     --level=room           play in the old single room, not a generated city
 ##     --screenshot-overview  with --screenshot: look straight down on the map
 ##     --driver=res://x.gd    add that script as a node under the scene root;
 ##                            the headless network test uses this to play
 ##     --bench                with --solo: the asset bench (scripts/dev_bench.gd), every
 ##                            model wrapper in a row in the old room; development aid
-##     --weapon=shotgun       every player carries the shotgun (default pistol); the host's
-##                            choice, sent to joiners in the welcome, so a client needs no flag
 ##     --gun-model=rifle      show the rifle in the player's hand (looks only; default pistol)
 ##     --screenshot=FILE.png  save one picture and quit (scripts/dev_screenshot.gd);
 ##     --screenshot-seconds=N how long to run first (default 4)
@@ -27,10 +33,15 @@ extends Control
 ## Side effects: changes scene to the level; through Net, opens a network port
 ## or connection; loads and runs the --driver script if one is named; reads
 ## the player's settings file (scripts/settings.gd) when the menu is shown,
-## and writes it after a join that succeeded from the menu button; with
+## and writes it after a join that succeeded from the menu button and when a
+## name is picked in the menu; with
 ## --screenshot, writes that one picture file; quits the program when Quit is
 ## pressed.
-## Scope: no settings screen, no player name.
+## From the menu, a game has the player count and the name chosen there, and
+## a joiner is asked which of the host's free names to play.
+## The name played from the menu is remembered (scripts/settings.gd) and
+## offered first next time.
+## Scope: no settings screen; the player count is not remembered.
 
 const LEVEL_SCENE_PATH: String = "res://scenes/main.tscn"
 
@@ -59,9 +70,23 @@ func _ready() -> void:
 	# defaults when nothing usable was saved.
 	var saved_join: Dictionary = Settings.load_join()
 	menu.set_join_defaults(str(saved_join["address"]), int(saved_join["port"]))
-	menu.solo_pressed.connect(_on_solo_pressed)
-	menu.host_pressed.connect(_on_host_pressed)
+	# And "Play as" shows who the player last was.
+	menu.set_player_default(Settings.load_player_slot())
+	menu.solo_pressed.connect(func() -> void:
+		_use_menu_party()
+		_on_solo_pressed())
+	menu.host_pressed.connect(func(port: int) -> void:
+		_use_menu_party()
+		_on_host_pressed(port))
 	menu.join_pressed.connect(_on_menu_join_pressed)
+	menu.slot_chosen.connect(func(slot: int) -> void:
+		menu.set_status("Joining as %s ..." % Net.slot_name(slot))
+		# Remembered, and shown in "Play as" from now on.
+		Settings.save_player_slot(slot)
+		menu.set_player_default(slot)
+		Net.choose_slot(slot))
+	menu.choice_cancelled.connect(func() -> void: Net.leave())
+	Net.slot_choice_needed.connect(_on_slot_choice_needed)
 	menu.quit_pressed.connect(func() -> void: get_tree().quit())
 	menu.set_status(Net.last_end_reason)
 
@@ -72,6 +97,21 @@ func _ready() -> void:
 		Net.launch_arguments_used = true
 		# Deferred: a scene cannot be changed while this one is still loading.
 		_apply_launch_arguments.call_deferred()
+
+
+## The menu's player count and name become the next game's, and the name is
+## remembered.
+func _use_menu_party() -> void:
+	Net.next_party_size = menu.player_count()
+	Net.wanted_slot = menu.chosen_slot()
+	Settings.save_player_slot(menu.chosen_slot())
+
+
+## The host offers these names: let the player pick.
+func _on_slot_choice_needed(offered: PackedInt32Array) -> void:
+	menu.set_busy(false)
+	menu.set_status("")
+	menu.show_slot_choice(offered)
 
 
 func _on_solo_pressed() -> void:
@@ -91,6 +131,8 @@ func _on_menu_join_pressed(address: String, port: int) -> void:
 	_join_from_menu = true
 	_menu_join_address = address
 	_menu_join_port = port
+	# The player is asked who to play.
+	Net.auto_slot = false
 	_on_join_pressed(address, port)
 
 
@@ -115,6 +157,7 @@ func _on_session_ended(reason: String) -> void:
 	# The join failed (or the session ended): nothing is saved, and the next
 	# join starts fresh.
 	_join_from_menu = false
+	menu.hide_slot_choice()
 	menu.set_busy(false)
 	menu.set_status(reason)
 
@@ -123,14 +166,15 @@ func _on_session_ended(reason: String) -> void:
 ## plain options, touching nothing: "action" ("solo", "host", "join" or ""),
 ## "address", "port", "seed" (0 = none given), "sections" (0 = none given or
 ## not a whole number, else clamped to 1..9 by Sections.parse_count),
-## "sections_text" (what followed --sections=, for the warning), "level" (-1 =
-## none given, else a Net.Level), "weapon" (-1 = none given, else a
-## Net.WeaponKind), "bench", "rifle", "overview", "drivers"
+## "sections_text" (what followed --sections=, for the warning), "players" (0 =
+## none given, else clamped to 1..4), "name" (what followed --name=), "weapon"
+## (what followed --weapon=), "level" (-1 =
+## none given, else a Net.Level), "bench", "rifle", "overview", "drivers"
 ## (paths, in order), "screenshot_path" and "screenshot_seconds". A later
 ## argument wins.
 static func parse_launch_arguments(arguments: PackedStringArray) -> Dictionary:
 	var options: Dictionary = {
-		"action": "", "address": "", "port": Net.DEFAULT_PORT, "seed": 0, "sections": 0, "sections_text": "", "level": -1, "weapon": -1,
+		"action": "", "address": "", "port": Net.DEFAULT_PORT, "seed": 0, "sections": 0, "sections_text": "", "players": 0, "name": "", "weapon": "", "level": -1,
 		"bench": false, "rifle": false, "overview": false, "drivers": [] as Array[String],
 		"screenshot_path": "", "screenshot_seconds": 4.0,
 	}
@@ -149,16 +193,17 @@ static func parse_launch_arguments(arguments: PackedStringArray) -> Dictionary:
 		elif argument.begins_with("--sections="):
 			options["sections_text"] = argument.trim_prefix("--sections=")
 			options["sections"] = Sections.parse_count(options["sections_text"])
+		elif argument.begins_with("--players="):
+			var players_text: String = argument.trim_prefix("--players=").strip_edges()
+			options["players"] = clampi(players_text.to_int(), 1, Net.MAX_PLAYERS) if players_text.is_valid_int() else 0
+		elif argument.begins_with("--name="):
+			options["name"] = argument.trim_prefix("--name=")
+		elif argument.begins_with("--weapon="):
+			options["weapon"] = argument.trim_prefix("--weapon=")
 		elif argument == "--level=room":
 			options["level"] = Net.Level.ROOM
 		elif argument == "--level=city":
 			options["level"] = Net.Level.CITY
-		elif argument == "--weapon=pistol":
-			options["weapon"] = Net.WeaponKind.PISTOL
-		elif argument == "--weapon=shotgun":
-			options["weapon"] = Net.WeaponKind.SHOTGUN
-		elif argument.begins_with("--weapon="):
-			push_warning("%s is not a weapon (pistol, shotgun); using the pistol" % argument)
 		elif argument == "--bench":
 			options["bench"] = true
 		elif argument == "--gun-model=rifle":
@@ -196,8 +241,19 @@ func _apply_launch_arguments() -> void:
 		push_warning("--sections=%s is not a whole number; using %d" % [sections_text, Sections.DEFAULT_COUNT])
 	if options["level"] != -1:
 		Net.next_level = options["level"]
-	if options["weapon"] != -1:
-		Net.next_weapon_kind = options["weapon"]
+	if options["weapon"] != "":
+		var kind: int = Weapons.named(options["weapon"])
+		if kind < 0:
+			push_warning("--weapon=%s is not one of %s; using the pistol" % [options["weapon"], ", ".join(Weapons.NAMES)])
+		Net.wanted_weapon = Weapons.valid(kind)
+	if action != "":
+		# A game started by arguments: its own count and name, and no asking.
+		Net.next_party_size = options["players"]
+		Net.auto_slot = true
+		var wanted: int = Net.slot_named(options["name"])
+		if options["name"] != "" and wanted < 0:
+			push_warning("--name=%s is not one of %s; using the first free name" % [options["name"], ", ".join(Net.SLOT_NAMES)])
+		Net.wanted_slot = maxi(wanted, 0)
 	if options["rifle"]:
 		Player.gun_model_path = Player.RIFLE_MODEL_PATH
 	for driver_path: String in options["drivers"]:

@@ -18,31 +18,21 @@ extends NetDriver
 ## new run itself once a run is over (nothing presses Enter for it).
 ##
 ## Follow mode (launch argument `--follow`, after the bare `--`, next to
-## --driver=...): instead of wandering, the player follows the nearest OTHER
-## living player along the navmesh (LevelNav.path, recomputed twice a second;
-## straight at the leader while there is no navmesh): sprints beyond 12 m, stands
-## inside 3 m looking the way the leader looks, steps away when closer than
-## 1.5 m, and shoots down a standing barricade (about 1.2 m up its middle) that
-## lies within 6 m ahead on its way. Zombies within 25 m still come first. With
-## no other living player it wanders as before until one exists. It never
-## teleports; an intact barricade blocks it like any player. Still intent
-## variables and look/aim only. boot.gd ignores the argument; this script reads
-## OS.get_cmdline_user_args() itself.
-## The safe room (follow mode, city only): once its leader is inside the room
-## that ends the section, or the bot itself is within SAFE_ROOM_PULL of its
-## door, the bot stops following and sprints for a place just inside the
-## door, to one side of the doorway (zombies are shot only when closer than
-## SAFE_ROOM_FIGHT on the way). Standing there, it closes the door with the
-## use intent, but only when every OTHER living player is inside the room and
-## nobody stands in the doorway. Arriving outside a closed door it opens it
-## to get in; it opens no other door.
-## Turning is smooth: the driver never snaps the view. It keeps a wanted
-## direction (yaw and pitch) and every physics frame turns the player toward it
-## by at most MAX_YAW_RATE / MAX_PITCH_RATE degrees per second (yaw the short
-## way round) through look_by() with a small step. It fires only when the view
-## is within AIM_TOLERANCE degrees of the wanted direction in both yaw and
-## pitch, and does not walk forward while the wanted heading is more than
-## WALK_ANGLE degrees away from where the body faces.
+## --driver=...): instead of wandering, the player is given a BotBrain child
+## (scripts/bot_brain.gd, seat 0), which follows the nearest other living
+## player, fights, shoots barricades and works the safe room (see that file for
+## the rules). The driver then only prints status lines and asks for restarts.
+## With no other living player the brain is removed (queue_free) and the
+## player wanders as before; when one exists again the brain is added again.
+## Still intent variables and look/aim only. boot.gd ignores the argument;
+## this script reads OS.get_cmdline_user_args() itself.
+## Wander turning is smooth: the driver keeps a wanted direction (yaw and
+## pitch) and every physics frame turns the player toward it with the
+## BotBrain static helpers (at most MAX_YAW_RATE / MAX_PITCH_RATE degrees per
+## second, through look_by()). It fires only when the view is within
+## AIM_TOLERANCE degrees of the wanted direction, and does not walk forward
+## while the wanted heading is more than WALK_ANGLE degrees away from where
+## the body faces.
 ## Side effects: prints "[wander]" lines to standard output and moves and shoots
 ## the player on this machine only. It never calls finish() and never quits the
 ## game; the test driver machinery of NetDriver is not used beyond level().
@@ -72,54 +62,10 @@ const RESTART_EVERY: float = 5.0
 ## Status line every this many seconds.
 const STATUS_INTERVAL: float = 10.0
 
-## Follow mode: the launch argument, and the distances (metres) it works by.
+## Follow mode: the launch argument.
 const FOLLOW_ARGUMENT: String = "--follow"
-const SPRINT_DISTANCE: float = 12.0
-const STOP_DISTANCE: float = 3.0
-## After standing, walk again only beyond this (stops flip-flopping at 3 m).
-const RESUME_DISTANCE: float = 3.5
-const TOO_CLOSE: float = 1.5
-## Seconds between two path requests.
-const REPATH_INTERVAL: float = 0.5
-## A path corner nearer than this (flat) counts as reached.
-const CORNER_REACHED: float = 0.5
-## A barricade this close ahead is shot down; its middle is aimed at this high.
-const BARRICADE_RANGE: float = 6.0
-const BARRICADE_AIM_HEIGHT: float = 1.2
-## Near a barricade being shot the bot stands still within this distance.
-const BARRICADE_STAND: float = 4.0
-## Physics layer bit of barricades (Barricade.LAYER_BIT).
-const BARRICADE_MASK: int = 8
-## "Hopelessly separated": beyond this for longer than this many seconds.
-const FAR_DISTANCE: float = 60.0
-const FAR_SECONDS: float = 20.0
-## After a stuck turn, walk straight ahead this long before pathing again.
-const UNSTICK_SECONDS: float = 0.7
-
-## The safe room. Within this many metres of its door the bot goes in by itself.
-const SAFE_ROOM_PULL: float = 25.0
-## On its way in it fights only zombies nearer than this.
-const SAFE_ROOM_FIGHT: float = 6.0
-## Where it stands inside, in the room's own axes: metres to the side of the
-## doorway's middle, and metres behind the inner face of the front wall.
-const SAFE_ROOM_SIDE: float = 1.8
-const SAFE_ROOM_BEHIND: float = 1.2
-## Within this many metres of that place it has arrived.
-const SAFE_ROOM_ARRIVED: float = 0.6
-## Physics steps the use intent is held for one press, and released after it.
-const USE_HOLD_FRAMES: int = 4
-const USE_REST_FRAMES: int = 40
-
-## Smooth turning: the fastest the view may turn (degrees per second), how close
-## (degrees, yaw and pitch) the view must be to the wanted direction before
-## the trigger is pressed, and the heading error (degrees) beyond which the
-## bot does not walk forward.
-const MAX_YAW_RATE: float = 240.0
-const MAX_PITCH_RATE: float = 120.0
-const AIM_TOLERANCE: float = 4.0
-const WALK_ANGLE: float = 60.0
-## The pitch limit of the player (look_by clamps to it), degrees.
-const PITCH_LIMIT: float = 89.0
+## The aim point of a zombie, metres above its feet.
+const ZOMBIE_AIM_HEIGHT: float = 1.0
 
 ## The wanted direction (radians): body yaw and head pitch.
 var _want_yaw: float = 0.0
@@ -163,25 +109,10 @@ var _status_left: float = STATUS_INTERVAL
 ## Countdown to the next "may I start a new round?" ask while dead.
 var _restart_left: float = 0.0
 
-## Follow mode: set once from the launch arguments.
+## Follow mode: set once from the launch arguments, and the brain while one is
+## attached (null while wandering).
 var _follow: bool = false
-## True while a leader exists and the follow rules (not the wandering) drive.
-var _following: bool = false
-var _leader: Player = null
-var _path: PackedVector3Array = PackedVector3Array()
-var _path_left: float = 0.0
-## Where the bot is walking to this frame (next corner, else the leader).
-var _next_point: Vector3 = Vector3.ZERO
-## Standing near the leader (with the hysteresis of RESUME_DISTANCE).
-var _standing: bool = false
-var _far_left: float = FAR_SECONDS
-var _far_noted: bool = false
-var _unstick_left: float = 0.0
-## True while the bot is making for, or standing in, the safe room.
-var _to_safe_room: bool = false
-## Physics steps left of the current use press (above zero) or of the rest
-## after it (below zero).
-var _use_frames: int = 0
+var _brain: BotBrain = null
 
 
 func _ready() -> void:
@@ -230,7 +161,7 @@ func _take_over() -> void:
 	_target = null
 	_status_left = STATUS_INTERVAL
 	_restart_left = RESTART_EVERY
-	_reset_follow()
+	_drop_brain()
 	_release_intents()
 	_want_current()
 	print("[wander] took over the player at ", _rounded_position())
@@ -277,10 +208,12 @@ func _drive() -> void:
 func _step(delta: float) -> void:
 	# Death is checked by the caller; here the player is alive.
 	_tick_status(delta)
+	if _update_brain():
+		# The brain drives: it fights, turns, follows and works the doors.
+		return
 	_tick_combat(delta)
 	_tick_fire_hold()
-	if not (_follow and _tick_follow(delta)):
-		_tick_interval(delta)
+	_tick_interval(delta)
 	_tick_jump(delta)
 	_tick_stuck(delta)
 	_hold_walk()
@@ -308,8 +241,8 @@ func _tick_status(delta: float) -> void:
 	var mode_text: String = ""
 	if _follow:
 		mode_text = "follow  "
-		if _following and is_instance_valid(_leader):
-			mode_text += "leader %.1f m  " % _leader.global_position.distance_to(_me.global_position)
+		if _brain != null:
+			mode_text += "brain  "
 		else:
 			mode_text += "no leader  "
 	print("[wander] ", mode_text, _rounded_position(), "  health ", int(_me.health.health),
@@ -332,12 +265,10 @@ func _tick_combat(delta: float) -> void:
 		return
 	_combat_left += COMBAT_INTERVAL
 	_target = _nearest_zombie()
-	if _target == null and _following:
-		_target = _barricade_ahead()
 	_me.wants_fire = false
 	_trigger_armed = _target != null
 	if _target != null:
-		_want_point(_aim_point(_target))
+		_want_point(_target.global_position + Vector3(0.0, ZOMBIE_AIM_HEIGHT, 0.0))
 		_fire_hold = 2
 
 
@@ -358,7 +289,7 @@ func _tick_fire_hold() -> void:
 ## The nearest living node of group "zombies" within FIGHT_RANGE, else null.
 func _nearest_zombie() -> Node3D:
 	var best: Node3D = null
-	var best_distance: float = SAFE_ROOM_FIGHT if _to_safe_room else FIGHT_RANGE
+	var best_distance: float = FIGHT_RANGE
 	for node: Node in get_tree().get_nodes_in_group("zombies"):
 		var zombie := node as Node3D
 		if zombie == null or not is_instance_valid(zombie):
@@ -445,10 +376,6 @@ func _tick_stuck(delta: float) -> void:
 		if _rng.randf() < 0.5:
 			turn = -turn
 		_want_yaw = wrapf(_me.rotation.y + turn, -PI, PI)
-		if _following:
-			# Walk off in the new direction for a moment, then path again.
-			_unstick_left = UNSTICK_SECONDS
-			_path_left = 0.0
 
 
 ## The player is dead: release every intent, print once, and wait (without a
@@ -474,7 +401,7 @@ func _wait_for_respawn() -> void:
 			_stuck_from = _me.position
 			_combat_left = 0.0
 			_target = null
-			_reset_follow()
+			_drop_brain()
 			_want_current()
 			print("[wander] the player is back at ", _rounded_position())
 			return
@@ -510,52 +437,29 @@ func _want_current() -> void:
 
 ## Wants to look at a world position (what aim_at would face, without turning).
 func _want_point(target: Vector3) -> void:
-	var to_target: Vector3 = target - _me.head.global_position
-	var flat := Vector2(to_target.x, to_target.z)
-	if flat.length() > 0.001:
-		_want_yaw = atan2(-to_target.x, -to_target.z)
-	_want_pitch = clampf(atan2(to_target.y, flat.length()), deg_to_rad(-PITCH_LIMIT), deg_to_rad(PITCH_LIMIT))
+	var wanted: Vector2 = BotBrain.direction_to(_me, target, _want_yaw)
+	_want_yaw = wanted.x
+	_want_pitch = wanted.y
 
 
 ## Turns the player toward the wanted direction by at most the maximum rates
 ## for this frame (yaw the short way round), through look_by.
 func _turn_toward_wanted(delta: float) -> void:
-	var yaw_step: float = deg_to_rad(MAX_YAW_RATE) * delta
-	var pitch_step: float = deg_to_rad(MAX_PITCH_RATE) * delta
-	var yaw_error: float = angle_difference(_me.rotation.y, _want_yaw)
-	var pitch_error: float = clampf(_want_pitch, deg_to_rad(-PITCH_LIMIT), deg_to_rad(PITCH_LIMIT)) - _me.head.rotation.x
-	_me.look_by(clampf(yaw_error, -yaw_step, yaw_step), clampf(pitch_error, -pitch_step, pitch_step))
+	BotBrain.turn_toward(_me, _want_yaw, _want_pitch, delta)
 
 
 ## True when the view is within AIM_TOLERANCE of the wanted direction.
 func _on_target() -> bool:
-	var yaw_error: float = absf(angle_difference(_me.rotation.y, _want_yaw))
-	var pitch_error: float = absf(_want_pitch - _me.head.rotation.x)
-	return yaw_error <= deg_to_rad(AIM_TOLERANCE) and pitch_error <= deg_to_rad(AIM_TOLERANCE)
+	return BotBrain.is_on_target(_me, _want_yaw, _want_pitch)
 
 
 ## No walking forward while the wanted heading is far from where the body faces.
 func _hold_walk() -> void:
 	_walk_held = false
-	if absf(angle_difference(_me.rotation.y, _want_yaw)) > deg_to_rad(WALK_ANGLE) and _me.move_intent.y > 0.0:
+	if absf(angle_difference(_me.rotation.y, _want_yaw)) > deg_to_rad(BotBrain.WALK_ANGLE) and _me.move_intent.y > 0.0:
 		_walk_held = true
 		_me.move_intent = Vector2.ZERO
 		_me.wants_sprint = false
-
-# --- Follow mode --------------------------------------------------------------
-
-## Forgets everything follow mode knew (new session, new life).
-func _reset_follow() -> void:
-	_following = false
-	_leader = null
-	_path = PackedVector3Array()
-	_path_left = 0.0
-	_standing = false
-	_far_left = FAR_SECONDS
-	_far_noted = false
-	_unstick_left = 0.0
-	_to_safe_room = false
-	_use_frames = 0
 
 
 ## The nearest living player that is not this machine's own, else null.
@@ -574,260 +478,32 @@ func _nearest_other_player() -> Player:
 	return best
 
 
-## One physics frame of following. Returns false when there is no leader, in
-## which case the caller wanders as usual.
-func _tick_follow(delta: float) -> bool:
-	var leader: Player = _nearest_other_player()
-	if leader == null:
-		if _following:
-			_following = false
-			_leader = null
-			_interval_left = 0.0
-			_release_intents()
-			print("[wander] follow: no leader any more; wandering")
+## Follow mode, every frame: attaches the brain while another living player
+## exists, removes it (and wanders) while none does. Returns true while the
+## brain drives.
+func _update_brain() -> bool:
+	if not _follow:
 		return false
-	if not _following or leader != _leader:
-		print("[wander] follow: leader is player ", leader.peer_id)
-		if not _following:
-			_release_intents()
-			_path_left = 0.0
-	_following = true
-	_leader = leader
-	if _tick_safe_room(delta):
-		return true
-	var to_leader: Vector3 = leader.global_position - _me.global_position
-	var distance: float = to_leader.length()
-	_tick_far(delta, distance)
-
-	# Where to: the next path corner, else straight at the leader.
-	_path_left -= delta
-	if _path_left <= 0.0:
-		_path_left = REPATH_INTERVAL
-		_path = LevelNav.path(_me, _me.global_position, leader.global_position)
-	_next_point = _next_corner(leader.global_position)
-
-	# What to look at: a target (zombie or barricade) first, else the way we go.
-	var aim_target: bool = _target != null and is_instance_valid(_target) and _target_is_live(_target)
-	var flat_to_leader := Vector3(to_leader.x, 0.0, to_leader.z)
-	var blocking: bool = aim_target and _target is Barricade \
-			and _flat_distance(_target.global_position) < BARRICADE_STAND
-
-	if distance < STOP_DISTANCE:
-		_standing = true
-	elif distance > RESUME_DISTANCE:
-		_standing = false
-
-	if aim_target:
-		_want_point(_aim_point(_target))
-	if _unstick_left > 0.0:
-		_unstick_left -= delta
-		_mode = "walk"
-		_me.move_intent = Vector2(0.0, 1.0)
-		_me.wants_sprint = false
-		return true
-	if distance < TOO_CLOSE:
-		# In the leader's way: step straight away from them.
-		_mode = "walk"
-		if not aim_target:
-			_want_point(leader.global_position + Vector3(0.0, 1.0, 0.0))
-		_walk_world(-flat_to_leader, false)
-	elif blocking or _standing:
-		_mode = "stand"
-		_me.move_intent = Vector2.ZERO
-		_me.wants_sprint = false
-		if not aim_target:
-			var ahead: Vector3 = -leader.global_transform.basis.z
-			ahead.y = 0.0
-			if ahead.length() < 0.1:
-				ahead = flat_to_leader
-			_want_point(_me.head.global_position + ahead.normalized() * 10.0)
-	else:
-		_mode = "sprint" if distance > SPRINT_DISTANCE else "walk"
-		var heading: Vector3 = _next_point - _me.global_position
-		if not aim_target:
-			_want_point(Vector3(_next_point.x, _me.head.global_position.y, _next_point.z))
-		_walk_world(heading, _mode == "sprint")
-	return true
+	var other: Player = _nearest_other_player()
+	if other != null and _brain == null:
+		_brain = BotBrain.new()
+		_brain.name = "BotBrain"
+		_brain.level = _main
+		_brain.seat = 0
+		_me.add_child(_brain)
+		print("[wander] follow: brain attached; leader is player ", other.peer_id)
+	elif other == null and _brain != null:
+		_drop_brain()
+		_interval_left = 0.0
+		print("[wander] follow: no leader any more; wandering")
+	return _brain != null
 
 
-## The room that ends this section, or null (the test room has none).
-func _safe_room() -> SafeRoom:
-	var city: CityBuilder = _main.get("city") as CityBuilder if _main != null else null
-	return city.safe_room if city != null else null
-
-
-## True when every living player but this one is inside `room` (and there is one).
-func _others_inside(room: SafeRoom) -> bool:
-	var others: int = 0
-	for one: Player in _main.call("all_players"):
-		if one == _me or not is_instance_valid(one) or not one.is_alive():
-			continue
-		if not room.contains(one.global_position):
-			return false
-		others += 1
-	return others > 0
-
-
-## One physics frame of the safe-room rule (see the header). Returns false
-## when it does not apply, and the caller follows its leader as usual.
-func _tick_safe_room(delta: float) -> bool:
-	var room: SafeRoom = _safe_room()
-	var wanted: bool = room != null and (room.contains(_leader.global_position) or room.contains(_me.global_position)
-			or _flat_distance(room.door_position()) < SAFE_ROOM_PULL)
-	if wanted != _to_safe_room:
-		_to_safe_room = wanted
-		_path_left = 0.0
-		_use_frames = 0
-		_me.wants_use = false
-		if wanted:
-			print("[wander] follow: making for the safe room")
-	if not wanted:
-		return false
-	# The place to stand: just inside, beside the doorway, on the side nearer now.
-	var side: float = SAFE_ROOM_SIDE if room.to_local(_me.global_position).x >= 0.0 else -SAFE_ROOM_SIDE
-	var place: Vector3 = room.to_global(Vector3(side, 0.0, -(room.front + SAFE_ROOM_BEHIND)))
-	var aim_target: bool = _target != null and is_instance_valid(_target) and _target_is_live(_target)
-	if aim_target:
-		_want_point(_aim_point(_target))
-	if _unstick_left > 0.0:
-		_unstick_left -= delta
-		_mode = "walk"
-		_me.move_intent = Vector2(0.0, 1.0)
-		_me.wants_sprint = false
-		return true
-	if room.contains(_me.global_position) and _flat_distance(place) < SAFE_ROOM_ARRIVED:
-		# Arrived: stand, watch the doorway, and shut the door when all are in.
-		_mode = "stand"
-		_me.move_intent = Vector2.ZERO
-		_me.wants_sprint = false
-		if not aim_target:
-			var door: Vector3 = room.door_position()
-			_want_point(Vector3(door.x, _me.head.global_position.y, door.z))
-		_tick_close(room)
-		return true
-	# Still outside, the door shut and in reach: open it to get in.
-	_tick_press(not room.contains(_me.global_position) and room.is_closed() and room.in_use_range(_me.global_position), "opening the safe room's door to get in")
-	_path_left -= delta
-	if _path_left <= 0.0:
-		_path_left = REPATH_INTERVAL
-		_path = LevelNav.path(_me, _me.global_position, place)
-	_next_point = _next_corner(place)
-	_mode = "sprint"
-	if not aim_target:
-		_want_point(Vector3(_next_point.x, _me.head.global_position.y, _next_point.z))
-	_walk_world(_next_point - _me.global_position, _flat_distance(place) > STOP_DISTANCE)
-	return true
-
-
-## Standing inside: shuts the door when it is open, every other living player
-## is inside and nobody stands in the doorway.
-func _tick_close(room: SafeRoom) -> void:
-	_tick_press(not room.is_closed() and not room.doorway_blocked() and _others_inside(room) and room.in_use_range(_me.global_position),
-		"everyone is in; closing the safe room's door")
-
-
-## The use intent: one short press when `wanted`, then a rest, so that a door
-## cannot flap. Call every frame while a door is being dealt with.
-func _tick_press(wanted: bool, what: String) -> void:
-	if _use_frames > 0:
-		_use_frames -= 1
-		_me.wants_use = _use_frames > 0
-		if _use_frames == 0:
-			_use_frames = -USE_REST_FRAMES
-		return
-	_me.wants_use = false
-	if _use_frames < 0:
-		_use_frames += 1
-		return
-	if not wanted:
-		return
-	_use_frames = USE_HOLD_FRAMES
-	_me.wants_use = true
-	print("[wander] follow: ", what)
-
-
-## Counts the seconds spent beyond FAR_DISTANCE and says so once; nothing else
-## changes (no teleport: the bot just keeps pathing).
-func _tick_far(delta: float, distance: float) -> void:
-	if distance <= FAR_DISTANCE:
-		_far_left = FAR_SECONDS
-		_far_noted = false
-		return
-	_far_left -= delta
-	if _far_left <= 0.0 and not _far_noted:
-		_far_noted = true
-		print("[wander] follow: %.0f m from the leader for over %.0f s; still pathing" % [distance, FAR_SECONDS])
-
-
-## The first path corner not yet reached (flat distance), else the leader.
-func _next_corner(leader_at: Vector3) -> Vector3:
-	for index: int in range(1, _path.size()):
-		var corner: Vector3 = _path[index]
-		if _flat_distance(corner) > CORNER_REACHED:
-			return corner
-	return leader_at
-
-
-func _flat_distance(point: Vector3) -> float:
-	var here: Vector3 = _me.global_position
-	return Vector2(point.x - here.x, point.z - here.z).length()
-
-
-## Sets move_intent so that the player walks in world direction `heading`
-## whichever way its body faces (so it can look at a target and still go).
-func _walk_world(heading: Vector3, sprint: bool) -> void:
-	heading.y = 0.0
-	if heading.length() < 0.01:
-		_me.move_intent = Vector2.ZERO
-		_me.wants_sprint = false
-		return
-	var wish: Vector3 = heading.normalized()
-	var basis: Basis = _me.global_transform.basis
-	_me.move_intent = Vector2(wish.dot(basis.x), wish.dot(-basis.z))
-	_me.wants_sprint = sprint
-
-
-## The point to shoot at: a barricade's middle, else a zombie 1 m up.
-func _aim_point(node: Node3D) -> Vector3:
-	var height: float = BARRICADE_AIM_HEIGHT if node is Barricade else 1.0
-	return node.global_position + Vector3(0.0, height, 0.0)
-
-
-## True while the aim target is still worth shooting.
-func _target_is_live(node: Node3D) -> bool:
-	var barricade := node as Barricade
-	if barricade != null:
-		return not barricade.is_destroyed()
-	return node.has_method("is_alive") and bool(node.call("is_alive"))
-
-
-## A standing barricade ahead, else null: within BARRICADE_RANGE on the way to
-## the next path corner or to the leader, or in front of the leader (who has
-## stopped at it, perhaps with this bot behind them) and not over
-## BARRICADE_RANGE + 4 m from this bot. Level rays at 1.2 m height against the
-## barricade layer.
-func _barricade_ahead() -> Barricade:
-	if _leader == null or not is_instance_valid(_leader):
-		return null
-	var space: PhysicsDirectSpaceState3D = _me.get_world_3d().direct_space_state
-	var here: Vector3 = _me.global_position + Vector3(0.0, BARRICADE_AIM_HEIGHT, 0.0)
-	var lead: Vector3 = _leader.global_position + Vector3(0.0, BARRICADE_AIM_HEIGHT, 0.0)
-	var leader_way: Vector3 = -_leader.global_transform.basis.z
-	var rays: Array[Array] = [
-		[here, _next_point - here, BARRICADE_RANGE],
-		[here, _leader.global_position - here, minf(BARRICADE_RANGE, _leader.global_position.distance_to(_me.global_position))],
-		[lead, leader_way, BARRICADE_RANGE],
-	]
-	for ray: Array in rays:
-		var origin: Vector3 = ray[0]
-		var way: Vector3 = ray[1]
-		way.y = 0.0
-		if way.length() < 0.1:
-			continue
-		var query := PhysicsRayQueryParameters3D.create(origin, origin + way.normalized() * float(ray[2]), BARRICADE_MASK)
-		var hit: Dictionary = space.intersect_ray(query)
-		var barricade := hit.get("collider") as Barricade
-		if barricade != null and not barricade.is_destroyed() \
-				and _flat_distance(barricade.global_position) <= BARRICADE_RANGE + 4.0:
-			return barricade
-	return null
+## Removes the brain (if any) and releases every intent.
+func _drop_brain() -> void:
+	if _brain != null and is_instance_valid(_brain):
+		_brain.release()
+		_brain.queue_free()
+	_brain = null
+	if is_instance_valid(_me):
+		_release_intents()

@@ -32,22 +32,38 @@ pull that adds a file with `class_name`, or the game opens a blank window.
     godot --path ~/Projects/deadends -e       # open the editor
 
 Controls: W A S D move, mouse looks, left button fires, R reloads, Space jumps,
-Shift sprints, Esc frees the mouse pointer (click to take it back). When
-everyone is dead, Enter on the host's machine starts a new round.
+Shift sprints, E opens and closes a safe room's door, Esc frees the mouse
+pointer (click to take it back). When everyone is dead, Enter on the host's
+machine starts a new round. The pistol carries 12 rounds and 96 spare; both
+are full again at the start of every section and every restarted round, and
+nothing else gives ammunition yet.
 
 ### A run and its sections
 
 A game is a **run** of **sections**, 5 by default. Each section is one city
-map: get from the start square to the finish square (the green pillar of
-light). A section is complete when every LIVING player stands within 6 m of
-the finish square's centre (at least one must be alive; the dead are not
-waited for, and a player who has left is not counted). Then every machine
-shows "Section n of N complete", the zombies are cleared and stop coming,
-and after 4 s the next section loads everywhere: a new city, and every
-player, the dead included, back alive with full health and a full gun at
-its start. Barricades, zombies, kills and waves start afresh in each section.
-Everyone dying in a section restarts that same section (same map) on the
-host's Enter, as before. Completing the last section ends the run: everyone
+map: get from the start square to the **safe room**, a room behind a red door
+in the north edge wall at the finish square (the green pillar of light stands
+over it). A section is complete when every LIVING player is inside the room
+and its door is closed (at least one must be alive; the dead are not waited
+for, and a player who has left is not counted). The door starts closed. Any living player within 3 m
+of it opens or closes it with E, from either side and facing any way;
+an open door lets zombies in, a closed one stops players and zombies, and it
+will not close while someone stands in the doorway itself (the screen says
+so). The door has a barred window: zombies pile up against a closed door
+and cannot hit anyone through it, and players can shoot them through the
+bars. When the section is complete the zombies are cleared and the next
+section loads everywhere at once, with no message and no wait but the
+loading: a new city, and every player, the dead included, back alive with
+full health and a full gun in its **start room**. Every section after the first begins in one: the same
+room turned round, beyond the south edge wall at the start square, with its
+door closed, so to the players it is the room they just shut themselves
+into. They open that door with E and walk out into the new map. Each room
+also shows a second, darker door on its back wall that never opens: in the
+room that ends a section it stands for the way on, in the room that begins
+one for the way they came in. Barricades, zombies, kills and waves start afresh in each section.
+The rooms hold nothing yet (no supplies, health packs or guns). Everyone
+dying in a section restarts that same section on the host's Enter, as
+before: same map, everyone back at its start, every door closed. Completing the last section ends the run: everyone
 sees "Run complete", and Enter on the host's machine starts a new run.
 
 Section 1 of a run is the map `--seed` names; each later section's seed is
@@ -77,7 +93,10 @@ alone on two PCs, not a game feature:
 
     godot --path . -- --join=ADDRESS --driver=res://tests/dev/wander_driver.gd
 
-Add `--follow` and that second player follows you instead of wandering: it
+Add `--follow` and that second player follows you instead of wandering (and
+makes for the safe room once you are in it or it is within 25 m of the door,
+stands just inside, and closes the door when every other living player is
+in): it
 walks to you along the streets, stays within a few metres, and shoots barricades
 down with you (without another living player it wanders as before):
 
@@ -151,24 +170,35 @@ its own player exists:
 
 A sixth (about 30 s) plays a two-section run (`--sections=2`, which the
 driver sets itself) with a client: the host kills the client's player and
-walks its own onto the finish, and both machines must arrive on the same new
+takes its own into the safe room and closes the door, and both machines must arrive on the same new
 map (equal plan signatures, and section 2's), the client's player alive at
 the new start with the new section's barricades whole; the client then
 leaves and joins again in the same process (a late join without a third
-process) and must arrive in section 2; both on the last finish end the run
-on both machines:
+process) and must arrive in section 2; both in the last safe room with its
+door closed end the run on both machines:
 
     godot --headless --path . -- --host --port=24671 --driver=res://tests/net/section_driver.gd
 
 A seventh (about 12 s) is about joining a run late. The host plays a
 two-section run and starts three clients one after the other, each a new
-process: one joins while the "section complete" message shows and must follow
+process: one joins in the gap between a section's completion and the next map's
+loading (which the test holds open for 4 s) and must follow
 the host to section 2; one joins in section 2 after a barricade was hurt and
 another destroyed, and must have that map and those barricades from the
 moment its own player exists; one joins after the run is over, must be told
 so, and must follow the host into a new run:
 
     godot --headless --path . -- --host --port=24681 --driver=res://tests/net/section_late_driver.gd
+
+An eighth (about 15 s) is about the safe room's door. A client works it with
+the use key and both machines must agree on it; the host must refuse door
+messages from out of reach, for another section, in a flood, and once the
+section is complete; closing it with everyone inside must end the section on
+both; the next section must begin inside a start room whose door the client
+opens; and a third process that joins later must find both doors as they
+stand from the moment its own player exists:
+
+    godot --headless --path . -- --host --port=24691 --driver=res://tests/net/safe_room_driver.gd
 
 A picture of the running game, for checking layout without playing. Leave out
 `--solo` for a picture of the menu; add `--screenshot-overview` to look
@@ -224,8 +254,16 @@ take it off-screen instead, with nothing appearing on the desktop:
   new section rebuilds the `City` and navigation nodes in place on every
   machine (`Main._receive_section`); the level scene, the players (same
   node paths), the HUD and the network session stay. Something that should
-  happen between sections (a safe room, a score, loot) belongs in
-  `Main.load_section`.
+  happen between sections (a score, loot) belongs in `Main.load_section`.
+- The safe rooms (`scripts/safe_room.gd`; `Main/City/SafeRoom` ends a section,
+  `Main/City/StartRoom` begins every section but the first): only the host
+  moves a door. A client's use of it is a request with no figures but
+  the section number; the host checks the sender's player is alive and in
+  reach, that the door is not locked, that nobody stands in the doorway, and
+  that the door did not change a moment ago. Both door messages carry the
+  section number, because the next section's room takes the same node path.
+- The use key is read as the player's `wants_use` intent (`Main._handle_use`),
+  never from the keyboard by game rules, like every other input.
 - Nodes that exchange messages must have the same path on every machine:
   players are `Main/Players/<network id>`, zombies `Main/ZombieSpawner/Z<n>`,
   barricades `Main/City/Barricade<n>`.

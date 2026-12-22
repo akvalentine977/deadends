@@ -105,6 +105,7 @@ func run() -> void:
 
 	# Reload.
 	var reserve_before: int = weapon.in_reserve
+	var magazine_before: int = weapon.in_magazine
 	player.wants_reload = true
 	await physics_frames(1)
 	player.wants_reload = false
@@ -112,7 +113,8 @@ func run() -> void:
 	check(not weapon.try_fire(), "cannot fire while reloading")
 	await physics_frames(int(data.reload_time * 60.0) + 5)
 	check(not weapon.is_reloading and weapon.in_magazine == data.magazine_size, "reload refills the magazine")
-	check(weapon.in_reserve == reserve_before, "the pistol's spare rounds never run out, reserve=%d" % weapon.in_reserve)
+	check(reserve_before > 0 and weapon.in_reserve == reserve_before - (data.magazine_size - magazine_before),
+		"the pistol's spare rounds are counted: %d before, %d loaded, %d after" % [reserve_before, data.magazine_size - magazine_before, weapon.in_reserve])
 
 	# A gun with a counted reserve: the reload takes what it needs, then what
 	# is left, then refuses.

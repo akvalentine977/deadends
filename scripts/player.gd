@@ -67,6 +67,8 @@ var wants_sprint: bool = false
 ## True while the trigger is held.
 var wants_fire: bool = false
 var wants_reload: bool = false
+## True while the use key is held (the level acts on a fresh press: a door).
+var wants_use: bool = false
 
 ## Seconds an early trigger press stays wanted while the gun cannot fire yet.
 const FIRE_BUFFER: float = 0.15
@@ -175,6 +177,7 @@ func _read_input() -> void:
 	wants_jump = Input.is_action_pressed("jump")
 	wants_sprint = Input.is_action_pressed("sprint")
 	wants_reload = Input.is_action_pressed("reload")
+	wants_use = Input.is_action_pressed("use")
 	wants_fire = Input.is_action_pressed("fire") and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED
 
 

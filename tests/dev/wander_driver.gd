@@ -28,6 +28,14 @@ extends NetDriver
 ## teleports; an intact barricade blocks it like any player. Still intent
 ## variables and look/aim only. boot.gd ignores the argument; this script reads
 ## OS.get_cmdline_user_args() itself.
+## The safe room (follow mode, city only): once its leader is inside the room
+## that ends the section, or the bot itself is within SAFE_ROOM_PULL of its
+## door, the bot stops following and sprints for a place just inside the
+## door, to one side of the doorway (zombies are shot only when closer than
+## SAFE_ROOM_FIGHT on the way). Standing there, it closes the door with the
+## use intent, but only when every OTHER living player is inside the room and
+## nobody stands in the doorway. Arriving outside a closed door it opens it
+## to get in; it opens no other door.
 ## Turning is smooth: the driver never snaps the view. It keeps a wanted
 ## direction (yaw and pitch) and every physics frame turns the player toward it
 ## by at most MAX_YAW_RATE / MAX_PITCH_RATE degrees per second (yaw the short
@@ -87,6 +95,20 @@ const FAR_DISTANCE: float = 60.0
 const FAR_SECONDS: float = 20.0
 ## After a stuck turn, walk straight ahead this long before pathing again.
 const UNSTICK_SECONDS: float = 0.7
+
+## The safe room. Within this many metres of its door the bot goes in by itself.
+const SAFE_ROOM_PULL: float = 25.0
+## On its way in it fights only zombies nearer than this.
+const SAFE_ROOM_FIGHT: float = 6.0
+## Where it stands inside, in the room's own axes: metres to the side of the
+## doorway's middle, and metres behind the inner face of the front wall.
+const SAFE_ROOM_SIDE: float = 1.8
+const SAFE_ROOM_BEHIND: float = 1.2
+## Within this many metres of that place it has arrived.
+const SAFE_ROOM_ARRIVED: float = 0.6
+## Physics steps the use intent is held for one press, and released after it.
+const USE_HOLD_FRAMES: int = 4
+const USE_REST_FRAMES: int = 40
 
 ## Smooth turning: the fastest the view may turn (degrees per second), how close
 ## (degrees, yaw and pitch) the view must be to the wanted direction before
@@ -155,6 +177,11 @@ var _standing: bool = false
 var _far_left: float = FAR_SECONDS
 var _far_noted: bool = false
 var _unstick_left: float = 0.0
+## True while the bot is making for, or standing in, the safe room.
+var _to_safe_room: bool = false
+## Physics steps left of the current use press (above zero) or of the rest
+## after it (below zero).
+var _use_frames: int = 0
 
 
 func _ready() -> void:
@@ -223,6 +250,7 @@ func _release_intents() -> void:
 	_me.wants_jump = false
 	_me.wants_sprint = false
 	_me.wants_reload = false
+	_me.wants_use = false
 	_fire_hold = 0
 	_trigger_armed = false
 
@@ -330,7 +358,7 @@ func _tick_fire_hold() -> void:
 ## The nearest living node of group "zombies" within FIGHT_RANGE, else null.
 func _nearest_zombie() -> Node3D:
 	var best: Node3D = null
-	var best_distance: float = FIGHT_RANGE
+	var best_distance: float = SAFE_ROOM_FIGHT if _to_safe_room else FIGHT_RANGE
 	for node: Node in get_tree().get_nodes_in_group("zombies"):
 		var zombie := node as Node3D
 		if zombie == null or not is_instance_valid(zombie):
@@ -526,6 +554,8 @@ func _reset_follow() -> void:
 	_far_left = FAR_SECONDS
 	_far_noted = false
 	_unstick_left = 0.0
+	_to_safe_room = false
+	_use_frames = 0
 
 
 ## The nearest living player that is not this machine's own, else null.
@@ -563,6 +593,8 @@ func _tick_follow(delta: float) -> bool:
 			_path_left = 0.0
 	_following = true
 	_leader = leader
+	if _tick_safe_room(delta):
+		return true
 	var to_leader: Vector3 = leader.global_position - _me.global_position
 	var distance: float = to_leader.length()
 	_tick_far(delta, distance)
@@ -616,6 +648,102 @@ func _tick_follow(delta: float) -> bool:
 			_want_point(Vector3(_next_point.x, _me.head.global_position.y, _next_point.z))
 		_walk_world(heading, _mode == "sprint")
 	return true
+
+
+## The room that ends this section, or null (the test room has none).
+func _safe_room() -> SafeRoom:
+	var city: CityBuilder = _main.get("city") as CityBuilder if _main != null else null
+	return city.safe_room if city != null else null
+
+
+## True when every living player but this one is inside `room` (and there is one).
+func _others_inside(room: SafeRoom) -> bool:
+	var others: int = 0
+	for one: Player in _main.call("all_players"):
+		if one == _me or not is_instance_valid(one) or not one.is_alive():
+			continue
+		if not room.contains(one.global_position):
+			return false
+		others += 1
+	return others > 0
+
+
+## One physics frame of the safe-room rule (see the header). Returns false
+## when it does not apply, and the caller follows its leader as usual.
+func _tick_safe_room(delta: float) -> bool:
+	var room: SafeRoom = _safe_room()
+	var wanted: bool = room != null and (room.contains(_leader.global_position) or room.contains(_me.global_position)
+			or _flat_distance(room.door_position()) < SAFE_ROOM_PULL)
+	if wanted != _to_safe_room:
+		_to_safe_room = wanted
+		_path_left = 0.0
+		_use_frames = 0
+		_me.wants_use = false
+		if wanted:
+			print("[wander] follow: making for the safe room")
+	if not wanted:
+		return false
+	# The place to stand: just inside, beside the doorway, on the side nearer now.
+	var side: float = SAFE_ROOM_SIDE if room.to_local(_me.global_position).x >= 0.0 else -SAFE_ROOM_SIDE
+	var place: Vector3 = room.to_global(Vector3(side, 0.0, -(room.front + SAFE_ROOM_BEHIND)))
+	var aim_target: bool = _target != null and is_instance_valid(_target) and _target_is_live(_target)
+	if aim_target:
+		_want_point(_aim_point(_target))
+	if _unstick_left > 0.0:
+		_unstick_left -= delta
+		_mode = "walk"
+		_me.move_intent = Vector2(0.0, 1.0)
+		_me.wants_sprint = false
+		return true
+	if room.contains(_me.global_position) and _flat_distance(place) < SAFE_ROOM_ARRIVED:
+		# Arrived: stand, watch the doorway, and shut the door when all are in.
+		_mode = "stand"
+		_me.move_intent = Vector2.ZERO
+		_me.wants_sprint = false
+		if not aim_target:
+			var door: Vector3 = room.door_position()
+			_want_point(Vector3(door.x, _me.head.global_position.y, door.z))
+		_tick_close(room)
+		return true
+	# Still outside, the door shut and in reach: open it to get in.
+	_tick_press(not room.contains(_me.global_position) and room.is_closed() and room.in_use_range(_me.global_position), "opening the safe room's door to get in")
+	_path_left -= delta
+	if _path_left <= 0.0:
+		_path_left = REPATH_INTERVAL
+		_path = LevelNav.path(_me, _me.global_position, place)
+	_next_point = _next_corner(place)
+	_mode = "sprint"
+	if not aim_target:
+		_want_point(Vector3(_next_point.x, _me.head.global_position.y, _next_point.z))
+	_walk_world(_next_point - _me.global_position, _flat_distance(place) > STOP_DISTANCE)
+	return true
+
+
+## Standing inside: shuts the door when it is open, every other living player
+## is inside and nobody stands in the doorway.
+func _tick_close(room: SafeRoom) -> void:
+	_tick_press(not room.is_closed() and not room.doorway_blocked() and _others_inside(room) and room.in_use_range(_me.global_position),
+		"everyone is in; closing the safe room's door")
+
+
+## The use intent: one short press when `wanted`, then a rest, so that a door
+## cannot flap. Call every frame while a door is being dealt with.
+func _tick_press(wanted: bool, what: String) -> void:
+	if _use_frames > 0:
+		_use_frames -= 1
+		_me.wants_use = _use_frames > 0
+		if _use_frames == 0:
+			_use_frames = -USE_REST_FRAMES
+		return
+	_me.wants_use = false
+	if _use_frames < 0:
+		_use_frames += 1
+		return
+	if not wanted:
+		return
+	_use_frames = USE_HOLD_FRAMES
+	_me.wants_use = true
+	print("[wander] follow: ", what)
 
 
 ## Counts the seconds spent beyond FAR_DISTANCE and says so once; nothing else

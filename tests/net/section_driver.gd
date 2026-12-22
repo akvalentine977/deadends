@@ -15,8 +15,9 @@ extends NetDriver
 ##      given; they must be the host's (section 1 of 2).
 ##   2. The host hurts Barricade0 and kills the client's player; the client
 ##      sees both.
-##   3. The host's player, the only living one, walks onto the finish: section
-##      1 is complete on both machines, with the message on the client.
+##   3. The host's player, the only living one, goes into the safe room and
+##      the door is closed: section 1 is complete on both machines, with the
+##      message on the client.
 ##   4. After the pause both machines are on section 2: the client's map has
 ##      the same plan signature as the host's and is section 2's (not section
 ##      1's); the client's player is alive, with full health, on the ground in
@@ -25,14 +26,18 @@ extends NetDriver
 ##   5. Late join without a third process: the client leaves and joins again
 ##      (same process, a new network id). It must arrive in section 2 of 2 on
 ##      the host's map, in the start square.
-##   6. Both players stand on the finish: the run is over on both machines, and
-##      nothing loads after the pause.
+##   6. Both players stand in the safe room, where nothing happens until the
+##      door is closed: then the run is over on both machines, and nothing
+##      loads after the pause.
 ## The two halves keep step with `go` (host to client) and `report` (client to
 ## host) messages, sent through this node.
 ## Side effects: starts that one child process and kills it if the test
 ## overruns; opens the port for the length of the test; prints results.
 ## Writes no files.
 
+## Seconds this test holds a completed section before the next loads, so that
+## it can act inside the gap (in play there is no wait but the loading).
+const TEST_PAUSE: float = 4.0
 const PORT: int = 24671
 ## First seed of the run. Its sections 1 and 2 have 2 and 2 barricades.
 const SEED: int = 99
@@ -120,7 +125,7 @@ func _view(main: Node) -> Dictionary:
 		"alive": me != null and me.is_alive(),
 		"health": me.health.health if me != null else -1.0,
 		"max": me.health.max_health if me != null else -1.0,
-		"in_start": me != null and main.city.cell_at(me.position) == plan.start,
+		"in_start": me != null and main.city.at_start(me.position),
 		"on_floor": me != null and me.is_on_floor(),
 		"barricades": main.all_barricades().size(),
 		"whole": whole,
@@ -130,9 +135,9 @@ func _view(main: Node) -> Dictionary:
 	}
 
 
-## Puts `player` (this machine's own) on the finish square, standing still.
-func _stand_at_finish(main: Node, player: Player, offset: Vector3) -> void:
-	player.position = main.city.cell_center(main.city.plan.finish) + offset + Vector3(0.0, 0.05, 0.0)
+## Puts `player` (this machine's own) in the safe room, standing still.
+func _stand_in_room(main: Node, player: Player, offset: Vector3) -> void:
+	player.position = main.city.safe_room.center() + offset + Vector3(0.0, 0.05, 0.0)
 	player.velocity = Vector3.ZERO
 
 
@@ -145,6 +150,7 @@ func _run_host() -> void:
 		return
 	var main: Node = level()
 	main.spawner.max_alive = 0
+	main.section_pause = TEST_PAUSE
 	main.player.reads_input = false
 	var first_signature: String = CityPlan.generate(Sections.section_seed(SEED, 0)).signature()
 	var second_signature: String = CityPlan.generate(Sections.section_seed(SEED, 1)).signature()
@@ -187,24 +193,25 @@ func _run_host() -> void:
 	check(not _reports["hurt"]["alive"] and is_equal_approx(_reports["hurt"]["first_health"], barricade.health.max_health - hit * HITS),
 		"the client sees its player dead and Barricade0 at %.0f, sees alive=%s, %.0f" % [barricade.health.max_health - hit * HITS, _reports["hurt"]["alive"], _reports["hurt"]["first_health"]])
 
-	# The only living player walks onto the finish.
-	_stand_at_finish(main, main.player, Vector3.ZERO)
+	# The only living player goes into the safe room and the door is closed.
+	_stand_in_room(main, main.player, Vector3.ZERO)
+	main.city.safe_room.host_set_closed(true)
 	var complete: bool = await wait_until(func() -> bool: return main.section_state == main.SectionState.COMPLETE, 5.0)
-	check(complete, "with the only living player on the finish and a dead one at the start, section 1 is complete on the host, state %d" % main.section_state)
+	check(complete, "with the only living player in the safe room, its door closed and a dead one at the start, section 1 is complete on the host, state %d" % main.section_state)
 	if not complete:
 		_stop_client()
 		return
 	check(Net.section == 0, "the host waits before loading the next section, section %d" % Net.section)
 	go.rpc_id(client_id, "complete")
 	var told: bool = await wait_until(func() -> bool: return _reports.has("complete"), STEP_WAIT)
-	check(told and _reports["complete"]["state"] == main.SectionState.COMPLETE and str(_reports["complete"]["message"]).begins_with("Section 1 of 2 complete"),
-		"the client shows the completion: '%s'" % str(_reports.get("complete", {}).get("message", "")).replace("\n", " | "))
+	check(told and _reports["complete"]["state"] == main.SectionState.COMPLETE and str(_reports["complete"]["message"]) == "",
+		"the client has the section complete and says nothing on screen: '%s'" % str(_reports.get("complete", {}).get("message", "")).replace("\n", " | "))
 	if not told:
 		_stop_client()
 		return
 
 	# The next section, on both machines.
-	var next: bool = await wait_until(func() -> bool: return Net.section == 1, main.SECTION_PAUSE + 3.0)
+	var next: bool = await wait_until(func() -> bool: return Net.section == 1, main.section_pause + 3.0)
 	check(next and main.city.plan.signature() == second_signature,
 		"after the pause the host is on section 2, section %d" % (Net.section + 1))
 	check(second_signature != first_signature, "section 2's map differs from section 1's: %s against %s" % [second_signature.left(12), first_signature.left(12)])
@@ -228,7 +235,7 @@ func _run_host() -> void:
 	# behind, and one sent before the client was moved may still arrive.
 	var client_copy: Player = main.all_players()[1]
 	var seen_start: bool = await wait_until(func() -> bool:
-		return main.city.cell_at(client_copy.position) == main.city.plan.start and client_copy.is_alive(), 2.0)
+		return main.city.at_start(client_copy.position) and client_copy.is_alive(), 2.0)
 	var client_cell: Vector2i = main.city.cell_at(client_copy.position)
 	check(seen_start,
 		"the host sees the client's player alive in the new start square %s, sees it in %s, alive=%s" % [main.city.plan.start, client_cell, client_copy.is_alive()])
@@ -250,13 +257,18 @@ func _run_host() -> void:
 		"alive in the start square, HUD '%s'" % seen["line"])
 
 	# Both on the finish: the run is over.
-	_stand_at_finish(main, main.player, Vector3(1.0, 0.0, 0.0))
+	_stand_in_room(main, main.player, Vector3(1.0, 0.0, 0.0))
 	go.rpc_id(client_id, "finish")
+	var both_in: bool = await wait_until(func() -> bool:
+		return main.all_players().size() == 2 and main.city.safe_room.contains(main.all_players()[1].position), STEP_WAIT)
+	check(both_in and main.section_state == main.SectionState.PLAYING,
+		"both players are in the last safe room and, with the door open, the run goes on, state %d" % main.section_state)
+	main.city.safe_room.host_set_closed(true)
 	var over: bool = await wait_until(func() -> bool: return main.section_state == main.SectionState.RUN_OVER, STEP_WAIT)
-	check(over, "with both players on the last finish the run is over on the host, state %d" % main.section_state)
+	check(over, "with both players in the last safe room and its door closed the run is over on the host, state %d" % main.section_state)
 	check(main.hud.message_label.visible and main.hud.message_label.text.begins_with("Run complete"),
 		"the host shows '%s'" % main.hud.message_label.text.replace("\n", " | "))
-	var ended: bool = await wait_until(func() -> bool: return _reports.has("over"), STEP_WAIT + main.SECTION_PAUSE)
+	var ended: bool = await wait_until(func() -> bool: return _reports.has("over"), STEP_WAIT + main.section_pause)
 	check(ended, "the client reports the end of the run")
 	if ended:
 		seen = _reports["over"]
@@ -288,13 +300,13 @@ func _run_client() -> void:
 	report.rpc_id(1, "hurt", _view(main))
 
 	await _wait_go("complete")
-	var shown: bool = await wait_until(func() -> bool: return main.section_state == main.SectionState.COMPLETE and main.hud.message_label.visible, 5.0)
-	check(shown, "the client shows the section complete, state %d" % main.section_state)
+	var shown: bool = await wait_until(func() -> bool: return main.section_state == main.SectionState.COMPLETE and not main.hud.message_label.visible, 5.0)
+	check(shown, "the client has the section complete with no message, not even its own death's: state %d, message shown=%s" % [main.section_state, main.hud.message_label.visible])
 	report.rpc_id(1, "complete", _view(main))
 
 	await _wait_go("next")
 	var moved: bool = await wait_until(func() -> bool:
-		return Net.section == 1 and main.player.is_alive() and main.player.is_on_floor() and main.city.cell_at(main.player.position) == main.city.plan.start, 5.0)
+		return Net.section == 1 and main.player.is_alive() and main.player.is_on_floor() and main.city.at_start(main.player.position), 5.0)
 	check(moved, "the client is on section 2 with its player alive in the start square")
 	report.rpc_id(1, "next", _view(main))
 
@@ -313,12 +325,12 @@ func _run_client() -> void:
 
 	await _wait_go("finish")
 	main.player.reads_input = false
-	_stand_at_finish(main, main.player, Vector3(-1.0, 0.0, 0.0))
+	_stand_in_room(main, main.player, Vector3(-1.0, 0.0, 0.0))
 	var over: bool = await wait_until(func() -> bool: return main.section_state == main.SectionState.RUN_OVER, STEP_WAIT)
 	check(over and main.hud.message_label.text.begins_with("Run complete"),
 		"the client shows the run complete: '%s'" % main.hud.message_label.text.replace("\n", " | "))
 	# Past the pause: nothing must load.
-	await wait_seconds(main.SECTION_PAUSE + 1.0)
+	await wait_seconds(main.section_pause + 1.0)
 	check(Net.section == 1 and main.section_state == main.SectionState.RUN_OVER, "nothing loads after the last section, section %d" % (Net.section + 1))
 	report.rpc_id(1, "over", _view(main))
 	await wait_seconds(0.3)

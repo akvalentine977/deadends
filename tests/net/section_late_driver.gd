@@ -14,7 +14,7 @@ extends NetDriver
 ##   1. "pause": the host's player completes section 1 alone, and the client
 ##      joins while the completion message shows. It must be given section 1's
 ##      map, the completion state and the message; when the pause ends it must
-##      arrive on section 2 with the host, alive in the start square.
+##      arrive on section 2 with the host, alive in its start room.
 ##   2. "late": in section 2 the host hurts Barricade0 and destroys Barricade1,
 ##      and only then does the client join. In the very call that puts its own
 ##      player into the tree it must already be on section 2's map, with
@@ -34,6 +34,9 @@ extends NetDriver
 ## one if the test overruns; opens the port for the length of the test; prints
 ## results. Writes no files.
 
+## Seconds this test holds a completed section before the next loads, so that
+## it can act inside the gap (in play there is no wait but the loading).
+const TEST_PAUSE: float = 4.0
 const PORT: int = 24681
 ## First seed of the run. Its sections 1 and 2 have 2 and 2 barricades.
 const SEED: int = 99
@@ -180,7 +183,7 @@ func _view(main: Node) -> Dictionary:
 	view["alive"] = me != null and me.is_alive()
 	view["health"] = me.health.health if me != null else -1.0
 	view["max"] = me.health.max_health if me != null else -1.0
-	view["in_start"] = me != null and main.city != null and main.city.cell_at(me.position) == main.city.plan.start
+	view["in_start"] = me != null and main.city != null and main.city.at_start(me.position)
 	view["on_floor"] = me != null and me.is_on_floor()
 	return view
 
@@ -199,9 +202,9 @@ func _on_node_added(node: Node) -> void:
 
 ## One line about a view, for check messages.
 func _where(view: Dictionary) -> String:
-	return "section %d of %d, state %d, map %s, '%s'" % [
+	return "section %d of %d, state %d, map %s, at its start=%s, '%s'" % [
 		int(view.get("section", -2)) + 1, int(view.get("count", -1)), int(view.get("state", -1)),
-		str(view.get("signature", "")).left(12), str(view.get("message", "")).replace("\n", " | ")]
+		str(view.get("signature", "")).left(12), view.get("in_start", "?"), str(view.get("message", "")).replace("\n", " | ")]
 
 
 # --- Host -------------------------------------------------------------------
@@ -232,10 +235,12 @@ func _client_passed(main: Node, phase: String) -> bool:
 	return code == 0 and alone
 
 
-## Puts the host's own player on the finish square, standing still.
-func _stand_at_finish(main: Node) -> void:
-	main.player.position = main.city.cell_center(main.city.plan.finish) + Vector3(0.0, 0.05, 0.0)
+## Puts the host's own player in the safe room, standing still, and closes
+## the door behind it.
+func _finish_section(main: Node) -> void:
+	main.player.position = main.city.safe_room.center() + Vector3(0.0, 0.05, 0.0)
 	main.player.velocity = Vector3.ZERO
+	main.city.safe_room.host_set_closed(true)
 
 
 func _run_host() -> void:
@@ -245,6 +250,7 @@ func _run_host() -> void:
 		return
 	var main: Node = level()
 	main.spawner.max_alive = 0
+	main.section_pause = TEST_PAUSE
 	main.player.reads_input = false
 	var first_signature: String = CityPlan.generate(SEED).signature()
 	var second_signature: String = CityPlan.generate(SECOND_SEED).signature()
@@ -261,9 +267,9 @@ func _run_host() -> void:
 
 ## Phase "pause". Returns whether the test can go on.
 func _join_during_the_pause(main: Node, first_signature: String, second_signature: String) -> bool:
-	_stand_at_finish(main)
+	_finish_section(main)
 	var complete: bool = await wait_until(func() -> bool: return main.section_state == main.SectionState.COMPLETE, CHANGE_WAIT)
-	check(complete, "alone on the finish, the host completes section 1, state %d" % main.section_state)
+	check(complete, "alone in the safe room with its door closed, the host completes section 1, state %d" % main.section_state)
 	if not complete:
 		return false
 	# Held, so the client can start and join while the message shows.
@@ -278,7 +284,7 @@ func _join_during_the_pause(main: Node, first_signature: String, second_signatur
 	var seen: Dictionary = _reports["pause_joined"]
 	check(seen["has_city"] and seen["signature"] == first_signature and seen["section"] == 0 and seen["count"] == SECTIONS and seen["run_seed"] == SEED,
 		"when its player appeared the joiner had section 1 of %d of run %d on the host's map: %s, run %d" % [SECTIONS, SEED, _where(seen), int(seen["run_seed"])])
-	check(seen["state"] == main.SectionState.COMPLETE and str(seen["message"]).begins_with("Section 1 of 2 complete"),
+	check(seen["state"] == main.SectionState.COMPLETE and str(seen["message"]) == "",
 		"and was already shown the section as complete: %s" % _where(seen))
 	check(main.section_state == main.SectionState.COMPLETE and Net.section == 0,
 		"the join did not disturb the host's pause: state %d, section %d" % [main.section_state, Net.section + 1])
@@ -301,7 +307,7 @@ func _join_during_the_pause(main: Node, first_signature: String, second_signatur
 	check(seen["signature"] == second_signature and seen["map_seed"] == SECOND_SEED and seen["section"] == 1 and seen["state"] == main.SectionState.PLAYING,
 		"the joiner followed the host to section 2: %s, map seed %d" % [_where(seen), int(seen["map_seed"])])
 	check(seen["alive"] and is_equal_approx(seen["health"], seen["max"]) and seen["in_start"] and seen["on_floor"],
-		"its player is alive with full health on the ground in the new start square: alive=%s, %.0f of %.0f, in_start=%s, on_floor=%s" % [
+		"its player is alive with full health on the ground at the new start (its start room): alive=%s, %.0f of %.0f, in_start=%s, on_floor=%s" % [
 			seen["alive"], seen["health"], seen["max"], seen["in_start"], seen["on_floor"]])
 	check(seen["message"] == "" and seen["line"] == "Section 2 of 2" and seen["whole"] == BARRICADES,
 		"the message is gone, the HUD says '%s', and %d of %d barricades are whole" % [seen["line"], seen["whole"], BARRICADES])
@@ -358,9 +364,9 @@ func _join_after_damage(main: Node, second_signature: String) -> bool:
 
 ## Phase "over".
 func _join_after_the_run(main: Node, first_signature: String) -> void:
-	_stand_at_finish(main)
+	_finish_section(main)
 	var over: bool = await wait_until(func() -> bool: return main.section_state == main.SectionState.RUN_OVER, CHANGE_WAIT)
-	check(over, "alone on the last finish, the host ends the run, state %d" % main.section_state)
+	check(over, "alone in the last safe room with its door closed, the host ends the run, state %d" % main.section_state)
 	if not over:
 		return
 	if not _start_client("over"):
@@ -376,10 +382,10 @@ func _join_after_the_run(main: Node, first_signature: String) -> void:
 	check(str(seen["message"]).begins_with("Run complete") and str(seen["message"]).contains("Waiting for the host"),
 		"and was told it waits for the host: '%s'" % str(seen["message"]).replace("\n", " | "))
 	# Past the pause a section change would take: nothing must load by itself.
-	await wait_seconds(main.SECTION_PAUSE + PAUSE_MARGIN)
+	await wait_seconds(main.section_pause + PAUSE_MARGIN)
 	check(main.section_state == main.SectionState.RUN_OVER and Net.section == 1,
 		"the join started nothing: after %.0f s the host is still at the end of the run, state %d, section %d" % [
-			main.SECTION_PAUSE + PAUSE_MARGIN, main.section_state, Net.section + 1])
+			main.section_pause + PAUSE_MARGIN, main.section_state, Net.section + 1])
 
 	# What Enter does on the host.
 	check(main.can_restart(), "the host may start a new run, can_restart=%s, state %d" % [main.can_restart(), main.section_state])
@@ -400,7 +406,7 @@ func _join_after_the_run(main: Node, first_signature: String) -> void:
 	check(seen["signature"] == first_signature and seen["section"] == 0 and seen["state"] == main.SectionState.PLAYING and seen["message"] == "",
 		"the joiner is playing section 1 of the new run with no message: %s" % _where(seen))
 	check(seen["alive"] and seen["in_start"] and seen["line"] == "Section 1 of 2" and seen["whole"] == BARRICADES,
-		"alive in the start square, HUD '%s', %d of %d barricades whole" % [seen["line"], seen["whole"], BARRICADES])
+		"alive at the section's start, HUD '%s', %d of %d barricades whole" % [seen["line"], seen["whole"], BARRICADES])
 	await _client_passed(main, "over")
 
 
@@ -425,8 +431,8 @@ func _run_client() -> void:
 			await _wait_go("next")
 			var moved: bool = await wait_until(func() -> bool:
 				return Net.section == 1 and main.section_state == main.SectionState.PLAYING and main.player.is_alive() \
-					and main.player.is_on_floor() and main.city.cell_at(main.player.position) == main.city.plan.start, CHANGE_WAIT)
-			check(moved, "followed the host to section 2, alive in the start square: %s" % _where(_view(main)))
+					and main.player.is_on_floor() and main.city.at_start(main.player.position), CHANGE_WAIT)
+			check(moved, "followed the host to section 2, alive in its start room: %s" % _where(_view(main)))
 			report.rpc_id(1, "next", _view(main))
 		"late":
 			check(_at_player["section"] == 1 and _at_player["state"] == main.SectionState.PLAYING,
@@ -439,8 +445,8 @@ func _run_client() -> void:
 			await _wait_go("newrun")
 			var began: bool = await wait_until(func() -> bool:
 				return Net.section == 0 and main.section_state == main.SectionState.PLAYING and main.player.is_alive() \
-					and main.player.is_on_floor() and main.city.cell_at(main.player.position) == main.city.plan.start, CHANGE_WAIT)
-			check(began, "followed the host into the new run, alive in the start square: %s" % _where(_view(main)))
+					and main.player.is_on_floor() and main.city.at_start(main.player.position), CHANGE_WAIT)
+			check(began, "followed the host into the new run, alive at its start (the street, in a first section): %s" % _where(_view(main)))
 			report.rpc_id(1, "newrun", _view(main))
 	# Time for the last report to leave, then a clean goodbye so the host
 	# need not wait for a timeout.

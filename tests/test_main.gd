@@ -35,7 +35,7 @@ func run() -> void:
 		return
 	check(player.is_on_floor(), "player stands on the room floor, y=%.3f" % player.position.y)
 	check(hud.health_label.text == "Health 100 / 100", "HUD shows starting health: '%s'" % hud.health_label.text)
-	check(hud.ammo_label.text == "12 / ∞", "HUD shows starting ammunition: '%s'" % hud.ammo_label.text)
+	check(hud.ammo_label.text == "%d / %d" % [player.weapon.data.magazine_size, player.weapon.data.starting_reserve] and player.weapon.data.starting_reserve > 0, "HUD shows starting ammunition: '%s'" % hud.ammo_label.text)
 
 	# The walls hold: with spawning off, push the player east for 6 s (no crate
 	# is in that line) and it must stop against the wall, 0.4 m short of x = 15.

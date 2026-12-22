@@ -49,8 +49,15 @@ extends Resource
 @export var recoil_scale: float = 1.0
 ## How big the muzzle flash is, as a multiple of the pistol's (1.0).
 @export var flash_scale: float = 1.0
-## The case this gun throws out: 0 a 9 mm brass case, 1 a 12-gauge shotshell.
-@export_enum("9mm", "12 gauge") var casing: int = 0
+## The case this gun throws out: 0 a 9 mm brass case, 1 a 12-gauge shotshell,
+## 2 a 5.56 mm rifle case (see EjectedShell.kind_for_casing).
+@export_enum("9mm", "12 gauge", "5.56") var casing: int = 0
+## How the whole gun is held during a magazine reload (the pose that shows the
+## magwell): where it moves (camera space, metres) and how it turns (degrees about
+## X, Y, Z; muzzle up, muzzle left, top rolled left). The defaults are the
+## pistol's pose; the assault rifle sets its own. Not used by a one-round-at-a-time reload.
+@export var reload_offset: Vector3 = Vector3(-0.06, 0.08, 0.0)
+@export var reload_turn_degrees: Vector3 = Vector3(10.0, -55.0, 12.0)
 ## The wrapper scene held in the hand (grip at its origin, barrel along -Z);
 ## empty keeps the player's default (the pistol).
 @export_file("*.tscn") var model_path: String = ""

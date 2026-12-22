@@ -18,16 +18,24 @@ extends Node3D
 ## and the loading of ONE shell (a shell comes in from off-screen along the
 ## support hand's path to the loading port, is pushed up and in, and vanishes).
 ## Game code never names a node.
+## The imported assault rifle is cut into Frame and Magazine (the curved box
+## magazine below the magwell, its origin at the top of the cut and its local -Y
+## the way it leaves the magwell) and the markers Muzzle and Ejection; it has no
+## slide or bolt part, so a reload from empty ends with bolt_released (a signal
+## for the whole gun to jolt) instead of a slide snapping forward. Its travel
+## (how far the magazine drops, where the new one comes from) is set by the
+## wrapper's exports, the pistol's numbers being the defaults.
 ## Every call does nothing (and returns false) for a part the model does not
-## have, so a wrapper with no parts (the rifle) can carry this script too.
+## have, so a wrapper with no parts can carry this script too.
 ## It knows nothing of the player, the camera or input: it is driven by calls
 ## (a GunView today, a VR hand later), so it works held by anything.
 ## Side effects: moves the Slide, Magazine, Pump and Shell nodes with tweens (the
 ## Magazine is also hidden for a moment during a reload; the Shell is shown only
 ## while it is being loaded); adds one marker, HandTarget, as its own child;
 ## reparents the Ejection marker under the Slide at start so the port moves with
-## it (the shotgun's port stays on the receiver). Emits magazine_dropped,
-## magazine_seated and shell_ejected. No files, no network, no physics.
+## it (the shotgun's and the rifle's ports stay on the receiver). Emits
+## magazine_dropped, magazine_seated, shell_ejected and bolt_released. No files,
+## no network, no physics.
 ## Scope: looks only. Moving the whole gun (recoil, sway) is scripts/gun_view.gd;
 ## the dropped magazine that falls to the floor is scripts/dropped_magazine.gd,
 ## made by whoever listens to magazine_dropped (the GunView, a VR hand later).
@@ -43,6 +51,7 @@ extends Node3D
 ## magazine, toward the slide), unscaled. is_magazine_in_hand() is true while the
 ## hand is carrying and pushing the magazine (from where it comes into view to
 ## the seat); the hand should be shown, and follow HandTarget, only then. On
+## the rifle it sits on the base of its magazine, the same way. On
 ## the shotgun HandTarget sits on the middle of the shell being loaded and
 ## follows it (the shell's own axes, +Z toward its nose), and is_shell_in_hand()
 ## says when. (The pump's own hand grip is not a target yet: the fore-end moves
@@ -95,7 +104,7 @@ const SHELL_CARRY_CONTROL_BELOW: float = 0.10
 ## into view; it is lined up with the gun by the end of the curve.
 const SHELL_CARRY_YAW_DEGREES: float = 50.0
 ## How far the magazine drops out along its own -Y, in model units (0.45 is
-## clear of the grip).
+## clear of the pistol's grip): the default of `magazine_drop`.
 const MAGAZINE_DROP: float = 0.45
 ## The reload as fractions of its duration:
 ##   0 .. RELOAD_DROP_END            the old magazine slides out of the grip, and at
@@ -120,9 +129,10 @@ const SLIDE_SNAP_FRACTION: float = 0.04
 ## Where the new magazine comes from, relative to its seated spot, in the gun's
 ## own space (metres; +X right, +Y up, -Z forward): low and to the left, below
 ## the view while the gun is in its reload pose (a belt pouch on the support side).
+## The default of `fetch_start`.
 const FETCH_START: Vector3 = Vector3(-0.28, -0.55, 0.10)
 ## How far below the grip (metres, along the magazine's own -Y) it is lined up
-## before it is pushed in.
+## before it is pushed in: the default of `lineup_distance`.
 const LINEUP_DISTANCE: float = 0.05
 ## The curve's middle control point is this far below the lined-up spot (metres,
 ## along the magazine's -Y), so the path sweeps in and then rises into the grip's axis.
@@ -148,12 +158,22 @@ signal magazine_seated
 ## (play_pump with eject): the spent shell leaves the port now. Whoever makes the
 ## flying shell (the GunView) listens to this; get_ejection_transform() says where.
 signal shell_ejected
+## A reload that began with an empty gun reaches the moment the bolt is released
+## (SLIDE_RELEASE_AT), on a model with no Slide to snap forward: the whole gun
+## should jolt. Never emitted on a model that has a slide (the slide snaps).
+signal bolt_released
 
 ## Where the muzzle and the ejection port are, in the wrapper's own space
 ## (metres, -Z forward), used when the model has no such marker. Scenes with a
 ## different gun set them (the rifle's wrapper does).
 @export var fallback_muzzle: Vector3 = Vector3(0.0, 0.05, -0.2)
 @export var fallback_ejection: Vector3 = Vector3(0.0, 0.06, -0.05)
+## The magazine's travel, set per model (metres or model units as the constants
+## above say): how far it slides out (model units), where the new one comes from
+## relative to its seat, and how far below the seat it is lined up (metres).
+@export var magazine_drop: float = MAGAZINE_DROP
+@export var fetch_start: Vector3 = FETCH_START
+@export var lineup_distance: float = LINEUP_DISTANCE
 
 var _slide: Node3D = null
 var _magazine: Node3D = null
@@ -281,9 +301,10 @@ func play_fire(last_round: bool = false) -> bool:
 ## hidden, comes back into view from off-screen, low on the left, travels a
 ## curve to just below the grip, lines up with its axis, is pushed in with a
 ## small bump (magazine_seated) and, when the slide was locked back, the slide
-## snaps forward near the end. Ends with every part at rest. Starting a new
-## reload cancels one in progress. False without a magazine.
-func play_reload(duration: float) -> bool:
+## snaps forward near the end. With `from_empty` and no Slide on the model, the
+## bolt_released signal comes at the same moment instead. Ends with every part
+## at rest. Starting a new reload cancels one in progress. False without a magazine.
+func play_reload(duration: float, from_empty: bool = false) -> bool:
 	if _magazine == null:
 		return false
 	var was_locked: bool = _locked
@@ -300,7 +321,7 @@ func play_reload(duration: float) -> bool:
 	_magazine_tween.tween_method(_carry_to, 0.0, 1.0, total * (RELOAD_CARRY_END - RELOAD_CARRY_START)) \
 		.set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
 	_magazine_tween.tween_interval(total * (RELOAD_INSERT_START - RELOAD_CARRY_END))
-	var overshoot: float = 1.0 + SEAT_OVERSHOOT / LINEUP_DISTANCE
+	var overshoot: float = 1.0 + SEAT_OVERSHOOT / lineup_distance
 	_magazine_tween.tween_method(_insert_to, 0.0, overshoot, total * (RELOAD_INSERT_END - RELOAD_INSERT_START)) \
 		.set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_IN)
 	_magazine_tween.tween_callback(magazine_seated.emit)
@@ -314,6 +335,11 @@ func play_reload(duration: float) -> bool:
 		_slide_tween.tween_interval(total * SLIDE_RELEASE_AT)
 		_slide_tween.tween_property(_slide, "transform", _slide_rest, total * SLIDE_SNAP_FRACTION) \
 			.set_trans(Tween.TRANS_EXPO).set_ease(Tween.EASE_OUT)
+	elif from_empty and _slide == null:
+		# No slide to snap forward: the whole gun is told to jolt instead.
+		_slide_tween = create_tween()
+		_slide_tween.tween_interval(total * SLIDE_RELEASE_AT)
+		_slide_tween.tween_callback(bolt_released.emit)
 	# The end of the reload, whatever else happened: everything at rest, unlocked.
 	_magazine_tween.tween_interval(total * (1.0 - RELOAD_SEAT_END))
 	_magazine_tween.tween_callback(reset)
@@ -428,7 +454,7 @@ func _slide_back() -> Transform3D:
 ## The magazine's fully dropped position: along its own -Y.
 func _magazine_out() -> Transform3D:
 	var out: Transform3D = _magazine_rest
-	out.origin += _magazine_rest.basis.orthonormalized() * Vector3(0.0, -MAGAZINE_DROP, 0.0)
+	out.origin += _magazine_rest.basis.orthonormalized() * Vector3(0.0, -magazine_drop, 0.0)
 	return out
 
 
@@ -437,16 +463,16 @@ func _magazine_out() -> Transform3D:
 func _release_magazine(drop_time: float) -> void:
 	var down: Vector3 = _magazine.global_transform.basis.orthonormalized() * Vector3.DOWN
 	# The ease-in ends at twice the average speed (metres: model units times the parent's scale).
-	var speed: float = 2.0 * MAGAZINE_DROP * _parent_scale() / maxf(drop_time, 0.001)
+	var speed: float = 2.0 * magazine_drop * _parent_scale() / maxf(drop_time, 0.001)
 	magazine_dropped.emit(_magazine, down * speed)
 	_magazine.visible = false
-	_place_magazine(FETCH_START, deg_to_rad(CARRY_TILT_DEGREES))
+	_place_magazine(fetch_start, deg_to_rad(CARRY_TILT_DEGREES))
 
 
 ## The new magazine comes into view, in the hand.
 func _begin_carry() -> void:
 	_in_hand = true
-	_place_magazine(FETCH_START, deg_to_rad(CARRY_TILT_DEGREES))
+	_place_magazine(fetch_start, deg_to_rad(CARRY_TILT_DEGREES))
 	_magazine.visible = true
 
 
@@ -457,16 +483,16 @@ func _end_carry() -> void:
 ## Along the curve, `t` from 0 (off-screen) to 1 (lined up below the grip).
 func _carry_to(t: float) -> void:
 	var down: Vector3 = _down_in_gun()
-	var near: Vector3 = down * LINEUP_DISTANCE
-	var control: Vector3 = down * (LINEUP_DISTANCE + CARRY_CONTROL_BELOW)
-	var offset: Vector3 = FETCH_START.lerp(control, t).lerp(control.lerp(near, t), t)
+	var near: Vector3 = down * lineup_distance
+	var control: Vector3 = down * (lineup_distance + CARRY_CONTROL_BELOW)
+	var offset: Vector3 = fetch_start.lerp(control, t).lerp(control.lerp(near, t), t)
 	var tilt: float = deg_to_rad(CARRY_TILT_DEGREES) * (1.0 - smoothstep(0.4, 1.0, t))
 	_place_magazine(offset, tilt)
 
 
 ## Along the grip's axis, `s` from 0 (lined up) to 1 (home); above 1 is past home.
 func _insert_to(s: float) -> void:
-	_place_magazine(_down_in_gun() * LINEUP_DISTANCE * (1.0 - s), 0.0)
+	_place_magazine(_down_in_gun() * lineup_distance * (1.0 - s), 0.0)
 
 
 ## Puts the magazine at its rest pose moved by `offset` (this gun's space,

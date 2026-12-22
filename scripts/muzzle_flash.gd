@@ -39,6 +39,9 @@ const DIAGONAL_STRENGTH: float = 0.45
 
 ## False: show only the light (the remote copies' flash).
 var light_only: bool = false
+## How big this flash is, as a multiple of the pistol's (1.0): the star's size
+## and the light's strength (WeaponData.flash_scale). Takes effect at the next flash().
+var strength: float = 1.0
 
 var _light: OmniLight3D = null
 var _front: MeshInstance3D = null
@@ -76,7 +79,7 @@ func flash() -> void:
 	if _light == null:
 		return
 	if _front != null:
-		var size: float = _rng.randf_range(STAR_SIZE_MIN, STAR_SIZE_MAX)
+		var size: float = _rng.randf_range(STAR_SIZE_MIN, STAR_SIZE_MAX) * strength
 		_front.rotation.z = _rng.randf() * TAU
 		(_front.mesh as QuadMesh).size = Vector2(size, size)
 		var length: float = size * SIDE_LENGTH_RATIO
@@ -86,6 +89,7 @@ func flash() -> void:
 		_front.visible = true
 		_side.visible = true
 		_star_left = STAR_SECONDS
+	_light.light_energy = LIGHT_ENERGY * strength
 	_light.visible = true
 	_light_left = LIGHT_SECONDS
 	set_process(true)

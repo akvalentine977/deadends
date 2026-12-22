@@ -16,6 +16,10 @@ const DISTANCE_TOLERANCE_M: float = 0.001
 ## World collision layer (bit value) of a static prop.
 const WORLD_LAYER: int = 1
 
+## Physics steps the shooting check waits, in all, for a zombie to be in view.
+const LINE_WAIT_FRAMES: int = 600
+## Height above a zombie's feet the shooting check aims at, in metres.
+const AIM_HEIGHT: float = 1.0
 
 func run() -> void:
 	await _check_models_and_bench()
@@ -58,29 +62,30 @@ func run() -> void:
 	check(player.is_alive() and is_equal_approx(player.health.health, 100.0),
 		"player is unhurt before the shooting check, health=%.0f" % player.health.health)
 
-	# Kill the nearest one with the pistol while it walks in.
-	var zombie: Zombie = null
-	for node: Node in main.get_tree().get_nodes_in_group("zombies"):
-		var candidate := node as Zombie
-		if zombie == null or candidate.global_position.distance_to(player.global_position) \
-				< zombie.global_position.distance_to(player.global_position):
-			zombie = candidate
-	check(zombie != null, "there is a zombie to shoot")
-	if zombie == null:
-		return
+	# Kill one with the pistol while they walk in: always the nearest that can
+	# be seen. A zombie can appear anywhere round the room, a crate may stand
+	# in the way, and another zombie may step into the line, so the target is
+	# chosen again for every shot and fire is held while none is in view.
+	check(spawner.alive_count() >= 1, "there is a zombie to shoot")
 	var data: WeaponData = player.weapon.data
 	var saved_spread: float = data.spread_degrees
 	data.spread_degrees = 0.0
 	var shots: int = 0
-	while is_instance_valid(zombie) and zombie.is_alive() and shots < 12:
-		player.aim_at(zombie.global_position + Vector3(0.0, 1.0, 0.0))
+	var blocked: int = 0
+	while spawner.kills == 0 and shots < data.magazine_size and blocked < LINE_WAIT_FRAMES:
+		var zombie: Zombie = _nearest_in_view(main, player)
+		if zombie == null:
+			blocked += 1
+			await physics_frames(1)
+			continue
+		player.aim_at(zombie.global_position + Vector3(0.0, AIM_HEIGHT, 0.0))
 		player.wants_fire = true
 		await physics_frames(1)
 		player.wants_fire = false
 		await physics_frames(int(data.fire_interval * 60.0) + 3)
 		shots += 1
 	data.spread_degrees = saved_spread
-	check(spawner.kills == 1, "shooting kills a zombie, kills=%d after %d shots" % [spawner.kills, shots])
+	check(spawner.kills == 1, "shooting kills a zombie, kills=%d after %d shots and %d steps waiting for a clear line" % [spawner.kills, shots, blocked])
 	check(hud.kills_label.text == "Kills 1", "HUD counts the kill: '%s'" % hud.kills_label.text)
 	check(hud.ammo_label.text.begins_with("%d / " % (data.magazine_size - shots)),
 		"HUD follows the ammunition: '%s'" % hud.ammo_label.text)
@@ -181,3 +186,20 @@ func _check_models_and_bench() -> void:
 func _load_scene(path: String) -> Node3D:
 	var scene: PackedScene = load(path) as PackedScene
 	return scene.instantiate() as Node3D if scene != null else null
+
+
+## The living zombie nearest `player` with nothing of the world between the
+## player's gun and its chest, or null.
+func _nearest_in_view(main: Node3D, player: Player) -> Zombie:
+	var best: Zombie = null
+	var from: Vector3 = player.weapon.global_position
+	for node: Node in main.get_tree().get_nodes_in_group("zombies"):
+		var one := node as Zombie
+		if one == null or not one.is_alive() or one.is_queued_for_deletion():
+			continue
+		if best != null and one.global_position.distance_to(from) >= best.global_position.distance_to(from):
+			continue
+		var query := PhysicsRayQueryParameters3D.create(from, one.global_position + Vector3(0.0, AIM_HEIGHT, 0.0), 1)
+		if main.get_world_3d().direct_space_state.intersect_ray(query).is_empty():
+			best = one
+	return best

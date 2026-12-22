@@ -273,13 +273,29 @@ func _test_gun_view() -> void:
 	for i in 6:
 		await physics_frames(1)
 		kick = maxf(kick, view.pose_offset().z)
-	check(kick > 0.02, "a shot kicks the gun back toward the player, %.3f m" % kick)
+	check(kick > 0.04, "a shot kicks the gun back toward the player, %.3f m" % kick)
 	var flash: MuzzleFlash = view.get_node("MuzzleFlash") as MuzzleFlash
 	await physics_frames(10)
 	check(not flash.is_active(), "the flash is over within a sixth of a second")
 	await physics_frames(60)
 	check(view.pose_offset().length() < 1e-3, "the recoil has sprung back, %s" % view.pose_offset())
 	check(_off(slide, slide_rest) < REST_TOLERANCE, "the slide is back after the shot")
+
+	# Camera kick: the view tilts up and springs back; the aim (the Weapon node,
+	# under the head, not the camera) does not move.
+	var aim_before: Basis = weapon.global_transform.basis
+	weapon.refill()
+	check(weapon.try_fire(), "(setup) a shot for the camera kick")
+	var cam_up: float = 0.0
+	var aim_moved: float = 0.0
+	for i in 6:
+		await physics_frames(1)
+		cam_up = maxf(cam_up, player.camera.rotation.x)
+		aim_moved = maxf(aim_moved, (weapon.global_transform.basis.z - aim_before.z).length())
+	check(cam_up > deg_to_rad(0.5), "a shot tilts the camera up, %.2f deg" % rad_to_deg(cam_up))
+	check(aim_moved < 1e-6, "the camera kick does not move the aim, %.6f" % aim_moved)
+	await physics_frames(60)
+	check(player.camera.rotation.length() < 1e-3, "the camera has sprung back, %s" % player.camera.rotation)
 
 	# The flash shows at the moment of the shot.
 	weapon.refill()
@@ -369,9 +385,16 @@ func _test_gun_view() -> void:
 	check(view.pose_offset().y > -0.03, "a walk does not lower the gun like a sprint, y=%.3f" % view.pose_offset().y)
 	player.wants_sprint = true
 	await physics_frames(60)
-	check(view.pose_offset().y < -0.05 and view.pose_offset().x < -0.03,
+	check(view.pose_offset().y < -0.025 and view.pose_offset().x < -0.015,
 		"sprinting lowers the gun and brings it in, %s" % view.pose_offset())
-	check(view.rotation.y > deg_to_rad(20.0), "sprinting turns the gun, yaw %.1f deg" % rad_to_deg(view.rotation.y))
+	check(view.rotation.y > deg_to_rad(12.0), "sprinting turns the gun, yaw %.1f deg" % rad_to_deg(view.rotation.y))
+	# A shot while sprinting brings the gun forward, and the pose returns later.
+	weapon.refill()
+	check(weapon.try_fire(), "(setup) a shot while sprinting")
+	await physics_frames(20)
+	check(view.rotation.y < deg_to_rad(6.0), "a shot takes the gun out of the sprint pose, yaw %.1f deg" % rad_to_deg(view.rotation.y))
+	await physics_frames(roundi(GunView.SPRINT_FIRE_HOLD * 60.0) + 40)
+	check(view.rotation.y > deg_to_rad(12.0), "after the hold the sprint pose comes back, yaw %.1f deg" % rad_to_deg(view.rotation.y))
 	player.wants_sprint = false
 	player.move_intent = Vector2.ZERO
 	await physics_frames(90)

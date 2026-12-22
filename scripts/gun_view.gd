@@ -5,11 +5,14 @@ extends Node3D
 ## Purpose: the holder the player puts under the camera, with the gun wrapper
 ## scene (pistol or rifle, a GunModel or any Node3D) as its child. It moves the
 ## whole gun every frame from a few layered effects, the same for every gun:
-##   recoil       a shot kicks the gun back and its muzzle up; springs home
+##   recoil       a shot kicks the gun back and its muzzle up; springs home;
+##                the camera is kicked up a little too (looks only: the
+##                shot's direction comes from the Weapon node, not the camera)
 ##   sway         the gun lags behind the HEAD turning (yaw and pitch change
 ##                per frame, read from the player's body and head nodes)
 ##   walk bob     a sway with the player's horizontal speed, on the floor only
-##   sprint pose  lowered and turned while the player sprints forward
+##   sprint pose  lowered and turned while the player sprints forward; a shot
+##                brings the gun up out of it for SPRINT_FIRE_HOLD seconds
 ##   equip        the gun rises into view on spawn, respawn and refill
 ##   reload       the whole gun dips and tilts so the magazine shows, scaled to
 ##                the reload time (works for a gun with no moving parts)
@@ -31,10 +34,17 @@ extends Node3D
 ## One shot: the gun jumps this far back (toward the player, +Z, metres) and
 ## its muzzle up by this many degrees, with a little random sideways and
 ## roll variation (+-), then a spring brings it home.
-const RECOIL_BACK: float = 0.035
-const RECOIL_PITCH_DEGREES: float = 3.5
-const RECOIL_SIDE: float = 0.004
-const RECOIL_ROLL_DEGREES: float = 1.0
+## Doubled and more after the operator's first playtest ("too light and barely
+## noticeable"): was 0.035 m and 3.5 deg.
+const RECOIL_BACK: float = 0.07
+const RECOIL_PITCH_DEGREES: float = 9.0
+const RECOIL_SIDE: float = 0.008
+const RECOIL_ROLL_DEGREES: float = 2.5
+## The camera's kick per shot: its view tilts up this many degrees (with a
+## little random yaw, +-) and springs back. Looks only, aim is unchanged.
+## A VR build must switch this off (a moving view in a headset sickens).
+const CAMERA_KICK_PITCH_DEGREES: float = 1.4
+const CAMERA_KICK_YAW_DEGREES: float = 0.35
 ## The spring: stiffness (1/s^2) and damping (1/s). ~ 22 rad/s, damping ratio ~0.55.
 const SPRING_STIFFNESS: float = 480.0
 const SPRING_DAMPING: float = 24.0
@@ -68,8 +78,12 @@ const BOB_FOLLOW_RATE: float = 8.0
 ## --- Sprint pose ----------------------------------------------------------
 ## Offset (camera space, metres) and turn (degrees about X, Y, Z) at full
 ## sprint: lowered, brought toward the middle, muzzle down and turned in.
-const SPRINT_OFFSET: Vector3 = Vector3(-0.06, -0.07, 0.03)
-const SPRINT_TURN_DEGREES: Vector3 = Vector3(-14.0, 38.0, -10.0)
+## About 55 % of the first try, which the operator found "a bit too much".
+const SPRINT_OFFSET: Vector3 = Vector3(-0.03, -0.04, 0.015)
+const SPRINT_TURN_DEGREES: Vector3 = Vector3(-8.0, 20.0, -5.0)
+## After a shot the gun stays out of the sprint pose this long (seconds),
+## so firing while sprinting points the gun forward.
+const SPRINT_FIRE_HOLD: float = 0.6
 ## The player counts as sprinting forward above this speed (m/s).
 const SPRINT_MIN_SPEED: float = 3.0
 const SPRINT_FOLLOW_RATE: float = 9.0
@@ -121,6 +135,13 @@ var _kick_pitch: float = 0.0
 var _kick_pitch_speed: float = 0.0
 var _kick_roll: float = 0.0
 var _kick_roll_speed: float = 0.0
+## The camera's kick: pitch and yaw (radians) and their speeds.
+var _cam_pitch: float = 0.0
+var _cam_pitch_speed: float = 0.0
+var _cam_yaw: float = 0.0
+var _cam_yaw_speed: float = 0.0
+## Seconds since the last shot (large: none yet).
+var _since_shot: float = 1000.0
 var _last_yaw: float = 0.0
 var _last_pitch: float = 0.0
 var _sway_move: Vector2 = Vector2.ZERO
@@ -173,12 +194,17 @@ func equip() -> void:
 	_kick_pitch_speed = 0.0
 	_kick_roll = 0.0
 	_kick_roll_speed = 0.0
+	_cam_pitch = 0.0
+	_cam_pitch_speed = 0.0
+	_cam_yaw = 0.0
+	_cam_yaw_speed = 0.0
+	_apply_camera_kick()
 	if _model != null:
 		_model.reset()
 
 
 ## Where the muzzle is in the world (the basis is level and unscaled, -Z along
-## the barrel). The tracer starts here.
+## the barrel). The muzzle flash is placed here.
 func muzzle_transform() -> Transform3D:
 	if _model != null:
 		return _model.get_muzzle_transform()
@@ -197,6 +223,8 @@ func _process(delta: float) -> void:
 	if step <= 0.0:
 		return
 	_step_kick(step)
+	_since_shot += step
+	_apply_camera_kick()
 	var offset: Vector3 = Vector3.ZERO
 	var turn: Vector3 = Vector3.ZERO
 
@@ -234,7 +262,7 @@ func _process(delta: float) -> void:
 
 	# Sprint pose: sprint intent, forward, and really moving fast on the floor.
 	var sprinting: bool = _player.wants_sprint and _player.move_intent.y > 0.0 \
-			and on_floor and speed > SPRINT_MIN_SPEED
+			and on_floor and speed > SPRINT_MIN_SPEED and _since_shot >= SPRINT_FIRE_HOLD
 	_sprint = lerpf(_sprint, 1.0 if sprinting else 0.0, 1.0 - exp(-SPRINT_FOLLOW_RATE * step))
 	offset += SPRINT_OFFSET * _sprint
 	turn += _radians(SPRINT_TURN_DEGREES) * _sprint
@@ -272,6 +300,9 @@ func _on_shot_fired(_from: Vector3, _to: Vector3, _hit: Object) -> void:
 	if _model != null:
 		_model.play_fire(_weapon.in_magazine <= 0)
 	_kick(RECOIL_BACK, deg_to_rad(RECOIL_PITCH_DEGREES), true)
+	_cam_pitch += deg_to_rad(CAMERA_KICK_PITCH_DEGREES)
+	_cam_yaw += deg_to_rad(_rng.randf_range(-CAMERA_KICK_YAW_DEGREES, CAMERA_KICK_YAW_DEGREES))
+	_since_shot = 0.0
 	_flash.global_transform = muzzle_transform()
 	_flash.flash()
 	_eject_shell()
@@ -319,6 +350,10 @@ func _step_kick(delta: float) -> void:
 		_kick_pitch += _kick_pitch_speed * h
 		_kick_roll_speed += (-SPRING_STIFFNESS * _kick_roll - SPRING_DAMPING * _kick_roll_speed) * h
 		_kick_roll += _kick_roll_speed * h
+		_cam_pitch_speed += (-SPRING_STIFFNESS * _cam_pitch - SPRING_DAMPING * _cam_pitch_speed) * h
+		_cam_pitch += _cam_pitch_speed * h
+		_cam_yaw_speed += (-SPRING_STIFFNESS * _cam_yaw - SPRING_DAMPING * _cam_yaw_speed) * h
+		_cam_yaw += _cam_yaw_speed * h
 
 
 ## Throws one shell from the ejection port: to the gun's right and up, plus
@@ -344,6 +379,14 @@ func _eject_shell() -> void:
 	var spin := Vector3(_rng.randf_range(-1.0, 1.0), _rng.randf_range(-1.0, 1.0), _rng.randf_range(-1.0, 1.0)) * SHELL_SPIN
 	shell.launch(port, port.basis * local_velocity + _player.velocity, spin, _player.global_position.y)
 	_shells.append(shell)
+
+
+## Sets the camera's kick (its own rotation under the head; the head, and so
+## the Weapon and the aim, are not touched). This holder is the camera's child.
+func _apply_camera_kick() -> void:
+	var camera := get_parent() as Camera3D
+	if camera != null:
+		camera.rotation = Vector3(_cam_pitch, _cam_yaw, 0.0)
 
 
 ## Degrees (x, y, z) to radians.

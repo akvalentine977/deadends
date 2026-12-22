@@ -17,7 +17,7 @@ extends Node3D
 const HIT_MASK: int = 0b1101
 
 ## Emitted for every pellet: where it started, where it ended, and what it hit
-## (null for a miss). Used for tracers and tests.
+## (null for a miss). Used for the shot's network message and tests.
 signal shot_fired(from: Vector3, to: Vector3, hit: Object)
 ## Emitted when the magazine or reserve count changes.
 signal ammo_changed(in_magazine: int, in_reserve: int)

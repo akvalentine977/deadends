@@ -13,8 +13,8 @@ extends CharacterBody3D
 ## only glides toward the last position received. A client sends to the host,
 ## which passes it on to the others.
 ## Side effects: moves its own body, captures the mouse pointer while playing,
-## adds short-lived tracer meshes to the scene when anyone shoots, and sends
-## the network messages above. On its owner's machine, with a window, it adds
+## sends the network messages above (no tracer lines: the operator wants only
+## the muzzle flash). On its owner's machine, with a window, it adds
 ## the gun (a GunView holding PISTOL_MODEL_PATH, or the rifle with
 ## `--gun-model=rifle`) to the camera, with its muzzle flash and shell (nothing
 ## headless). On the other machines a shot shows only a brief light at the
@@ -290,10 +290,9 @@ func _respawn_here(at: Vector3) -> void:
 			Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 
 
-# --- Network: shots, so others see a tracer -------------------------------
+# --- Network: shots, so others see the flash ------------------------------
 
-func _on_shot_fired(from: Vector3, to: Vector3, _hit: Object) -> void:
-	_draw_tracer(from, to)
+func _on_shot_fired(_from: Vector3, to: Vector3, _hit: Object) -> void:
 	if not is_local():
 		return
 	if multiplayer.is_server():
@@ -306,7 +305,6 @@ func _on_shot_fired(from: Vector3, to: Vector3, _hit: Object) -> void:
 func _submit_shot(to: Vector3) -> void:
 	if not multiplayer.is_server() or multiplayer.get_remote_sender_id() != peer_id:
 		return
-	_draw_tracer(weapon.global_position, to)
 	_flash_remote()
 	Net.send_ready(self, &"_receive_shot", [to], [peer_id])
 
@@ -314,7 +312,6 @@ func _submit_shot(to: Vector3) -> void:
 @rpc("authority", "call_remote", "unreliable")
 func _receive_shot(to: Vector3) -> void:
 	if not is_local():
-		_draw_tracer(weapon.global_position, to)
 		_flash_remote()
 
 
@@ -395,29 +392,3 @@ func _flash_remote() -> void:
 		_remote_flash.position = REMOTE_FLASH_AT
 		weapon.add_child(_remote_flash)
 	_remote_flash.flash()
-
-
-## Draws a thin bright streak along a shot for a moment. Skipped headless.
-func _draw_tracer(from: Vector3, to: Vector3) -> void:
-	if _is_headless() or not is_inside_tree():
-		return
-	var start: Vector3 = from + (-head.global_transform.basis.y * 0.15) + (head.global_transform.basis.x * 0.2)
-	if _gun_view != null and is_local():
-		# The owner's tracer leaves the gun's muzzle.
-		start = _gun_view.muzzle_transform().origin
-	var length: float = start.distance_to(to)
-	if length < 0.5:
-		return
-	var box := BoxMesh.new()
-	box.size = Vector3(0.015, 0.015, length)
-	var material := StandardMaterial3D.new()
-	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	material.albedo_color = Color(1.0, 0.9, 0.5)
-	box.material = material
-	var tracer := MeshInstance3D.new()
-	tracer.mesh = box
-	tracer.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	get_tree().current_scene.add_child(tracer)
-	var up: Vector3 = Vector3.UP if absf((to - start).normalized().y) < 0.99 else Vector3.RIGHT
-	tracer.look_at_from_position((start + to) * 0.5, to, up)
-	get_tree().create_timer(0.05, false).timeout.connect(tracer.queue_free)

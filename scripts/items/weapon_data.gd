@@ -28,6 +28,14 @@ extends Resource
 ## Half-angle of the random cone each pellet is fired into, in degrees.
 @export var spread_degrees: float = 0.0
 
+## --- Aiming through a scope ---------------------------------------------------
+
+## How many times closer things look while the player aims (the aim intent,
+## the right mouse button): 4.0 is a 4x scope. 1.0: this gun has no scope and
+## aiming does nothing. It changes what the owner sees and how fast the view
+## turns, never where a shot goes.
+@export var scope_zoom: float = 1.0
+
 ## --- Reloading one round at a time (a pump shotgun's tube) -------------------
 
 ## True: a reload loads ONE round per `reload_time` until the magazine is full

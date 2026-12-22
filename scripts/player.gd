@@ -30,10 +30,20 @@ extends CharacterBody3D
 ## Its data is given to the Weapon node when this node enters the tree, on
 ## every machine, so the host judges a client's hits by the data the client
 ## shoots with.
+## Aiming: while the aim intent is held and the gun has a scope
+## (WeaponData.scope_zoom above 1), is_scoped() is true and scope_changed
+## says so. On its owner's machine the view narrows by that zoom (the
+## camera's field of view, eased over SCOPE_TIME), the view turns slower by
+## the same factor, and the held gun is hidden; the HUD draws the scope
+## (scripts/hud.gd). It is the owner's view only: nothing is sent, no shot
+## depends on it, and no other machine shows it. In VR the zoom would have
+## to be a picture inside the scope's lens instead of the whole view.
 ## Scope: one weapon, no crouch, no inventory yet.
 
 ## Emitted once when health reaches zero.
 signal died
+## Emitted when this player starts or stops looking through its gun's scope.
+signal scope_changed(scoped: bool)
 
 ## The pistol the owner sees: replace this scene to change the model. Grip at
 ## the scene's origin, barrel along -Z.
@@ -97,7 +107,11 @@ var wants_fire: bool = false
 var wants_reload: bool = false
 ## True while the use key is held (the level acts on a fresh press: a door).
 var wants_use: bool = false
+## True while the aim button is held: looks through the gun's scope, if it has one.
+var wants_aim: bool = false
 
+## Seconds the view takes to zoom in or out when the scope goes up or down.
+const SCOPE_TIME: float = 0.12
 ## A weapon reserve that never runs out (see WeaponData.starting_reserve).
 const ENDLESS: int = -1
 ## The name over a remote copy's head: how high above its feet, and its size.
@@ -112,6 +126,12 @@ const REMOTE_FLASH_AT: Vector3 = Vector3(0.2, -0.15, -0.5)
 const FIRE_BUFFER: float = 0.15
 
 var _trigger_was_down: bool = false
+## Whether is_scoped() was true last physics step, for scope_changed.
+var _was_scoped: bool = false
+## The camera's field of view with no scope, in degrees, and how far the view
+## is zoomed now (1.0: not at all), eased toward the gun's scope_zoom.
+var _base_fov: float = 75.0
+var _zoom_now: float = 1.0
 var _fire_buffer: float = 0.0
 var _gravity: float = ProjectSettings.get_setting("physics/3d/default_gravity")
 var _send_countdown: int = 0
@@ -147,6 +167,7 @@ func _ready() -> void:
 	health.revived.connect(_on_health_revived)
 	_net_position = position
 	_net_yaw = rotation.y
+	_base_fov = camera.fov
 	if is_own():
 		camera.make_current()
 		if reads_input and not _is_headless():
@@ -177,6 +198,30 @@ func is_own() -> bool:
 ## The name of the place this player holds, or "" when it has none.
 func display_name() -> String:
 	return Net.slot_name(slot)
+
+
+## True while this player looks through its gun's scope: alive, the aim
+## intent held, a gun with a scope, and not in the middle of a reload.
+func is_scoped() -> bool:
+	return wants_aim and is_alive() and weapon.data != null and weapon.data.scope_zoom > 1.0 and not weapon.is_reloading
+
+
+## How many times closer things look right now: the gun's scope_zoom while
+## scoped, else 1.0.
+func scope_zoom() -> float:
+	return weapon.data.scope_zoom if is_scoped() else 1.0
+
+
+## What a turn of the view is multiplied by: slower through a scope, by its
+## zoom, so the picture moves across the screen as fast as without one.
+func look_scale() -> float:
+	return 1.0 / scope_zoom()
+
+
+## The field of view, in degrees, that makes things look `zoom` times closer
+## than they do at `base_fov`.
+static func zoomed_fov(base_fov: float, zoom: float) -> float:
+	return rad_to_deg(2.0 * atan(tan(deg_to_rad(base_fov) / 2.0) / maxf(zoom, 1.0)))
 
 
 ## True for a player no person owns: the host moves it (scripts/bot_brain.gd).
@@ -216,7 +261,8 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 	if event is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
 		var motion := event as InputEventMouseMotion
-		look_by(-motion.relative.x * mouse_sensitivity, -motion.relative.y * mouse_sensitivity)
+		var turn: float = mouse_sensitivity * look_scale()
+		look_by(-motion.relative.x * turn, -motion.relative.y * turn)
 	elif event.is_action_pressed("release_mouse"):
 		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	elif event.is_action_pressed("fire") and Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
@@ -234,6 +280,7 @@ func _physics_process(delta: float) -> void:
 			_read_input()
 		_move(delta)
 		_use_weapon()
+	_update_scope(delta)
 	_send_countdown -= 1
 	if _send_countdown <= 0:
 		_send_countdown = SEND_EVERY
@@ -249,7 +296,28 @@ func _read_input() -> void:
 	wants_sprint = Input.is_action_pressed("sprint")
 	wants_reload = Input.is_action_pressed("reload")
 	wants_use = Input.is_action_pressed("use")
+	wants_aim = Input.is_action_pressed("aim") and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED
 	wants_fire = Input.is_action_pressed("fire") and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED
+
+
+## Says when the scope goes up or down, and on the owner's machine eases the
+## view toward the zoom and hides the held gun while scoped.
+func _update_scope(delta: float) -> void:
+	var scoped: bool = is_scoped()
+	if scoped != _was_scoped:
+		_was_scoped = scoped
+		scope_changed.emit(scoped)
+		if _gun_view != null:
+			_gun_view.visible = not scoped
+	if not is_own():
+		return
+	var wanted: float = scope_zoom()
+	if is_equal_approx(_zoom_now, wanted):
+		return
+	# The whole way in SCOPE_TIME, whatever the gun's zoom.
+	var full: float = maxf(weapon.data.scope_zoom if weapon.data != null else 1.0, 1.0) - 1.0
+	_zoom_now = move_toward(_zoom_now, wanted, maxf(full, absf(wanted - _zoom_now)) * delta / SCOPE_TIME)
+	camera.fov = zoomed_fov(_base_fov, _zoom_now)
 
 
 func _move(delta: float) -> void:

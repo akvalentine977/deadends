@@ -14,5 +14,6 @@ reload_time = 2.6
 max_range = 300.0
 pellets = 1
 spread_degrees = 0.0
+scope_zoom = 4.0
 recoil_scale = 2.5
 model_path = "res://scenes/models/rifle_model.tscn"

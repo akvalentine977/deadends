@@ -29,10 +29,19 @@ var message_label: Label
 ## Bottom-middle of the screen: what the use key would do here ("E  close
 ## the door"); empty when nothing is in reach.
 var prompt_label: Label
+## The scope picture (a stand-in drawn in code): black all round a clear
+## circle with a fine cross. Hidden unless set_scope(true).
+var scope_overlay: Control
 
 ## Font size of every line on the HUD, and of the large centred message.
 const FONT_SIZE: int = 28
 const MESSAGE_FONT_SIZE: int = 48
+## The scope picture: the clear circle's width as a share of the screen's
+## height, the cross's line width in pixels, and how many straight pieces the
+## circle's edge is drawn with.
+const SCOPE_CIRCLE_SHARE: float = 0.9
+const SCOPE_LINE_WIDTH: float = 1.5
+const SCOPE_SEGMENTS: int = 64
 
 var _reloading: bool = false
 var _last_magazine: int = 0
@@ -40,6 +49,15 @@ var _last_reserve: int = 0
 
 
 func _ready() -> void:
+	# First, so that every line of words is drawn over it.
+	scope_overlay = Control.new()
+	scope_overlay.name = "ScopeOverlay"
+	scope_overlay.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	scope_overlay.visible = false
+	add_child(scope_overlay)
+	scope_overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	scope_overlay.draw.connect(_draw_scope)
+	scope_overlay.resized.connect(scope_overlay.queue_redraw)
 	crosshair = _make_label("+", Control.PRESET_CENTER, FONT_SIZE)
 	health_label = _make_label("Health 0 / 0", Control.PRESET_BOTTOM_LEFT, FONT_SIZE)
 	ammo_label = _make_label("0 / 0", Control.PRESET_BOTTOM_RIGHT, FONT_SIZE)
@@ -125,6 +143,32 @@ func show_message(text: String) -> void:
 ## Hides the large centred label.
 func hide_message() -> void:
 	message_label.visible = false
+
+
+## Shows or hides the scope picture; the usual crosshair is hidden under it.
+func set_scope(scoped: bool) -> void:
+	scope_overlay.visible = scoped
+	crosshair.visible = not scoped
+	scope_overlay.queue_redraw()
+
+
+## Draws the scope: black everywhere but a circle in the middle, and a cross.
+func _draw_scope() -> void:
+	var size: Vector2 = scope_overlay.size
+	var middle: Vector2 = size / 2.0
+	var radius: float = size.y * SCOPE_CIRCLE_SHARE / 2.0
+	# The black surround as a ring of four-cornered pieces between the
+	# circle and a square that covers the screen's corners.
+	var far: float = size.length()
+	for index: int in SCOPE_SEGMENTS:
+		var a: float = TAU * float(index) / float(SCOPE_SEGMENTS)
+		var b: float = TAU * float(index + 1) / float(SCOPE_SEGMENTS)
+		var from_a := Vector2(cos(a), sin(a))
+		var from_b := Vector2(cos(b), sin(b))
+		scope_overlay.draw_colored_polygon(PackedVector2Array([
+			middle + from_a * radius, middle + from_b * radius, middle + from_b * far, middle + from_a * far]), Color.BLACK)
+	scope_overlay.draw_line(middle - Vector2(radius, 0.0), middle + Vector2(radius, 0.0), Color.BLACK, SCOPE_LINE_WIDTH)
+	scope_overlay.draw_line(middle - Vector2(0.0, radius), middle + Vector2(0.0, radius), Color.BLACK, SCOPE_LINE_WIDTH)
 
 
 ## Shows what the use key would do here, or nothing for "".

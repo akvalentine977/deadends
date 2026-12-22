@@ -25,6 +25,7 @@ const KEY_ACTIONS: Dictionary = {
 ## Action name -> list of mouse buttons that trigger it.
 const MOUSE_ACTIONS: Dictionary = {
 	"fire": [MOUSE_BUTTON_LEFT],
+	"aim": [MOUSE_BUTTON_RIGHT],
 }
 
 

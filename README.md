@@ -160,6 +160,16 @@ on both machines:
 
     godot --headless --path . -- --host --port=24671 --driver=res://tests/net/section_driver.gd
 
+A seventh (about 12 s) is about joining a run late. The host plays a
+two-section run and starts three clients one after the other, each a new
+process: one joins while the "section complete" message shows and must follow
+the host to section 2; one joins in section 2 after a barricade was hurt and
+another destroyed, and must have that map and those barricades from the
+moment its own player exists; one joins after the run is over, must be told
+so, and must follow the host into a new run:
+
+    godot --headless --path . -- --host --port=24681 --driver=res://tests/net/section_late_driver.gd
+
 A picture of the running game, for checking layout without playing. Leave out
 `--solo` for a picture of the menu; add `--screenshot-overview` to look
 straight down on the whole map, north at the top:

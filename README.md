@@ -138,7 +138,7 @@ The shotgun works its pump after every shot, throws the shell with the pump, and
 reloads ONE shell at a time (R, or a pull on an empty gun): firing with a round
 in the tube cancels the reload at once; a reload from empty chambers (a pump)
 after the first shell, and nothing fires in that moment. Its numbers are
-proposals (8 pellets of 15, 4.5 degrees, 0.9 s per shot, 6 in the tube, 30 spare).
+proposals (8 pellets of 13, 4.5 degrees, 0.9 s per shot, 6 in the tube, 36 spare, 30 m range).
 
 The gun in the owner's view has code-driven feel (looks only, never sent to
 other players): recoil, sway with the head turn, walk bob, a sprint pose, a

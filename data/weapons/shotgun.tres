@@ -5,13 +5,13 @@
 [resource]
 script = ExtResource("1")
 display_name = "Shotgun"
-damage = 15.0
+damage = 13.0
 fire_interval = 0.9
 automatic = false
 magazine_size = 6
-starting_reserve = 30
+starting_reserve = 36
 reload_time = 0.5
-max_range = 40.0
+max_range = 30.0
 pellets = 8
 spread_degrees = 4.5
 reload_one_at_a_time = true

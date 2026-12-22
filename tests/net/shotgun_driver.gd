@@ -13,8 +13,8 @@ extends NetDriver
 ##      the welcome), and the host's copy of the client's player too.
 ##   2. The host puts a zombie (with 5000 hit points, standing still) in front of
 ##      the client. The client fires once with no spread: its 8 pellets all hit
-##      and the host accepts all 8, each taking the shotgun's 15 (120 in all).
-##      A second shot after the fire interval takes 120 more.
+##      and the host accepts all 8, each taking the shotgun's 13 (104 in all).
+##      A second shot after the fire interval takes 104 more.
 ##   3. A cheating client, after the bucket has refilled: a generic Health
 ##      request naming 900 damage, then 10 shots' worth of hits (80 requests) in
 ##      one frame. The host must refuse the first and let through only the
@@ -32,7 +32,7 @@ const OVERALL_LIMIT: float = 60.0
 ## The shotgun's numbers, written here on purpose (not read from the file the
 ## code under test reads).
 const PELLETS: int = 8
-const PELLET_DAMAGE: float = 15.0
+const PELLET_DAMAGE: float = 13.0
 const FIRE_INTERVAL: float = 0.9
 ## The host's burst allowance for this gun: one shot's pellets plus one more shot's.
 const BURST_HITS: int = 16
@@ -203,8 +203,8 @@ func _run_host() -> void:
 	await wait_seconds(0.6)
 	var landed: int = amounts.size() - hits_before
 	check(landed >= PELLETS and landed <= BURST_HITS and is_equal_approx(before - health.health, landed * PELLET_DAMAGE),
-		"900 damage in one request and 80 hits (10 shots) in one frame landed only %d hits of 15 (health %.0f -> %.0f): at least one shot's %d, at most %d" \
-			% [landed, before, health.health, PELLETS, BURST_HITS])
+		"900 damage in one request and 80 hits (10 shots) in one frame landed only %d hits of %.0f (health %.0f -> %.0f): at least one shot's %d, at most %d" \
+			% [landed, PELLET_DAMAGE, before, health.health, PELLETS, BURST_HITS])
 
 	# The rate refills: an honest shot after a pause lands in full.
 	await wait_seconds(2.5)
@@ -246,7 +246,7 @@ func _run_client() -> void:
 	var spawner: ZombieSpawner = main.spawner
 	check(Net.mode == Net.Mode.CLIENT and not Net.is_host(), "this machine is a client")
 	check(Net.weapon_kind == Net.WeaponKind.SHOTGUN, "the host's welcome said shotgun, though this machine was started without a weapon argument")
-	check(me.weapon.data.display_name == "Shotgun" and me.weapon.in_magazine == 6 and me.weapon.in_reserve == 30,
+	check(me.weapon.data.display_name == "Shotgun" and me.weapon.in_magazine == 6 and me.weapon.in_reserve == 36,
 		"the client's player has the shotgun and a full tube: %s %d/%d" % [me.weapon.data.display_name, me.weapon.in_magazine, me.weapon.in_reserve])
 	report.rpc_id(1, "data", {"kind": int(Net.weapon_kind), "name": me.weapon.data.display_name,
 			"pellets": me.weapon.data.pellets, "magazine": me.weapon.in_magazine})

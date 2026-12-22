@@ -86,10 +86,10 @@ func _test_data() -> void:
 			and pistol.starting_reserve == 96 and pistol.reload_time == 1.3 and pistol.pellets == 1,
 		"and its old numbers are as they were")
 	var shotgun: WeaponData = load(SHOTGUN_DATA) as WeaponData
-	check(shotgun != null and shotgun.pellets == 8 and shotgun.damage == 15.0 and shotgun.spread_degrees == 4.5 \
+	check(shotgun != null and shotgun.pellets == 8 and shotgun.damage == 13.0 and shotgun.spread_degrees == 4.5 \
 			and shotgun.fire_interval == 0.9 and not shotgun.automatic and shotgun.magazine_size == 6 \
-			and shotgun.starting_reserve == 30 and shotgun.max_range == 40.0,
-		"the shotgun: 8 pellets of 15, 4.5 degrees, 0.9 s, semi-automatic, 6 in the tube, 30 spare, 40 m")
+			and shotgun.starting_reserve == 36 and shotgun.max_range == 30.0,
+		"the shotgun: 8 pellets of 13, 4.5 degrees, 0.9 s, semi-automatic, 6 in the tube, 36 spare, 30 m")
 	check(shotgun.reload_one_at_a_time and shotgun.reload_time == 0.5 and shotgun.chamber_time == 0.45 \
 			and shotgun.pump_action and shotgun.recoil_scale == 2.0 and shotgun.flash_scale == 1.6 and shotgun.casing == 1,
 		"and it loads one round per 0.5 s, chambers in 0.45 s, pumps, kicks twice and flashes 1.6 times as much")
@@ -128,11 +128,11 @@ func _test_loop() -> void:
 	await physics_frames(_frames(0.4))
 	check(weapon.in_magazine == 2 and log.loaded == 0, "no round is in before reload_time has passed")
 	await physics_frames(_frames(0.2))
-	check(weapon.in_magazine == 3 and weapon.in_reserve == 29 and log.loaded == 1,
+	check(weapon.in_magazine == 3 and weapon.in_reserve == weapon.data.starting_reserve - 1 and log.loaded == 1,
 		"after about 0.6 s one round is in: %d in the tube, %d spare, %d loaded" % [weapon.in_magazine, weapon.in_reserve, log.loaded])
-	check(ammo.size() > 0 and ammo[ammo.size() - 1] == Vector2i(3, 29), "ammo_changed announced it, %s" % [ammo])
+	check(ammo.size() > 0 and ammo[ammo.size() - 1] == Vector2i(3, weapon.data.starting_reserve - 1), "ammo_changed announced it, %s" % [ammo])
 	await physics_frames(_frames(1.7))
-	check(weapon.in_magazine == 6 and weapon.in_reserve == 26 and not weapon.is_reloading,
+	check(weapon.in_magazine == 6 and weapon.in_reserve == weapon.data.starting_reserve - 4 and not weapon.is_reloading,
 		"after four rounds the tube is full and the reload is over: %d, %d spare" % [weapon.in_magazine, weapon.in_reserve])
 	check(log.started == 1 and log.finished == 1 and log.loaded == 4 and log.loading == 4 and log.chambering == 0,
 		"one start, one finish, 4 rounds loaded and 4 loadings, no chamber step (started %d finished %d loaded %d loading %d chambering %d)" \
@@ -333,7 +333,7 @@ func _test_session_setting() -> void:
 	Net.start_solo()
 	check(Net.weapon_kind == Net.WeaponKind.SHOTGUN and Net.weapon_data().pellets == 8, "a solo game takes the chosen weapon")
 	var player: Player = add_player(Vector3(0.0, 0.2, 0.0))
-	check(player.weapon.data.display_name == "Shotgun" and player.weapon.in_magazine == 6 and player.weapon.in_reserve == 30,
+	check(player.weapon.data.display_name == "Shotgun" and player.weapon.in_magazine == 6 and player.weapon.in_reserve == 36,
 		"the Player's Weapon gets the shotgun's data and starts with a full tube: %s %d/%d" % [player.weapon.data.display_name, player.weapon.in_magazine, player.weapon.in_reserve])
 	var other: Player = add_player(Vector3(2.0, 0.2, 0.0))
 	other.name = "P2"

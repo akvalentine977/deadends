@@ -18,6 +18,20 @@ extends Node3D
 ## and the loading of ONE shell (a shell comes in from off-screen along the
 ## support hand's path to the loading port, is pushed up and in, and vanishes).
 ## Game code never names a node.
+## The imported bolt-action sniper rifle is cut into Frame, Bolt (the bolt
+## handle plus a plain steel bolt body hidden inside the action at rest; its origin
+## is on the bore axis, level with the handle, so turning it about the bore lifts
+## the handle and sliding it toward the stock opens the action), Round (one .308
+## cartridge, hidden at rest, 65 mm long, its origin at the case head, the bullet
+## toward the muzzle) and the markers Muzzle, Ejection (right side of the action)
+## and LoadingPort (top of the action ahead of the bolt). It animates the bolt
+## cycle (handle up, bolt back, the spent case announced by shell_ejected at full
+## back, bolt forward, handle down: play_bolt_cycle) and the reload through the
+## open action: play_bolt_open at the reload's start (the bolt STAYS open),
+## play_shell_insert per round (the Round is brought in from off-screen and pressed
+## DOWN into the port from above, see `shell_approach`, and vanishes), and
+## play_bolt_close at the end. The Round is the "shell" of the loading code: the
+## model has a Shell (shotgun) or a Round (sniper), the same calls load either.
 ## The imported assault rifle is cut into Frame and Magazine (the curved box
 ## magazine below the magwell, its origin at the top of the cut and its local -Y
 ## the way it leaves the magwell) and the markers Muzzle and Ejection; it has no
@@ -29,9 +43,9 @@ extends Node3D
 ## have, so a wrapper with no parts can carry this script too.
 ## It knows nothing of the player, the camera or input: it is driven by calls
 ## (a GunView today, a VR hand later), so it works held by anything.
-## Side effects: moves the Slide, Magazine, Pump and Shell nodes with tweens (the
-## Magazine is also hidden for a moment during a reload; the Shell is shown only
-## while it is being loaded); adds one marker, HandTarget, as its own child;
+## Side effects: moves the Slide, Magazine, Pump, Bolt and Shell (Round) nodes with
+## tweens (the Magazine is also hidden for a moment during a reload; the Shell is
+## shown only while it is being loaded); adds one marker, HandTarget, as its own child;
 ## reparents the Ejection marker under the Slide at start so the port moves with
 ## it (the shotgun's and the rifle's ports stay on the receiver). Emits
 ## magazine_dropped, magazine_seated, shell_ejected and bolt_released. No files,
@@ -40,10 +54,12 @@ extends Node3D
 ## the dropped magazine that falls to the floor is scripts/dropped_magazine.gd,
 ## made by whoever listens to magazine_dropped (the GunView, a VR hand later).
 ## Guarantee: whenever an animation ends or is interrupted by another call or
-## by reset(), Slide, Magazine and Pump are exactly at the transforms they had in
-## _ready(), the Magazine is visible and the Shell is hidden; the one exception
-## is a slide held back after the last round, which is released by the end of the
-## next reload (or by reset()).
+## by reset(), Slide, Magazine, Pump and Bolt are exactly at the transforms they
+## had in _ready(), the Magazine is visible and the Shell (Round) is hidden; the
+## exceptions are a slide held back after the last round, which is released by the
+## end of the next reload (or by reset()), and a bolt held open for a reload, which
+## play_bolt_close (or reset()) ends. A bolt cycle that takes over from a bolt
+## still closing (a shot that cancelled a reload) closes it first.
 ##
 ## FOR THE FUTURE ARM: get_hand_target() is the Node3D to attach the support
 ## hand to. On the pistol it sits on the base of the magazine (the middle of its
@@ -54,7 +70,7 @@ extends Node3D
 ## the rifle it sits on the base of its magazine, the same way. On
 ## the shotgun HandTarget sits on the middle of the shell being loaded and
 ## follows it (the shell's own axes, +Z toward its nose), and is_shell_in_hand()
-## says when. (The pump's own hand grip is not a target yet: the fore-end moves
+## says when; the sniper's does the same with its Round. (The pump's own hand grip is not a target yet: the fore-end moves
 ## with get_pump_offset().)
 
 ## Node names in the imported model. The only place they appear.
@@ -65,6 +81,8 @@ const NODE_EJECTION: StringName = &"Ejection"
 const NODE_PUMP: StringName = &"Pump"
 const NODE_SHELL: StringName = &"Shell"
 const NODE_LOADING_PORT: StringName = &"LoadingPort"
+const NODE_BOLT: StringName = &"Bolt"
+const NODE_ROUND: StringName = &"Round"
 ## The name of the marker this script adds for the support hand.
 const NODE_HAND_TARGET: StringName = &"HandTarget"
 
@@ -82,6 +100,25 @@ const PUMP_TRAVEL: Vector3 = Vector3(0.0, 0.0, -0.08)
 const PUMP_BACK_FRACTION: float = 0.4
 ## A pump is never animated shorter than this many seconds.
 const MIN_PUMP_SECONDS: float = 0.1
+## The bolt, in its parent's space (the model's own units, the sniper being 1.0
+## long): it turns about the parent's Z (the bore, +Z toward the stock: a positive
+## turn lifts a handle on the right) by BOLT_LIFT_DEGREES, and slides by BOLT_TRAVEL
+## toward the stock (0.09 is about 10 cm of the 1.1 m rifle).
+const BOLT_LIFT_DEGREES: float = 60.0
+const BOLT_TRAVEL: Vector3 = Vector3(0.0, 0.0, 0.09)
+## The bolt's opening is one number, u, from 0 (closed) to 1 (open): the handle
+## lifts over the first BOLT_TURN_SHARE of it, the slide takes the rest. Closing
+## runs it backwards: the slide first, then the handle turns down.
+const BOLT_TURN_SHARE: float = 0.4
+## A bolt cycle as shares of its duration: opening (up, back), then a pause at full
+## back where the case leaves, then closing (forward, down).
+const BOLT_OPEN_FRACTION: float = 0.40
+const BOLT_HOLD_FRACTION: float = 0.10
+## A bolt cycle is never animated shorter than this many seconds.
+const MIN_BOLT_SECONDS: float = 0.2
+## Closing a bolt that was held open for a reload when no time is given by the
+## caller: seconds for the whole way (less from part way).
+const BOLT_CLOSE_SECONDS: float = 0.15
 ## Loading one shell, as fractions of the time given to it (the time until the
 ## round counts as loaded):
 ##   0 .. SHELL_CARRY_END      the shell comes in from off-screen on a curve to
@@ -98,7 +135,8 @@ const SHELL_FETCH_START: Vector3 = Vector3(0.35, -0.40, 0.10)
 ## How far below the port (metres, along the gun's -Y) the shell is lined up
 ## before it is pushed in.
 const SHELL_LINEUP_DISTANCE: float = 0.06
-## The curve's middle control point is this far below the lined-up spot.
+## The curve's middle control point is this far (metres, along `shell_approach`)
+## beyond the lined-up spot.
 const SHELL_CARRY_CONTROL_BELOW: float = 0.10
 ## How much the shell is turned about the gun's up axis (degrees) when it comes
 ## into view; it is lined up with the gun by the end of the curve.
@@ -174,11 +212,25 @@ signal bolt_released
 @export var magazine_drop: float = MAGAZINE_DROP
 @export var fetch_start: Vector3 = FETCH_START
 @export var lineup_distance: float = LINEUP_DISTANCE
+## The loaded shell's (or round's) travel: where it comes from relative to the
+## port, in the gun's own space (metres; the default is the shotgun's), and the
+## direction from the port it is brought from, in the gun's space: DOWN for a
+## shotgun (pushed up into its underside), UP for the sniper (pressed down into
+## the top of the action).
+@export var shell_fetch_start: Vector3 = SHELL_FETCH_START
+@export var shell_approach: Vector3 = Vector3.DOWN
 
 var _slide: Node3D = null
 var _magazine: Node3D = null
 var _pump: Node3D = null
 var _shell: Node3D = null
+var _bolt: Node3D = null
+var _bolt_rest: Transform3D = Transform3D.IDENTITY
+var _bolt_tween: Tween = null
+## How open the bolt is, 0 (closed) to 1 (open), and whether it is being held
+## open for a reload (play_bolt_open until play_bolt_close or reset()).
+var _bolt_u: float = 0.0
+var _bolt_held_open: bool = false
 var _loading_port: Node3D = null
 var _muzzle: Node3D = null
 var _ejection: Node3D = null
@@ -215,6 +267,11 @@ func _ready() -> void:
 	_ejection = find_child(NODE_EJECTION, true, false) as Node3D
 	_pump = find_child(NODE_PUMP, true, false) as Node3D
 	_shell = find_child(NODE_SHELL, true, false) as Node3D
+	if _shell == null:
+		_shell = find_child(NODE_ROUND, true, false) as Node3D
+	_bolt = find_child(NODE_BOLT, true, false) as Node3D
+	if _bolt != null:
+		_bolt_rest = _bolt.transform
 	_loading_port = find_child(NODE_LOADING_PORT, true, false) as Node3D
 	if _pump != null:
 		_pump_rest = _pump.transform
@@ -239,9 +296,9 @@ func _ready() -> void:
 		_update_hand_target()
 
 
-## True when the model has a slide, a magazine, a pump or a shell to animate.
+## True when the model has a slide, a magazine, a pump, a bolt or a shell to animate.
 func has_parts() -> bool:
-	return _slide != null or _magazine != null or _pump != null or _shell != null
+	return _slide != null or _magazine != null or _pump != null or _shell != null or _bolt != null
 
 
 ## True while the slide is held back (the last round was fired, no reload ended yet).
@@ -275,6 +332,18 @@ func get_pump_offset() -> float:
 	if _pump == null:
 		return 0.0
 	return clampf((_pump.transform.origin - _pump_rest.origin).dot(PUMP_TRAVEL) / PUMP_TRAVEL.length_squared(), 0.0, 1.0)
+
+
+## How open the bolt is right now: 0 closed, 1 fully open (handle up, bolt back);
+## 0 without a bolt.
+func get_bolt_open_amount() -> float:
+	return _bolt_u
+
+
+## True while the bolt is held open for a reload (play_bolt_open was called and
+## play_bolt_close or reset() has not been).
+func is_bolt_open() -> bool:
+	return _bolt_held_open
 
 
 ## The kick of one shot: the slide goes back and returns, in about 0.08 s. With
@@ -370,6 +439,76 @@ func play_pump(duration: float, delay: float = 0.0, eject: bool = true) -> bool:
 	return true
 
 
+## One bolt cycle, stretched over `duration` seconds after `delay` seconds (the
+## shot's own kick goes first): the handle turns up, the bolt slides back by
+## BOLT_TRAVEL, at full back the spent case is thrown (shell_ejected; not with
+## `eject` false), the bolt slides forward and the handle turns down. Ends with
+## the bolt at rest. If the bolt is not closed when this is called (a reload that a
+## shot cancelled) it is first closed quickly, within `delay`. Interrupts any other
+## animation. False without a bolt.
+func play_bolt_cycle(duration: float, delay: float = 0.0, eject: bool = true) -> bool:
+	if _bolt == null:
+		return false
+	var from_u: float = _bolt_u
+	_reset_parts(true)
+	_kill_bolt_tween()
+	_bolt_held_open = false
+	var total: float = maxf(duration, MIN_BOLT_SECONDS)
+	_bolt_tween = create_tween()
+	var wait: float = delay
+	if from_u > 0.0:
+		var back_time: float = BOLT_CLOSE_SECONDS * from_u
+		_bolt_tween.tween_method(_bolt_to, from_u, 0.0, back_time) \
+			.set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN_OUT)
+		wait = maxf(delay - back_time, 0.0)
+	if wait > 0.0:
+		_bolt_tween.tween_interval(wait)
+	_bolt_tween.tween_method(_bolt_to, 0.0, 1.0, total * BOLT_OPEN_FRACTION) \
+		.set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	if eject:
+		_bolt_tween.tween_callback(shell_ejected.emit)
+	_bolt_tween.tween_interval(total * BOLT_HOLD_FRACTION)
+	_bolt_tween.tween_method(_bolt_to, 1.0, 0.0, total * (1.0 - BOLT_OPEN_FRACTION - BOLT_HOLD_FRACTION)) \
+		.set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN_OUT)
+	_bolt_tween.tween_callback(_bolt_to_rest)
+	return true
+
+
+## Opens the bolt (handle up, bolt back) over `duration` seconds from where it is
+## now, and HOLDS it open (is_bolt_open) until play_bolt_close or reset(): a
+## reload loads through the open action. Does nothing but hold if it is already
+## open. False without a bolt.
+func play_bolt_open(duration: float) -> bool:
+	if _bolt == null:
+		return false
+	_kill_bolt_tween()
+	_bolt_held_open = true
+	if _bolt_u < 1.0:
+		_bolt_tween = create_tween()
+		_bolt_tween.tween_method(_bolt_to, _bolt_u, 1.0, maxf(duration, MIN_BOLT_SECONDS * 0.5) * (1.0 - _bolt_u)) \
+			.set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	return true
+
+
+## Closes the bolt (bolt forward, handle down) to rest, taking `duration` seconds
+## from full open (less from part way). Everything else is put at rest at once (a
+## round still on its way in vanishes). False without a bolt.
+func play_bolt_close(duration: float = BOLT_CLOSE_SECONDS) -> bool:
+	if _bolt == null:
+		return false
+	_reset_parts(true)
+	_kill_bolt_tween()
+	_bolt_held_open = false
+	if _bolt_u <= 0.0:
+		_bolt_to_rest()
+		return true
+	_bolt_tween = create_tween()
+	_bolt_tween.tween_method(_bolt_to, _bolt_u, 0.0, maxf(duration, 0.05) * _bolt_u) \
+		.set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN_OUT)
+	_bolt_tween.tween_callback(_bolt_to_rest)
+	return true
+
+
 ## Loads ONE shell, stretched over `duration` seconds (the time until the round
 ## counts as loaded): the Shell is shown off-screen, low on the support side,
 ## comes in on a curve to just below the loading port, lines up with the gun,
@@ -379,7 +518,8 @@ func play_pump(duration: float, delay: float = 0.0, eject: bool = true) -> bool:
 func play_shell_insert(duration: float) -> bool:
 	if _shell == null or _loading_port == null:
 		return false
-	reset()
+	# Everything else at rest; a bolt that is opening or held open stays as it is.
+	_reset_parts(true)
 	var total: float = maxf(duration, MIN_RELOAD_SECONDS)
 	_shell_tween = create_tween()
 	_shell_tween.tween_callback(_begin_shell_carry)
@@ -393,10 +533,16 @@ func play_shell_insert(duration: float) -> bool:
 
 
 ## Stops every animation and puts the slide and the magazine at their rest
-## transforms (the magazine visible); the slide is released; the pump is at rest
-## and the shell hidden. For the end of a reload, a refill or respawn, and anything that interrupts. Safe to call at
-## any time.
+## transforms (the magazine visible); the slide is released; the pump and the bolt
+## are at rest and the shell hidden. For the end of a reload, a refill or respawn,
+## and anything that interrupts. Safe to call at any time.
 func reset() -> void:
+	_reset_parts(false)
+
+
+## reset(), except that with `keep_bolt` the bolt (its animation and its pose)
+## is left as it is.
+func _reset_parts(keep_bolt: bool) -> void:
 	if _slide_tween != null:
 		_slide_tween.kill()
 		_slide_tween = null
@@ -411,6 +557,10 @@ func reset() -> void:
 		_shell_tween = null
 	_locked = false
 	_in_hand = false
+	if not keep_bolt:
+		_kill_bolt_tween()
+		_bolt_held_open = false
+		_bolt_to_rest()
 	_slide_to_rest()
 	_pump_to_rest()
 	_shell_to_rest()
@@ -537,6 +687,28 @@ func _magazine_base_local() -> Vector3:
 	return Vector3(middle.x, box.position.y, middle.z)
 
 
+## The bolt at u (0 closed .. 1 open): turned about the parent's Z through its own
+## origin (on the bore axis), then slid toward the stock.
+func _bolt_to(u: float) -> void:
+	_bolt_u = u
+	var lift: float = clampf(u / BOLT_TURN_SHARE, 0.0, 1.0)
+	var slide: float = clampf((u - BOLT_TURN_SHARE) / (1.0 - BOLT_TURN_SHARE), 0.0, 1.0)
+	var turned: Basis = Basis(Vector3.BACK, deg_to_rad(BOLT_LIFT_DEGREES) * lift) * _bolt_rest.basis
+	_bolt.transform = Transform3D(turned, _bolt_rest.origin + _bolt_rest.basis * BOLT_TRAVEL * slide)
+
+
+func _bolt_to_rest() -> void:
+	_bolt_u = 0.0
+	if _bolt != null:
+		_bolt.transform = _bolt_rest
+
+
+func _kill_bolt_tween() -> void:
+	if _bolt_tween != null:
+		_bolt_tween.kill()
+		_bolt_tween = null
+
+
 func _slide_to_rest() -> void:
 	if _slide != null:
 		_slide.transform = _slide_rest
@@ -576,23 +748,23 @@ func _setup_shell() -> void:
 
 func _begin_shell_carry() -> void:
 	_shell_in_hand = true
-	_place_shell(SHELL_FETCH_START, deg_to_rad(SHELL_CARRY_YAW_DEGREES))
+	_place_shell(shell_fetch_start, deg_to_rad(SHELL_CARRY_YAW_DEGREES))
 	_shell.visible = true
 
 
 ## Along the curve, `t` from 0 (off-screen) to 1 (lined up below the port).
 func _shell_carry_to(t: float) -> void:
-	var down: Vector3 = Vector3.DOWN
+	var down: Vector3 = shell_approach.normalized()
 	var near: Vector3 = down * SHELL_LINEUP_DISTANCE
 	var control: Vector3 = down * (SHELL_LINEUP_DISTANCE + SHELL_CARRY_CONTROL_BELOW)
-	var offset: Vector3 = SHELL_FETCH_START.lerp(control, t).lerp(control.lerp(near, t), t)
+	var offset: Vector3 = shell_fetch_start.lerp(control, t).lerp(control.lerp(near, t), t)
 	var yaw: float = deg_to_rad(SHELL_CARRY_YAW_DEGREES) * (1.0 - smoothstep(0.4, 1.0, t))
 	_place_shell(offset, yaw)
 
 
 ## Up the port's axis, `s` from 0 (lined up) to 1 (in).
 func _shell_insert_to(s: float) -> void:
-	_place_shell(Vector3.DOWN * SHELL_LINEUP_DISTANCE * (1.0 - s), 0.0)
+	_place_shell(shell_approach.normalized() * SHELL_LINEUP_DISTANCE * (1.0 - s), 0.0)
 
 
 ## Puts the shell with its middle at the port moved by `offset` (this gun's

@@ -20,4 +20,6 @@ pump_action = true
 recoil_scale = 2.0
 flash_scale = 1.6
 casing = 1
+reload_offset = Vector3(-0.12, 0.06, 0.02)
+reload_turn_degrees = Vector3(20, 50, -80)
 model_path = "res://scenes/models/shotgun_model.tscn"

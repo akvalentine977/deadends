@@ -18,8 +18,9 @@ extends Node3D
 ##                the reload time (works for a gun with no moving parts; the
 ##                pose is the weapon data's reload_offset and reload_turn_degrees,
 ##                the rifle turning its magwell toward the player); a
-##                one-round-at-a-time gun (the shotgun) is rolled instead so its
-##                loading port faces the player, for as long as the reload lasts
+##                one-round-at-a-time gun (the shotgun, the sniper) holds that
+##                pose (its own, from the data) for as long as the reload lasts,
+##                so its loading port faces the player
 ##   dry click    a small twitch when the trigger is pulled on an empty gun
 ## and it shows the visuals of a shot: the muzzle flash and the ejected shell.
 ## Everything is driven by the weapon's signals and by the player's intent and
@@ -27,6 +28,14 @@ extends Node3D
 ## the mouse or keyboard, so a VR hand can reuse the same weapon-side code.
 ##   pump gun     after each shot the pump is worked (GunModel.play_pump) and the
 ##                spent shell is thrown when it is full back, not by the shot
+##   bolt gun     the same with the bolt (GunModel.play_bolt_cycle: handle up, back,
+##                the case thrown, forward, down). Its reload (one round at a
+##                time) opens the bolt at the start and holds it open while the
+##                rounds go in through the top; reload_finished closes it, quickly
+##                (also when a shot cancelled the reload: the shot's own cycle then
+##                takes over). The chamber step after an empty start closes the
+##                bolt (that chambers the first round); the next round's loading
+##                opens it again.
 ##   reload parts the old magazine falls to the floor (a DroppedMagazine, a
 ##                world object that stays until the end of the map section) and
 ##                the whole gun jolts up when the new one seats
@@ -86,6 +95,15 @@ const PUMP_START_DELAY: float = 0.2
 const PUMP_MAX_SECONDS: float = 0.5
 const PUMP_END_MARGIN: float = 0.05
 
+## A bolt cycle takes at most this long (it is otherwise as long as the fire
+## interval allows, like the pump: it starts PUMP_START_DELAY after the shot and
+## is done PUMP_END_MARGIN before the next shot is allowed). A reload's bolt opens
+## in BOLT_OPEN_SECONDS; closing it again takes GunModel.BOLT_CLOSE_SECONDS, which
+## must not be more than PUMP_START_DELAY so a shot that cancels a reload finds the
+## bolt closed before its own cycle starts.
+const BOLT_MAX_SECONDS: float = 1.0
+const BOLT_OPEN_SECONDS: float = 0.3
+
 ## --- Dry click ------------------------------------------------------------
 const DRY_BACK: float = 0.010
 const DRY_PITCH_DEGREES: float = -2.0
@@ -141,15 +159,13 @@ const RELOAD_TURN_DEGREES: Vector3 = Vector3(10.0, -55.0, 12.0)
 const RELOAD_EASE: float = 0.2
 const RELOAD_FOLLOW_RATE: float = 18.0
 
-## --- Shotgun reload pose ----------------------------------------------------
-## While a one-round-at-a-time reload lasts the gun is rolled onto its left side
-## (so the loading port on its underside turns toward the player), its muzzle
-## swung to the left across the body and tipped up, and it comes to the middle.
-## Offset (camera space, metres) and turn (degrees about X, Y, Z, applied roll
-## first); it follows the reload (weight toward 1 while reloading, toward 0 when
-## it ends or a shot cancels it) at RELOAD_FOLLOW_RATE.
-const SHOTGUN_RELOAD_OFFSET: Vector3 = Vector3(-0.12, 0.06, 0.02)
-const SHOTGUN_RELOAD_TURN_DEGREES: Vector3 = Vector3(20.0, 50.0, -80.0)
+## --- One-round-at-a-time reload pose ----------------------------------------
+## While a one-round-at-a-time reload lasts the gun holds the weapon data's
+## reload_offset and reload_turn_degrees (the shotgun: rolled onto its left side so
+## the loading port on its underside turns toward the player, its muzzle swung to
+## the left across the body and tipped up; the sniper: tipped back so the top of
+## the action faces the player). It follows the reload (weight toward 1 while
+## reloading, toward 0 when it ends or a shot cancels it) at RELOAD_FOLLOW_RATE.
 ## A round going in jolts the gun a little (the magazine's seat jolt is bigger).
 const SHELL_JOLT_PITCH_DEGREES: float = 1.0
 const SHELL_JOLT_LIFT: float = 0.005
@@ -376,8 +392,8 @@ func _process(delta: float) -> void:
 	if _weapon != null and _weapon.data != null:
 		swap_offset = _weapon.data.reload_offset
 		swap_turn = _weapon.data.reload_turn_degrees
-	offset += (SHOTGUN_RELOAD_OFFSET if rolled else swap_offset) * _reload_weight
-	turn += _radians(SHOTGUN_RELOAD_TURN_DEGREES if rolled else swap_turn) * _reload_weight
+	offset += swap_offset * _reload_weight
+	turn += _radians(swap_turn) * _reload_weight
 
 	# Equip: starts lowered, rises with an ease-out.
 	if _equip_age < EQUIP_SECONDS:
@@ -419,6 +435,12 @@ func _on_shot_fired(_from: Vector3, _to: Vector3, _hit: Object) -> void:
 			var delay: float = minf(PUMP_START_DELAY, data.fire_interval * 0.25)
 			var span: float = clampf(data.fire_interval - delay - PUMP_END_MARGIN, GunModel.MIN_PUMP_SECONDS, PUMP_MAX_SECONDS)
 			_model.play_pump(span, delay, true)
+	elif data != null and data.bolt_action:
+		# The bolt cycle throws the case at full back (GunModel.shell_ejected).
+		if _model != null:
+			var delay: float = minf(PUMP_START_DELAY, data.fire_interval * 0.25)
+			var span: float = clampf(data.fire_interval - delay - PUMP_END_MARGIN, GunModel.MIN_BOLT_SECONDS, BOLT_MAX_SECONDS)
+			_model.play_bolt_cycle(span, delay, true)
 	else:
 		_eject_shell()
 
@@ -429,12 +451,17 @@ func _on_reload_started(duration: float) -> void:
 	_reload_seconds = duration
 	if _model != null and not _loads_one_at_a_time():
 		_model.play_reload(duration, _weapon.in_magazine <= 0)
+	elif _model != null and _is_bolt_gun():
+		_model.play_bolt_open(BOLT_OPEN_SECONDS)
 
 
 ## A one-round-at-a-time reload loads its next round: the shell comes in, to
 ## arrive when the round counts as loaded (`duration` from now).
 func _on_round_loading(duration: float) -> void:
 	if _model != null:
+		if _is_bolt_gun():
+			# Opens the bolt again after a chamber step closed it; a no-op when it is open.
+			_model.play_bolt_open(BOLT_OPEN_SECONDS)
 		_model.play_shell_insert(duration)
 
 
@@ -447,7 +474,15 @@ func _on_round_loaded(_in_magazine: int) -> void:
 ## The first round of a reload from empty is in: the pump that chambers it.
 func _on_chambering(duration: float) -> void:
 	if _model != null:
-		_model.play_pump(duration, 0.0, false)
+		if _is_bolt_gun():
+			_model.play_bolt_close(duration)
+		else:
+			_model.play_pump(duration, 0.0, false)
+
+
+## True when the weapon is worked by a bolt (WeaponData.bolt_action).
+func _is_bolt_gun() -> bool:
+	return _weapon != null and _weapon.data != null and _weapon.data.bolt_action
 
 
 ## True when the weapon's reload loads one round at a time.
@@ -511,7 +546,12 @@ func _track_gun_motion(step: float) -> void:
 func _on_reload_finished() -> void:
 	_reloading = false
 	if _model != null:
-		_model.reset()
+		if _model.is_bolt_open():
+			# The bolt was held open for the loading: close it (a round still on its
+			# way in vanishes); a shot that cancelled the reload follows at once.
+			_model.play_bolt_close(GunModel.BOLT_CLOSE_SECONDS)
+		else:
+			_model.reset()
 
 
 func _on_dry_fired() -> void:

@@ -2,11 +2,12 @@ class_name EjectedShell
 extends Node3D
 ## EjectedShell -- one spent case flying out of the gun.
 ##
-## Purpose: a small cylinder of one of three kinds, set with `kind` before it is
+## Purpose: a small cylinder of one of four kinds, set with `kind` before it is
 ## added to the tree: a 9 mm brass case (19 mm long, 10 mm across, real size), a
 ## 12-gauge shotshell (70 mm long, 21 mm across: a red hull with a brass head
 ## on the back end) or a 5.56 mm rifle case (45 mm long, 9.6 mm across at the
-## base: brass, bottlenecked, a body and a narrower neck). It is thrown with a velocity and a spin, falls under gravity for
+## base: brass, bottlenecked, a body and a narrower neck) or a .308 rifle case
+## (51 mm long, 12 mm across at the base: the same bottlenecked shape, larger). It is thrown with a velocity and a spin, falls under gravity for
 ## about 0.8 s and frees itself. It is moved by code, not by the physics
 ## engine: no body, no collision, nothing the host or another player can feel.
 ## One stand-in for the floor: once it falls to `floor_y` it lies still there,
@@ -16,7 +17,7 @@ extends Node3D
 ## it flies in the world and not with the camera it hangs under.
 
 ## The kinds of case (WeaponData.casing is the same index).
-enum Kind { BRASS_9MM, SHOTSHELL_12GA, BRASS_556 }
+enum Kind { BRASS_9MM, SHOTSHELL_12GA, BRASS_556, BRASS_308 }
 ## Real size of a 9 mm case, metres.
 const CASE_LENGTH: float = 0.019
 const CASE_DIAMETER: float = 0.010
@@ -36,6 +37,13 @@ const RIFLE_CASE_DIAMETER: float = 0.0096
 const RIFLE_NECK_DIAMETER: float = 0.0064
 const RIFLE_BODY_LENGTH: float = 0.032
 const RIFLE_SHOULDER_LENGTH: float = 0.005
+## Real size of a .308 case, metres: 51 mm long, 12 mm across at the base (the
+## body), a neck 8.6 mm across. Body, shoulder and neck as for the 5.56 mm case.
+const RIFLE308_CASE_LENGTH: float = 0.051
+const RIFLE308_CASE_DIAMETER: float = 0.012
+const RIFLE308_NECK_DIAMETER: float = 0.0086
+const RIFLE308_BODY_LENGTH: float = 0.036
+const RIFLE308_SHOULDER_LENGTH: float = 0.007
 ## Seconds until it is freed.
 const LIFETIME: float = 0.8
 ## Gravity in m/s^2 (the project's own setting is used when it can be read).
@@ -61,13 +69,14 @@ static var _mesh: CylinderMesh = null
 static var _hull_mesh: CylinderMesh = null
 static var _head_mesh: CylinderMesh = null
 static var _rifle_parts: Array[CylinderMesh] = []
+static var _rifle308_parts: Array[CylinderMesh] = []
 
 
 func _ready() -> void:
 	if kind == Kind.SHOTSHELL_12GA:
 		_build_shotshell()
 		return
-	if kind == Kind.BRASS_556:
+	if kind == Kind.BRASS_556 or kind == Kind.BRASS_308:
 		_build_rifle_case()
 		return
 	var instance := MeshInstance3D.new()
@@ -80,10 +89,12 @@ func _ready() -> void:
 func case_diameter() -> float:
 	if kind == Kind.SHOTSHELL_12GA:
 		return SHELL_DIAMETER
+	if kind == Kind.BRASS_308:
+		return RIFLE308_CASE_DIAMETER
 	return RIFLE_CASE_DIAMETER if kind == Kind.BRASS_556 else CASE_DIAMETER
 
 
-## The kind of case for WeaponData.casing (0 9 mm, 1 12 gauge, 2 5.56 mm; any
+## The kind of case for WeaponData.casing (0 9 mm, 1 12 gauge, 2 5.56 mm, 3 .308; any
 ## other number is the 9 mm).
 static func kind_for_casing(casing: int) -> Kind:
 	match casing:
@@ -91,16 +102,22 @@ static func kind_for_casing(casing: int) -> Kind:
 			return Kind.SHOTSHELL_12GA
 		2:
 			return Kind.BRASS_556
+		3:
+			return Kind.BRASS_308
 	return Kind.BRASS_9MM
 
 
-## A 5.56 mm case: the base (-Y end) at the bottom, then the body, the shoulder
-## cone and the neck, three shared cylinders stacked along Y, centred on the middle
-## of the whole 45 mm.
+## A 5.56 mm or .308 case: the base (-Y end) at the bottom, then the body, the
+## shoulder cone and the neck, three shared cylinders stacked along Y, centred on
+## the middle of the whole case.
 func _build_rifle_case() -> void:
-	var parts: Array[CylinderMesh] = _shared_rifle_parts()
-	var lengths: Array[float] = [RIFLE_BODY_LENGTH, RIFLE_SHOULDER_LENGTH, RIFLE_CASE_LENGTH - RIFLE_BODY_LENGTH - RIFLE_SHOULDER_LENGTH]
-	var bottom: float = -RIFLE_CASE_LENGTH * 0.5
+	var big: bool = kind == Kind.BRASS_308
+	var parts: Array[CylinderMesh] = _shared_rifle308_parts() if big else _shared_rifle_parts()
+	var total: float = RIFLE308_CASE_LENGTH if big else RIFLE_CASE_LENGTH
+	var body: float = RIFLE308_BODY_LENGTH if big else RIFLE_BODY_LENGTH
+	var shoulder: float = RIFLE308_SHOULDER_LENGTH if big else RIFLE_SHOULDER_LENGTH
+	var lengths: Array[float] = [body, shoulder, total - body - shoulder]
+	var bottom: float = -total * 0.5
 	for i in parts.size():
 		var instance := MeshInstance3D.new()
 		instance.mesh = parts[i]
@@ -181,26 +198,40 @@ static func _shared_shell_mesh(head: bool) -> CylinderMesh:
 ## The three parts of the 5.56 mm case (body, shoulder, neck), built once and shared.
 static func _shared_rifle_parts() -> Array[CylinderMesh]:
 	if _rifle_parts.is_empty():
-		var material := StandardMaterial3D.new()
-		material.albedo_color = BRASS_COLOR
-		material.metallic = BRASS_METALLIC
-		material.roughness = BRASS_ROUGHNESS
-		var neck_length: float = RIFLE_CASE_LENGTH - RIFLE_BODY_LENGTH - RIFLE_SHOULDER_LENGTH
-		var sizes: Array[Array] = [
-			[RIFLE_CASE_DIAMETER, RIFLE_CASE_DIAMETER, RIFLE_BODY_LENGTH],
-			[RIFLE_NECK_DIAMETER, RIFLE_CASE_DIAMETER, RIFLE_SHOULDER_LENGTH],
-			[RIFLE_NECK_DIAMETER, RIFLE_NECK_DIAMETER, neck_length],
-		]
-		for size: Array in sizes:
-			var mesh := CylinderMesh.new()
-			mesh.top_radius = float(size[0]) * 0.5
-			mesh.bottom_radius = float(size[1]) * 0.5
-			mesh.height = float(size[2])
-			mesh.radial_segments = RADIAL_SEGMENTS
-			mesh.rings = 1
-			mesh.material = material
-			_rifle_parts.append(mesh)
+		_rifle_parts = _make_bottleneck_parts(RIFLE_CASE_LENGTH, RIFLE_CASE_DIAMETER, RIFLE_NECK_DIAMETER, RIFLE_BODY_LENGTH, RIFLE_SHOULDER_LENGTH)
 	return _rifle_parts
+
+
+## The same for the .308 case.
+static func _shared_rifle308_parts() -> Array[CylinderMesh]:
+	if _rifle308_parts.is_empty():
+		_rifle308_parts = _make_bottleneck_parts(RIFLE308_CASE_LENGTH, RIFLE308_CASE_DIAMETER, RIFLE308_NECK_DIAMETER, RIFLE308_BODY_LENGTH, RIFLE308_SHOULDER_LENGTH)
+	return _rifle308_parts
+
+
+## Body, shoulder cone and neck of a bottlenecked brass case, as three cylinders.
+static func _make_bottleneck_parts(total: float, diameter: float, neck_diameter: float, body_length: float, shoulder_length: float) -> Array[CylinderMesh]:
+	var parts: Array[CylinderMesh] = []
+	var material := StandardMaterial3D.new()
+	material.albedo_color = BRASS_COLOR
+	material.metallic = BRASS_METALLIC
+	material.roughness = BRASS_ROUGHNESS
+	var neck_length: float = total - body_length - shoulder_length
+	var sizes: Array[Array] = [
+		[diameter, diameter, body_length],
+		[neck_diameter, diameter, shoulder_length],
+		[neck_diameter, neck_diameter, neck_length],
+	]
+	for size: Array in sizes:
+		var mesh := CylinderMesh.new()
+		mesh.top_radius = float(size[0]) * 0.5
+		mesh.bottom_radius = float(size[1]) * 0.5
+		mesh.height = float(size[2])
+		mesh.radial_segments = RADIAL_SEGMENTS
+		mesh.rings = 1
+		mesh.material = material
+		parts.append(mesh)
+	return parts
 
 
 static func _make_shell_part(length: float, color: Color, metallic: float, roughness: float) -> CylinderMesh:

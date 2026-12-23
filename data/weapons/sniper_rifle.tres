@@ -14,6 +14,7 @@ reload_time = 0.55
 max_range = 300.0
 pellets = 1
 spread_degrees = 0.0
+scope_zoom = 4.0
 reload_one_at_a_time = true
 chamber_time = 0.5
 bolt_action = true

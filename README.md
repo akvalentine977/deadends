@@ -31,7 +31,8 @@ pull that adds a file with `class_name`, or the game opens a blank window.
     godot --path ~/Projects/deadends          # play (opens the menu)
     godot --path ~/Projects/deadends -e       # open the editor
 
-Controls: W A S D move, mouse looks, left button fires, R reloads, Space jumps,
+Controls: W A S D move, mouse looks, left button fires, right button aims
+(a gun with a scope), R reloads, Space jumps,
 Shift sprints, E opens and closes a safe room's door, Esc frees the mouse
 pointer (click to take it back). When everyone is dead, Enter on the host's
 machine starts a new round. The pistol carries 12 rounds and 96 spare; both
@@ -108,10 +109,12 @@ the menu. Shotgun: a pump gun, 8 pellets of 13, 6 shells and 36 spare, one shot 
 0.9 s, 30 m, loaded one shell at a time (the reload can be broken off by
 firing). Assault rifle: 26 a round, automatic at ten a second, 30 rounds and
 150 spare. Sniper rifle: 150 a round (one kills a zombie), no spread, 300 m,
-one shot per 1.2 s, 5 rounds and 30 spare; no scope yet. It has its own
-bolt-action model: the bolt is worked after every shot (the spent .308 case is
-thrown), and a reload opens the bolt and puts the rounds in one at a time
-through the top of the action. Bots carry the pistol.
+one shot per 1.2 s, 5 rounds and 30 spare; hold the right mouse button to
+look through its 4x scope (the view narrows, turns four times slower, and a
+stand-in scope picture is drawn). It has its own bolt-action model: the bolt
+is worked after every shot (the spent .308 case is thrown), and a reload
+opens the bolt and puts the rounds in one at a time through the top of the
+action. Bots carry the pistol.
 
 `--players=N` is the menu's survivor count; without it a game started from
 the shell has four places and NO bots (the tests rely on that). `--name=`

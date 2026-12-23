@@ -164,6 +164,7 @@ func release() -> void:
 	_player.wants_sprint = false
 	_player.wants_reload = false
 	_player.wants_use = false
+	_player.wants_aim = false
 	_fire_hold = 0
 	_trigger_armed = false
 

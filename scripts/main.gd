@@ -708,6 +708,7 @@ func _wire_hud(local: Player) -> void:
 	local.weapon.ammo_changed.connect(hud.set_ammo)
 	local.weapon.reload_started.connect(func(_duration: float) -> void: hud.set_reloading(true))
 	local.weapon.reload_finished.connect(func() -> void: hud.set_reloading(false))
+	local.scope_changed.connect(hud.set_scope)
 	# Brought back after a wave, or by a new round: the death message goes.
 	local.health.revived.connect(hud.hide_message)
 	# The signals above only fire on a change, so show the starting values now.

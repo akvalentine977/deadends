@@ -39,6 +39,7 @@ const LIMIT_FRAMES: int = 120
 func run() -> void:
 	await _check_gun_view()
 	await _check_hud()
+	await _check_switch_while_scoped()
 
 
 ## Steps until `done` is true (at most LIMIT_FRAMES), returning how many steps it took, or -1.
@@ -197,3 +198,55 @@ func _check_hud() -> void:
 	await physics_frames(2)
 	check(hud.scope_fade() > 0.0 and hud.scope_fade() < 1.0, "a second raise fades in again from the start: fade %.2f" % hud.scope_fade())
 	hud.set_scope(false)
+
+
+## A real two-gun player (sniper and pistol): the sniper's own view hides
+## itself at the eye (nothing in Player does it), and changing to the pistol
+## while scoped leaves the stowed sniper hidden when the scope then goes down.
+func _check_switch_while_scoped() -> void:
+	var saved_level: Net.Level = Net.level
+	var saved: Array[int] = [Net.wanted_weapon, Net.wanted_primary, Net.wanted_secondary]
+	Net.level = Net.Level.ROOM
+	Net.wanted_weapon = Weapons.Kind.SNIPER
+	Net.wanted_primary = Weapons.Kind.SNIPER
+	Net.wanted_secondary = Weapons.Kind.PISTOL
+	var main: Node3D = (load("res://scenes/main.tscn") as PackedScene).instantiate()
+	root.add_child(main)
+	main.spawner.max_alive = 0
+	await physics_frames(10)
+	var me: Player = main.player
+	me.reads_input = false
+	# A headless run has no held guns; give it them, as a window would.
+	if me._gun_view == null:
+		me._add_gun_model()
+	if me.held != Weapons.Carry.PRIMARY:
+		me.hold(Weapons.Carry.PRIMARY)
+		await physics_frames(30)
+	var sniper_view: GunView = me._gun_views[Weapons.Carry.PRIMARY]
+	var pistol_view: GunView = me._gun_views[Weapons.Carry.SECONDARY]
+	check(sniper_view != null and pistol_view != null and me.weapon.data.scope_zoom > 1.0,
+		"a player carrying the sniper and the pistol, the sniper in hand")
+	if sniper_view == null or pistol_view == null:
+		main.queue_free()
+		await physics_frames(5)
+		return
+	me.wants_aim = true
+	var took: int = await _steps_until(func() -> bool: return not sniper_view.visible)
+	check(took >= 0 and me.is_scoped() and sniper_view.is_at_eye(),
+		"the sniper's own view hides itself once at the eye: took %d steps, scoped=%s" % [took, me.is_scoped()])
+	me.hold(Weapons.Carry.SECONDARY)
+	await physics_frames(30)
+	check(not me.is_scoped() and pistol_view.visible and not sniper_view.visible and not sniper_view.is_scope_raised(),
+		"changing to the pistol while scoped: scope down, pistol shown, the stowed sniper stays hidden: scoped=%s, pistol %s, sniper %s"
+			% [me.is_scoped(), pistol_view.visible, sniper_view.visible])
+	me.wants_aim = false
+	me.hold(Weapons.Carry.PRIMARY)
+	await physics_frames(30)
+	check(sniper_view.visible and is_zero_approx(sniper_view.raise_amount()) and not pistol_view.visible,
+		"and taking the sniper out again shows it at the held pose: visible=%s, raise %.2f" % [sniper_view.visible, sniper_view.raise_amount()])
+	main.queue_free()
+	await physics_frames(5)
+	Net.level = saved_level
+	Net.wanted_weapon = saved[0]
+	Net.wanted_primary = saved[1]
+	Net.wanted_secondary = saved[2]

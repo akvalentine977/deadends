@@ -479,14 +479,14 @@ func _read_input() -> void:
 
 
 ## Says when the scope goes up or down, and on the owner's machine eases the
-## view toward the zoom and hides the held gun while scoped.
+## view toward the zoom (the held gun's GunView hides itself while scoped).
 func _update_scope(delta: float) -> void:
 	var scoped: bool = is_scoped()
 	if scoped != _was_scoped:
 		_was_scoped = scoped
+		# The held gun's GunView raises itself to the eye and hides, and shows
+		# itself again, on this signal.
 		scope_changed.emit(scoped)
-		if _gun_view != null:
-			_gun_view.visible = not scoped
 	if not is_own():
 		return
 	var wanted: float = scope_zoom()

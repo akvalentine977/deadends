@@ -331,6 +331,10 @@ func equip() -> void:
 	_cam_yaw = 0.0
 	_cam_yaw_speed = 0.0
 	_climb = 0.0
+	# Put away or taken out: not at the eye. Without this a gun put away while
+	# scoped would show itself again when the scope then goes down.
+	_scope_active = false
+	_raise = 0.0
 	_apply_camera_kick()
 	if _model != null:
 		_model.reset()

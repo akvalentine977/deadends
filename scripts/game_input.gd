@@ -18,6 +18,9 @@ const KEY_ACTIONS: Dictionary = {
 	"sprint": [KEY_SHIFT],
 	"reload": [KEY_R],
 	"use": [KEY_E],
+	"shove": [KEY_F],
+	"weapon_secondary": [KEY_1],
+	"weapon_primary": [KEY_2],
 	"restart": [KEY_ENTER],
 	"release_mouse": [KEY_ESCAPE],
 }
@@ -26,6 +29,8 @@ const KEY_ACTIONS: Dictionary = {
 const MOUSE_ACTIONS: Dictionary = {
 	"fire": [MOUSE_BUTTON_LEFT],
 	"aim": [MOUSE_BUTTON_RIGHT],
+	"weapon_next": [MOUSE_BUTTON_WHEEL_UP],
+	"weapon_previous": [MOUSE_BUTTON_WHEEL_DOWN],
 }
 
 

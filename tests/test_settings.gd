@@ -2,7 +2,8 @@ extends TestCase
 ## Checks Settings.load_join()/save_join(): the defaults with no file, a
 ## saved join coming back, an unusable saved value falling back to its
 ## default while the other is kept, other sections of the file surviving a
-## save, and Menu.set_join_defaults() filling both boxes.
+## save, Menu.set_join_defaults() filling both boxes, and the controls section
+## (save_controls()/load_controls()/parse_binding()).
 ##
 ## Side effects: writes one throwaway settings file under user:// and deletes
 ## it again, even when a check failed. The real settings file is never read
@@ -107,6 +108,21 @@ func run() -> void:
 		"set_join_defaults() fills the address box, got \"%s\"" % menu.address_edit.text)
 	check(menu.port_edit.text == "24800",
 		"set_join_defaults() fills the port box, got \"%s\"" % menu.port_edit.text)
+
+	# The controls section: only differing bindings, round trip, other sections kept.
+	check(Settings.load_controls().is_empty(), "load_controls() with no controls section is empty, got %s" % Settings.load_controls())
+	Settings.save_player_slot(3)
+	check(Settings.save_controls({"jump": "key:%d" % KEY_Q, "fire": "mouse:%d" % MOUSE_BUTTON_MIDDLE}) == OK, "save_controls() returns OK")
+	check(Settings.load_controls() == {"jump": "key:%d" % KEY_Q, "fire": "mouse:%d" % MOUSE_BUTTON_MIDDLE},
+		"load_controls() gives back what save_controls() wrote, got %s" % Settings.load_controls())
+	check(Settings.load_join()["address"] == "10.9.8.7" and Settings.load_player_slot() == 3,
+		"save_controls() keeps the join and player sections: expected 10.9.8.7 and slot 3, got %s and %d" % [Settings.load_join()["address"], Settings.load_player_slot()])
+	check(Settings.parse_binding("key:87") == {"kind": "key", "code": 87} and Settings.parse_binding("mouse:2") == {"kind": "mouse", "code": 2},
+		"parse_binding reads key:87 and mouse:2, got %s and %s" % [Settings.parse_binding("key:87"), Settings.parse_binding("mouse:2")])
+	check(Settings.parse_binding("mouse:0").is_empty() and Settings.parse_binding("key:-4").is_empty() and Settings.parse_binding("key:").is_empty() and Settings.parse_binding(5).is_empty() and Settings.parse_binding("key:1:2").is_empty(),
+		"parse_binding refuses mouse:0, key:-4, 'key:', a number and 'key:1:2': expected all empty")
+	Settings.save_controls({})
+	check(Settings.load_controls().is_empty() and Settings.load_join()["address"] == "10.9.8.7", "save_controls({}) empties the section and keeps the join: got %s" % Settings.load_controls())
 
 	# Clean up, even if a check above failed.
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(Settings.path))

@@ -29,23 +29,53 @@ var message_label: Label
 ## Bottom-middle of the screen: what the use key would do here ("E  close
 ## the door"); empty when nothing is in reach.
 var prompt_label: Label
-## The scope picture (a stand-in drawn in code): black all round a clear
-## circle with a fine cross. Hidden unless set_scope(true).
+## The scope picture (drawn in code): black all round a clear lens circle with a
+## soft dark edge and a duplex reticle. Hidden unless set_scope(true).
 var scope_overlay: Control
 
 ## Font size of every line on the HUD, and of the large centred message.
 const FONT_SIZE: int = 28
 const MESSAGE_FONT_SIZE: int = 48
-## The scope picture: the clear circle's width as a share of the screen's
-## height, the cross's line width in pixels, and how many straight pieces the
-## circle's edge is drawn with.
+## The scope picture. The lens circle's width as a share of the screen's height,
+## and how many straight pieces its edge is drawn with.
 const SCOPE_CIRCLE_SHARE: float = 0.9
-const SCOPE_LINE_WIDTH: float = 1.5
 const SCOPE_SEGMENTS: int = 64
+## The soft edge: the dark gradient just inside the lens edge is this share of the
+## lens radius wide (clear inside, black at the rim), in this many rings.
+const SCOPE_EDGE_SHARE: float = 0.07
+const SCOPE_EDGE_RINGS: int = 5
+## Seconds the picture takes to fade in from the dark iris, and how dark the whole
+## lens is at the start of it (0 clear .. 1 black); it clears while the black
+## surround comes in.
+const SCOPE_FADE_SECONDS: float = 0.1
+const SCOPE_IRIS_DARK: float = 0.85
+## The reticle (a duplex: thick posts from the lens edge thinning to a fine cross).
+## All as shares of the lens radius, so it scales with the screen. The thick posts
+## run from the edge in to POST_END; the fine lines from there to GAP of the
+## centre (the small gap at the very middle); post and line widths are shares of
+## the screen height, with a pixel floor; the holdover marks are short ticks
+## below the centre on the vertical line, at these depths, each tick HOLD_WIDTH
+## half wide (the further down, the wider). All four posts are drawn, as on a
+## classic duplex.
+const SCOPE_POST_END: float = 0.30
+const SCOPE_GAP: float = 0.025
+const SCOPE_POST_WIDTH_SHARE: float = 0.010
+const SCOPE_LINE_WIDTH_SHARE: float = 0.0016
+const SCOPE_POST_MIN_PIXELS: float = 3.0
+const SCOPE_LINE_MIN_PIXELS: float = 1.5
+const SCOPE_HOLDOVER: Array[float] = [0.09, 0.16, 0.23]
+const SCOPE_HOLD_WIDTH: Array[float] = [0.016, 0.022, 0.03]
+## The reticle's colour (near black) and a pale halo drawn under every line, this
+## much wider each side in pixels, so it still reads against a dark scene.
+const SCOPE_INK: Color = Color(0.0, 0.0, 0.0, 0.95)
+const SCOPE_HALO: Color = Color(1.0, 1.0, 1.0, 0.6)
+const SCOPE_HALO_PIXELS: float = 2.0
 
 var _reloading: bool = false
 var _last_magazine: int = 0
 var _last_reserve: int = 0
+## How much of the scope picture shows, 0 (the dark iris) to 1 (the full lens).
+var _scope_fade: float = 0.0
 
 
 func _ready() -> void:
@@ -58,6 +88,7 @@ func _ready() -> void:
 	scope_overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	scope_overlay.draw.connect(_draw_scope)
 	scope_overlay.resized.connect(scope_overlay.queue_redraw)
+	set_process(false)
 	crosshair = _make_label("+", Control.PRESET_CENTER, FONT_SIZE)
 	health_label = _make_label("Health 0 / 0", Control.PRESET_BOTTOM_LEFT, FONT_SIZE)
 	ammo_label = _make_label("0 / 0", Control.PRESET_BOTTOM_RIGHT, FONT_SIZE)
@@ -146,29 +177,106 @@ func hide_message() -> void:
 
 
 ## Shows or hides the scope picture; the usual crosshair is hidden under it.
+## Showing starts the fade from the dark iris (SCOPE_FADE_SECONDS); hiding is
+## at once. Presentation only: nothing reads this.
 func set_scope(scoped: bool) -> void:
+	if scoped and not scope_overlay.visible:
+		_scope_fade = 0.0
 	scope_overlay.visible = scoped
 	crosshair.visible = not scoped
+	if not scoped:
+		_scope_fade = 0.0
+	set_process(scoped)
 	scope_overlay.queue_redraw()
 
 
-## Draws the scope: black everywhere but a circle in the middle, and a cross.
+## How much of the scope picture shows now: 0 (the dark iris, as it goes up) to 1
+## (the full lens). 0 while it is hidden.
+func scope_fade() -> float:
+	return _scope_fade
+
+
+func _process(delta: float) -> void:
+	if not scope_overlay.visible or _scope_fade >= 1.0:
+		set_process(false)
+		return
+	_scope_fade = minf(_scope_fade + delta / SCOPE_FADE_SECONDS, 1.0)
+	scope_overlay.queue_redraw()
+
+
+## Where the scope's reticle is centred, in pixels, for an overlay of `size`:
+## exactly the middle of the screen, where the shots go. Nothing moves it.
+static func scope_reticle_centre(size: Vector2) -> Vector2:
+	return size / 2.0
+
+
+## The lens circle's radius in pixels for an overlay of `size`.
+static func scope_lens_radius(size: Vector2) -> float:
+	return size.y * SCOPE_CIRCLE_SHARE / 2.0
+
+
+## Draws the scope: a dark veil that clears as the picture fades in, the black
+## surround with a soft-edged lens circle, and the duplex reticle.
 func _draw_scope() -> void:
 	var size: Vector2 = scope_overlay.size
-	var middle: Vector2 = size / 2.0
-	var radius: float = size.y * SCOPE_CIRCLE_SHARE / 2.0
-	# The black surround as a ring of four-cornered pieces between the
-	# circle and a square that covers the screen's corners.
+	var middle: Vector2 = scope_reticle_centre(size)
+	var radius: float = scope_lens_radius(size)
+	var fade: float = _scope_fade
 	var far: float = size.length()
+	# The dark iris: the whole lens is dark and clears as the fade runs.
+	if fade < 1.0:
+		scope_overlay.draw_rect(Rect2(Vector2.ZERO, size), Color(0.0, 0.0, 0.0, (1.0 - fade) * SCOPE_IRIS_DARK))
+	# The black surround: a ring of four-cornered pieces between the lens and a
+	# circle that covers the screen's corners; the soft edge rings just inside it.
+	var edge_start: float = radius * (1.0 - SCOPE_EDGE_SHARE)
 	for index: int in SCOPE_SEGMENTS:
 		var a: float = TAU * float(index) / float(SCOPE_SEGMENTS)
 		var b: float = TAU * float(index + 1) / float(SCOPE_SEGMENTS)
-		var from_a := Vector2(cos(a), sin(a))
-		var from_b := Vector2(cos(b), sin(b))
+		var dir_a := Vector2(cos(a), sin(a))
+		var dir_b := Vector2(cos(b), sin(b))
 		scope_overlay.draw_colored_polygon(PackedVector2Array([
-			middle + from_a * radius, middle + from_b * radius, middle + from_b * far, middle + from_a * far]), Color.BLACK)
-	scope_overlay.draw_line(middle - Vector2(radius, 0.0), middle + Vector2(radius, 0.0), Color.BLACK, SCOPE_LINE_WIDTH)
-	scope_overlay.draw_line(middle - Vector2(0.0, radius), middle + Vector2(0.0, radius), Color.BLACK, SCOPE_LINE_WIDTH)
+			middle + dir_a * radius, middle + dir_b * radius, middle + dir_b * far, middle + dir_a * far]), Color(0.0, 0.0, 0.0, fade))
+		for ring: int in SCOPE_EDGE_RINGS:
+			var inner: float = float(ring) / float(SCOPE_EDGE_RINGS)
+			var outer: float = float(ring + 1) / float(SCOPE_EDGE_RINGS)
+			var r_in: float = lerpf(edge_start, radius, inner)
+			var r_out: float = lerpf(edge_start, radius, outer)
+			var alpha_in: float = smoothstep(0.0, 1.0, inner) * fade
+			var alpha_out: float = smoothstep(0.0, 1.0, outer) * fade
+			scope_overlay.draw_polygon(PackedVector2Array([
+				middle + dir_a * r_in, middle + dir_b * r_in, middle + dir_b * r_out, middle + dir_a * r_out]), PackedColorArray([
+				Color(0.0, 0.0, 0.0, alpha_in), Color(0.0, 0.0, 0.0, alpha_in), Color(0.0, 0.0, 0.0, alpha_out), Color(0.0, 0.0, 0.0, alpha_out)]))
+	_draw_reticle(middle, radius, size.y, fade)
+
+
+## The duplex reticle on `middle`: a pale halo under each line, drawn first.
+func _draw_reticle(middle: Vector2, radius: float, screen_height: float, fade: float) -> void:
+	var lines: Array[Array] = scope_reticle_lines(middle, radius, screen_height)
+	var halo := Color(SCOPE_HALO.r, SCOPE_HALO.g, SCOPE_HALO.b, SCOPE_HALO.a * fade)
+	var ink := Color(SCOPE_INK.r, SCOPE_INK.g, SCOPE_INK.b, SCOPE_INK.a * fade)
+	for line: Array in lines:
+		scope_overlay.draw_line(line[0], line[1], halo, (line[2] as float) + 2.0 * SCOPE_HALO_PIXELS, true)
+	for line: Array in lines:
+		scope_overlay.draw_line(line[0], line[1], ink, line[2], true)
+
+
+## The reticle's lines, each [from, to, width in pixels], for a lens of `radius`
+## pixels centred on `middle` on a screen `screen_height` pixels high: thick
+## posts from the lens edge in to SCOPE_POST_END, fine lines from there to the
+## small gap at the centre, and the holdover ticks below the centre. Separate
+## from the drawing so a test can read it.
+static func scope_reticle_lines(middle: Vector2, radius: float, screen_height: float) -> Array[Array]:
+	var thick: float = maxf(screen_height * SCOPE_POST_WIDTH_SHARE, SCOPE_POST_MIN_PIXELS)
+	var fine: float = maxf(screen_height * SCOPE_LINE_WIDTH_SHARE, SCOPE_LINE_MIN_PIXELS)
+	var lines: Array[Array] = []
+	for dir: Vector2 in [Vector2.LEFT, Vector2.RIGHT, Vector2.UP, Vector2.DOWN]:
+		lines.append([middle + dir * radius * SCOPE_POST_END, middle + dir * radius, thick])
+		lines.append([middle + dir * radius * SCOPE_GAP, middle + dir * radius * SCOPE_POST_END, fine])
+	for index: int in SCOPE_HOLDOVER.size():
+		var tick_at: Vector2 = middle + Vector2.DOWN * radius * SCOPE_HOLDOVER[index]
+		var half: Vector2 = Vector2.RIGHT * radius * SCOPE_HOLD_WIDTH[index]
+		lines.append([tick_at - half, tick_at + half, fine])
+	return lines
 
 
 ## Shows what the use key would do here, or nothing for "".

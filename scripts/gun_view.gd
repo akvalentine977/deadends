@@ -39,6 +39,19 @@ extends Node3D
 ##   reload parts the old magazine falls to the floor (a DroppedMagazine, a
 ##                world object that stays until the end of the map section) and
 ##                the whole gun jolts up when the new one seats
+##   raise to eye a gun with a scope (WeaponData.scope_zoom above 1) answers the
+##                player's scope_changed: scope up, the gun moves from its held pose
+##                to the eye pose (the scope's eyepiece, GunModel.eyepiece, centred
+##                on the camera EYE_DISTANCE in front of it, the gun level) in
+##                RAISE_SECONDS, then THIS VIEW hides itself (visible = false; it
+##                does not rely on the player's own hide); scope down, it shows
+##                again at once and lowers in LOWER_SECONDS. Sway, bob, sprint and
+##                reload poses fade out as it rises (the recoil stays). A gun that
+##                is not in hand (its view hidden) or has no scope ignores the
+##                signal, so two views on one player never both raise.
+##                A shot with the view hidden still lights the scene: a light-only
+##                MuzzleFlash beside the view (the flash star would be drawn on a
+##                hidden gun).
 ## Recoil, camera kick and the flash are scaled by the weapon data's recoil_scale
 ## and flash_scale; the shell thrown is the data's casing. An automatic gun
 ## kicks once per shot, so the kicks pile up on the springs while the trigger is
@@ -170,6 +183,17 @@ const RELOAD_FOLLOW_RATE: float = 18.0
 const SHELL_JOLT_PITCH_DEGREES: float = 1.0
 const SHELL_JOLT_LIFT: float = 0.005
 
+## --- Raise to eye ---------------------------------------------------------
+## Seconds the gun takes to come up to the eye: the same as the camera's zoom
+## easing (Player.SCOPE_TIME, which a test keeps equal), and to go back down.
+const RAISE_SECONDS: float = 0.12
+const LOWER_SECONDS: float = 0.15
+## How far in front of the camera the eyepiece's middle stops (metres): eye
+## relief, a little past the camera's near plane (0.05) so the lens is not cut.
+const EYE_DISTANCE: float = 0.07
+## The raise counts as "at the eye" from this share of the way.
+const AT_EYE_SHARE: float = 0.999
+
 ## --- Magazine swap --------------------------------------------------------
 ## The gun jolts when the new magazine seats: its muzzle rises this many
 ## degrees and the gun lifts this many metres, then the spring brings it home.
@@ -246,6 +270,12 @@ var _reload_age: float = 0.0
 var _reload_seconds: float = 0.0
 var _reloading: bool = false
 var _last_shot_frame: int = -1
+## True from the scope going up (accepted by this view) until it goes down;
+## how far the gun is raised, 0 (held) to 1 (at the eye), moved in time.
+var _scope_active: bool = false
+var _raise: float = 0.0
+## The light-only flash used while this view is hidden (made at the first such shot).
+var _hidden_flash: MuzzleFlash = null
 
 
 ## Takes `gun` (the wrapper scene's root, already instanced) as its child, holds
@@ -269,6 +299,7 @@ func setup(player: Player, weapon: Weapon, gun: Node3D, held_at: Vector3) -> voi
 	weapon.round_loading.connect(_on_round_loading)
 	weapon.round_loaded.connect(_on_round_loaded)
 	weapon.chambering.connect(_on_chambering)
+	player.scope_changed.connect(_on_scope_changed)
 	if _model != null:
 		_model.magazine_dropped.connect(_on_magazine_dropped)
 		_model.magazine_seated.connect(_on_magazine_seated)
@@ -323,6 +354,44 @@ func pose_offset() -> Vector3:
 	return position - held_position
 
 
+## How far the gun is raised to the eye, 0 (held) to 1 (at the eye); moves
+## linearly in time (the pose eases it). For tests and for the HUD.
+func raise_amount() -> float:
+	return _raise
+
+
+## True when the gun has come all the way up to the eye (the scope is up).
+func is_at_eye() -> bool:
+	return _scope_active and _raise >= AT_EYE_SHARE
+
+
+## True while this view answers the scope (it was accepted and not yet lowered).
+func is_scope_raised() -> bool:
+	return _scope_active
+
+
+## Where the gun rests when it is at the eye, in the camera's space: the
+## eyepiece's middle on the camera's axis EYE_DISTANCE in front, the gun level.
+func eye_position() -> Vector3:
+	var eyepiece: Vector3 = _model.transform * _model.eyepiece if _model != null else Vector3(0.0, 0.1, 0.0)
+	return Vector3(0.0, 0.0, -EYE_DISTANCE) - eyepiece
+
+
+## The scope went up or down. Only a gun that has a scope and is in hand
+## (this view visible) goes up; the lowering is answered only if this view
+## went up. Hides this view when it is up at the eye (in _process).
+func _on_scope_changed(scoped: bool) -> void:
+	if scoped:
+		if _scope_active or not visible or _weapon == null or _weapon.data == null or _weapon.data.scope_zoom <= 1.0:
+			return
+		_scope_active = true
+	else:
+		if not _scope_active:
+			return
+		_scope_active = false
+		visible = true
+
+
 func _process(delta: float) -> void:
 	if _player == null:
 		return
@@ -339,6 +408,9 @@ func _process(delta: float) -> void:
 	# Recoil.
 	offset += Vector3(_kick_side, _kick_lift, _kick_back)
 	turn += Vector3(_kick_pitch + _climb, 0.0, _kick_roll)
+	# What follows (sway, bob, sprint, reload, equip) fades out as the gun comes to the eye.
+	var kick_offset: Vector3 = offset
+	var kick_turn: Vector3 = turn
 
 	# Sway: the gun lags behind the head turning.
 	var yaw: float = _player.rotation.y
@@ -403,6 +475,16 @@ func _process(delta: float) -> void:
 		offset += EQUIP_OFFSET * lowered
 		turn += _radians(EQUIP_TURN_DEGREES) * lowered
 
+	# Raise to eye: toward the eye pose while the scope is up, back to the held pose
+	# after; hides this view once it is there, shows it the moment it comes down.
+	var raise_goal: float = 1.0 if _scope_active else 0.0
+	_raise = move_toward(_raise, raise_goal, step / (RAISE_SECONDS if _scope_active else LOWER_SECONDS))
+	if _scope_active and _raise >= AT_EYE_SHARE:
+		visible = false
+	var eased: float = smoothstep(0.0, 1.0, _raise)
+	offset = kick_offset + (offset - kick_offset) * (1.0 - eased) + (eye_position() - held_position) * eased
+	turn = kick_turn + (turn - kick_turn) * (1.0 - eased)
+
 	position = held_position + offset
 	rotation = turn
 	if _flash != null and _flash.is_active() and _model != null:
@@ -429,6 +511,8 @@ func _on_shot_fired(_from: Vector3, _to: Vector3, _hit: Object) -> void:
 	_flash.strength = data.flash_scale if data != null else 1.0
 	_flash.global_transform = muzzle_transform()
 	_flash.flash()
+	if is_inside_tree() and not is_visible_in_tree():
+		_light_while_hidden()
 	if data != null and data.pump_action:
 		# The pump throws the shell, a moment later (GunModel.shell_ejected).
 		if _model != null:
@@ -443,6 +527,29 @@ func _on_shot_fired(_from: Vector3, _to: Vector3, _hit: Object) -> void:
 			_model.play_bolt_cycle(span, delay, true)
 	else:
 		_eject_shell()
+
+
+## A shot while this view is hidden (the scope is up, or the player hid it): the
+## star would be drawn on a hidden gun and a hidden light gives no light, so the
+## flash's LIGHT is made by a light-only copy beside this view.
+func _light_while_hidden() -> void:
+	var parent: Node = get_parent()
+	if parent == null:
+		return
+	if _hidden_flash == null:
+		_hidden_flash = MuzzleFlash.new()
+		_hidden_flash.name = "HiddenMuzzleLight"
+		_hidden_flash.light_only = true
+		parent.add_child(_hidden_flash)
+	_hidden_flash.strength = _flash.strength
+	_hidden_flash.global_transform = muzzle_transform()
+	_hidden_flash.flash()
+
+
+func _exit_tree() -> void:
+	if _hidden_flash != null and is_instance_valid(_hidden_flash):
+		_hidden_flash.queue_free()
+	_hidden_flash = null
 
 
 func _on_reload_started(duration: float) -> void:

@@ -18,8 +18,14 @@ extends Control
 ##     --name=NAME            who to play (Anthony, Jeff, Lynette or Jessica). With
 ##                            --join: taken if the host offers it, else the first
 ##                            name it does offer
-##     --weapon=NAME          the gun to start with: pistol (default), shotgun,
-##                            rifle (the assault rifle) or sniper. Launch argument only
+##     --weapon=NAME          the weapon in hand at the start: pistol, shotgun,
+##                            rifle (the assault rifle), sniper or machete.
+##                            Launch argument only
+##     --primary=NAME         the primary carried: rifle (default), shotgun or sniper
+##     --secondary=NAME       the secondary carried: pistol (default) or machete
+##                            With no --weapon the primary is in hand; a run
+##                            with a --driver keeps the secondary in hand,
+##                            which the network tests are written for.
 ##     --level=room           play in the old single room, not a generated city
 ##     --screenshot-overview  with --screenshot: look straight down on the map
 ##     --driver=res://x.gd    add that script as a node under the scene root;
@@ -174,7 +180,7 @@ func _on_session_ended(reason: String) -> void:
 ## argument wins.
 static func parse_launch_arguments(arguments: PackedStringArray) -> Dictionary:
 	var options: Dictionary = {
-		"action": "", "address": "", "port": Net.DEFAULT_PORT, "seed": 0, "sections": 0, "sections_text": "", "players": 0, "name": "", "weapon": "", "level": -1,
+		"action": "", "address": "", "port": Net.DEFAULT_PORT, "seed": 0, "sections": 0, "sections_text": "", "players": 0, "name": "", "weapon": "", "primary": "", "secondary": "", "level": -1,
 		"bench": false, "rifle": false, "overview": false, "drivers": [] as Array[String],
 		"screenshot_path": "", "screenshot_seconds": 4.0,
 	}
@@ -200,6 +206,10 @@ static func parse_launch_arguments(arguments: PackedStringArray) -> Dictionary:
 			options["name"] = argument.trim_prefix("--name=")
 		elif argument.begins_with("--weapon="):
 			options["weapon"] = argument.trim_prefix("--weapon=")
+		elif argument.begins_with("--primary="):
+			options["primary"] = argument.trim_prefix("--primary=")
+		elif argument.begins_with("--secondary="):
+			options["secondary"] = argument.trim_prefix("--secondary=")
 		elif argument == "--level=room":
 			options["level"] = Net.Level.ROOM
 		elif argument == "--level=city":
@@ -241,11 +251,16 @@ func _apply_launch_arguments() -> void:
 		push_warning("--sections=%s is not a whole number; using %d" % [sections_text, Sections.DEFAULT_COUNT])
 	if options["level"] != -1:
 		Net.next_level = options["level"]
+	Net.wanted_primary = _carried(options["primary"], Weapons.Carry.PRIMARY, "--primary")
+	Net.wanted_secondary = _carried(options["secondary"], Weapons.Carry.SECONDARY, "--secondary")
 	if options["weapon"] != "":
 		var kind: int = Weapons.named(options["weapon"])
 		if kind < 0:
 			push_warning("--weapon=%s is not one of %s; using the pistol" % [options["weapon"], ", ".join(Weapons.NAMES)])
 		Net.wanted_weapon = Weapons.valid(kind)
+	else:
+		# The primary in hand; a driven run (the network tests) keeps the secondary.
+		Net.wanted_weapon = Net.wanted_primary if (options["drivers"] as Array).is_empty() else Net.wanted_secondary
 	if action != "":
 		# A game started by arguments: its own count and name, and no asking.
 		Net.next_party_size = options["players"]
@@ -285,6 +300,17 @@ func _apply_launch_arguments() -> void:
 
 ## Loads a script and adds an instance of it under the scene root, where it
 ## survives scene changes.
+## The kind named `text` if it is carried in `carry`, else that place's
+## default (with a warning when `text` was given and is not one of them).
+func _carried(text: String, carry: int, argument: String) -> int:
+	var kind: int = Weapons.named(text)
+	if kind >= 0 and Weapons.carry_of(kind) == carry:
+		return kind
+	if text != "":
+		push_warning("%s=%s is not carried there; using the %s" % [argument, text, Weapons.NAMES[Weapons.DEFAULT_KINDS[carry]]])
+	return Weapons.DEFAULT_KINDS[carry]
+
+
 func _add_driver(path: String) -> void:
 	var script: GDScript = load(path) as GDScript
 	if script == null:

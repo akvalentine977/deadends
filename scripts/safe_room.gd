@@ -178,6 +178,16 @@ func in_doorway(at: Vector3) -> bool:
 	return absf(local.x) <= DOOR_WIDTH / 2.0 and absf(local.z + front / 2.0) <= DOORWAY_CLEARANCE
 
 
+## True when any safe room's closed door is between `from` and `to` (see
+## blocks): nothing reaches across, a zombie's blow, a shove or a blade.
+static func any_blocks(tree: SceneTree, from: Vector3, to: Vector3) -> bool:
+	for node: Node in tree.get_nodes_in_group(GROUP):
+		var room := node as SafeRoom
+		if room != null and room.blocks(from, to):
+			return true
+	return false
+
+
 ## True when the door is closed and the straight line from world position
 ## `from` to `to` passes through it: nothing reaches across (a zombie's
 ## blow). Height is ignored, so the window does not count.

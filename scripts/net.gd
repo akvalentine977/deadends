@@ -123,11 +123,22 @@ var next_party_size: int = 0
 ## choice, and a joiner's when `auto_slot` is on (taken if offered, else the
 ## first offered).
 var wanted_slot: int = 0
-## The gun this machine's own player starts with (a Weapons.Kind): the
-## launch argument --weapon=NAME, else the pistol.
+## The weapon this machine's own player starts with IN HAND (a
+## Weapons.Kind): the launch argument --weapon=NAME, else what scripts/boot.gd
+## chooses (the primary; the pistol here, which is what the tests get).
 var wanted_weapon: int = 0
+## What it carries in each place when that place is not the one in hand:
+## --primary=NAME and --secondary=NAME.
+var wanted_primary: int = Weapons.Kind.RIFLE
+var wanted_secondary: int = Weapons.Kind.PISTOL
 ## The place this machine's own player has, or -1 before it has one.
 var my_slot: int = -1
+
+
+## What this machine's own player carries in the place that is not in hand.
+func wanted_other() -> int:
+	var asked: int = wanted_secondary if Weapons.carry_of(wanted_weapon) == Weapons.Carry.PRIMARY else wanted_primary
+	return Weapons.other_kind_for(wanted_weapon, asked)
 ## Host: the slot numbers this game uses, in order; `party_size` of them.
 var slots_in_play: Array[int] = [0, 1, 2, 3]
 ## Host: which machine plays each place, by slot number (NOBODY: none).

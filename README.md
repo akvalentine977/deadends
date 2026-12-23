@@ -39,7 +39,10 @@ Shift sprints, E opens and closes a safe room's door, Esc frees the mouse
 pointer (click to take it back). When everyone is dead, Enter on the host's
 machine starts a new round. The pistol carries 12 rounds and 96 spare; both
 are full again at the start of every section and every restarted round, and
-nothing else gives ammunition yet.
+nothing else gives ammunition yet. The start menu's Options page remaps every
+key and mouse button above (the wheel too); it is reachable only from the start
+menu, covers keyboard and mouse only (there is no gamepad support), and saves
+each change at once in the per-user settings file, not in the project folder.
 
 ### A run and its sections
 

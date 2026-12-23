@@ -88,10 +88,11 @@ const SNIPER_MODEL_PATH: String = "res://scenes/models/sniper_model.tscn"
 ## Where the sniper is held, in the camera's space: lower right like the shotgun,
 ## so the scope stays below the crosshair.
 const SNIPER_HELD_AT: Vector3 = Vector3(0.3, -0.3, -0.55)
-## The machete's wrapper (WeaponData.model_path names it too). Handle at the
-## scene's origin, blade along -Z, 0.6 m long.
+## The machete's wrapper (WeaponData.model_path names it too). The middle of the
+## handle at the scene's origin, blade along -Z, edge down, 0.6 m long.
 const MACHETE_MODEL_PATH: String = "res://scenes/models/machete_model.tscn"
-## Where the machete is held, in the camera's space.
+## Where the machete's grip is, in the camera's space: low on the right, like the
+## pistol; its blade is cocked up and inward by WeaponData.held_turn_degrees (GunView).
 const MACHETE_HELD_AT: Vector3 = Vector3(0.26, -0.26, -0.42)
 ## Where the pistol is held, in the camera's space.
 const PISTOL_HELD_AT: Vector3 = Vector3(0.22, -0.28, -0.45)
@@ -170,11 +171,6 @@ const SHOVE_BUSY: float = 0.35
 const SHOVE_JITTER: float = 0.15
 ## A zombie this far above or below the player's feet is not shoved (metres).
 const SHOVE_HEIGHT: float = 1.5
-## The blade's stand-in swing (until it has a motion of its own): how far
-## the held model turns, in degrees about X, Y and Z, and the seconds out and back.
-const SWING_TURN_DEGREES: Vector3 = Vector3(-55.0, 35.0, 40.0)
-const SWING_OUT_SECONDS: float = 0.08
-const SWING_BACK_SECONDS: float = 0.25
 ## Seconds a weapon just taken in hand cannot fire.
 const SWITCH_TIME: float = 0.4
 ## Seconds the view takes to zoom in or out when the scope goes up or down.
@@ -249,7 +245,6 @@ func _ready() -> void:
 	for gun: Weapon in guns:
 		gun.exclude_body(self)
 		gun.shot_fired.connect(_on_shot_fired)
-		gun.swung.connect(_on_swung.bind(gun))
 	health.died.connect(_on_health_died)
 	health.revived.connect(_on_health_revived)
 	_net_position = position
@@ -689,19 +684,6 @@ func _submit_shot(to: Vector3) -> void:
 func _receive_shot(to: Vector3) -> void:
 	if not is_local():
 		_flash_remote()
-
-
-## A blade was swung: its held model turns out and back (a stand-in until
-## the blade has a motion of its own). Nothing without a window.
-func _on_swung(_hits: int, gun: Weapon) -> void:
-	var view: GunView = _gun_views[guns.find(gun)]
-	var model: Node3D = view.get_node_or_null("GunModel") as Node3D if view != null else null
-	if model == null:
-		return
-	var turn := Vector3(deg_to_rad(SWING_TURN_DEGREES.x), deg_to_rad(SWING_TURN_DEGREES.y), deg_to_rad(SWING_TURN_DEGREES.z))
-	var tween: Tween = model.create_tween()
-	tween.tween_property(model, "rotation", turn, SWING_OUT_SECONDS)
-	tween.tween_property(model, "rotation", Vector3.ZERO, SWING_BACK_SECONDS)
 
 
 # --- Death -----------------------------------------------------------------

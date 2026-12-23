@@ -15,4 +15,5 @@ pellets = 3
 spread_degrees = 0.0
 melee = true
 melee_half_angle = 50.0
+held_turn_degrees = Vector3(50, 18, -8)
 model_path = "res://scenes/models/machete_model.tscn"

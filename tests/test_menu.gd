@@ -108,3 +108,16 @@ func run() -> void:
 	check(menu.address_edit.editable and menu.port_edit.editable,
 		"set_busy(false) re-enables both line edits")
 	check(not menu.quit_button.disabled, "quit_button stays enabled")
+
+	# The Options button: present, opens the controls page without emitting
+	# a play signal, stays enabled while busy, and the page's Back returns.
+	check(menu.options_button != null and menu.options_button.text == "Options", "options button exists with text 'Options'")
+	menu.set_busy(true)
+	check(not menu.options_button.disabled, "set_busy(true) leaves options_button enabled")
+	menu.set_busy(false)
+	var plays_before: int = solo_count[0] + host_ports.size() + join_addresses.size() + quit_count[0]
+	menu.options_button.pressed.emit()
+	check(menu.options_box.visible and not menu.main_box.visible, "Options shows the options box and hides main_box: got %s / %s" % [menu.options_box.visible, menu.main_box.visible])
+	check(solo_count[0] + host_ports.size() + join_addresses.size() + quit_count[0] == plays_before, "Options emits no play or quit signal")
+	menu.hide_options()
+	check(not menu.options_box.visible and menu.main_box.visible, "hide_options() brings main_box back: got %s / %s" % [menu.options_box.visible, menu.main_box.visible])

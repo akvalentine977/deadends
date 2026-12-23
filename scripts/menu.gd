@@ -12,6 +12,11 @@ extends Control
 ## hosting; game code reads player_count() and chosen_slot(). A joiner is
 ## shown the names the host offers instead (show_slot_choice) and the pick
 ## comes back as slot_chosen.
+## Options: the "Options" button swaps the controls for the options page
+## (OptionsPage, scripts/options_page.gd), where the keys and mouse buttons
+## are remapped and saved at once (through GameInput and Settings). The page is
+## reachable only from this start menu, never in a game, and covers keyboard
+## and mouse only: the game has no gamepad support and the page adds none.
 ## Scope: presentation and signal emission only. The status line is written
 ## by set_status()/set_busy(), which game code calls.
 
@@ -51,6 +56,10 @@ var main_box: VBoxContainer
 var choice_box: VBoxContainer
 var slot_buttons: Array[Button] = []
 var cancel_button: Button
+## "Options": opens the controls page.
+var options_button: Button
+## The controls page, hidden until show_options().
+var options_box: OptionsPage
 ## "Play alone".
 var solo_button: Button
 ## "Host a game".
@@ -107,6 +116,10 @@ func _ready() -> void:
 	stack.add_child(box)
 	main_box = box
 	_build_choice(stack)
+	options_box = OptionsPage.new()
+	options_box.visible = false
+	options_box.back_pressed.connect(hide_options)
+	stack.add_child(options_box)
 
 	title_label = Label.new()
 	title_label.text = "Dead Ends"
@@ -147,6 +160,10 @@ func _ready() -> void:
 	join_button = _make_button("Join a game")
 	join_button.pressed.connect(func() -> void: _emit_join())
 	box.add_child(join_button)
+
+	options_button = _make_button("Options")
+	options_button.pressed.connect(show_options)
+	box.add_child(options_button)
 
 	quit_button = _make_button("Quit")
 	quit_button.pressed.connect(func() -> void: quit_pressed.emit())
@@ -218,6 +235,22 @@ func show_slot_choice(offered: PackedInt32Array) -> void:
 func hide_slot_choice() -> void:
 	choice_box.visible = false
 	main_box.visible = true
+
+
+## Shows the controls page in place of the usual controls.
+func show_options() -> void:
+	main_box.visible = false
+	options_box.visible = true
+	options_box.refresh()
+	options_box.back_button.grab_focus()
+
+
+## Back to the usual controls.
+func hide_options() -> void:
+	options_box.cancel_capture()
+	options_box.visible = false
+	main_box.visible = true
+	options_button.grab_focus()
 
 
 ## A 24-pixel-font button with the given text.

@@ -31,8 +31,10 @@ pull that adds a file with `class_name`, or the game opens a blank window.
     godot --path ~/Projects/deadends          # play (opens the menu)
     godot --path ~/Projects/deadends -e       # open the editor
 
-Controls: W A S D move, mouse looks, left button fires, right button aims
-(a gun with a scope), R reloads, Space jumps,
+Controls: W A S D move, mouse looks, left button fires (or swings the
+machete), right button aims (a gun with a scope), R reloads, 1 takes the
+secondary weapon in hand and 2 the primary, the mouse wheel changes between
+them, F shoves with a gun in hand, Space jumps,
 Shift sprints, E opens and closes a safe room's door, Esc frees the mouse
 pointer (click to take it back). When everyone is dead, Enter on the host's
 machine starts a new round. The pistol carries 12 rounds and 96 spare; both
@@ -105,10 +107,16 @@ To try it alone on one PC, start the game twice: host in one window, join
     godot --path . -- --host --players=4 --name=Jeff
     godot --path . -- --join=127.0.0.1 --name=Lynette
 
-`--weapon=shotgun`, `--weapon=rifle` (the assault rifle) or `--weapon=sniper`
-starts you with that gun in place of the pistol; it is a launch argument only, each player
-gives their own, and it works with `--solo`, `--host`, `--join` and with
-the menu. Shotgun: a pump gun, 8 pellets of 13, 6 shells and 36 spare, one shot per
+Every player carries two weapons: a primary (the assault rifle, the shotgun
+or the sniper rifle) and a secondary (the pistol or the machete), each with
+its own rounds. With nothing asked for that is the assault rifle, in hand,
+and the pistol. `--primary=shotgun` or `--primary=sniper` and
+`--secondary=machete` choose what is carried, and `--weapon=NAME` (any of
+the five) which one is in hand at the start; they are launch arguments
+only, each player gives their own, and they work with `--solo`, `--host`,
+`--join` and with the menu (`./play.sh` takes `--primary`, `--secondary`
+and `-w`). Changing weapon drops a reload under way, and the weapon taken
+out cannot fire for 0.4 s. Shotgun: a pump gun, 8 pellets of 13, 6 shells and 36 spare, one shot per
 0.9 s, 30 m, loaded one shell at a time (the reload can be broken off by
 firing). Assault rifle: 26 a round, automatic at ten a second, 30 rounds and
 150 spare. Sniper rifle: 150 a round (one kills a zombie), no spread, 300 m,
@@ -117,7 +125,17 @@ look through its 4x scope (the view narrows, turns four times slower, and a
 stand-in scope picture is drawn). It has its own bolt-action model: the bolt
 is worked after every shot (the spent .308 case is thrown), and a reload
 opens the bolt and puts the rounds in one at a time through the top of the
-action. Bots carry the pistol.
+action. Machete: no rounds; a swing every 0.55 s takes 60 from each of the
+nearest three zombies within 2.4 m in front (two swings kill one), with
+nothing solid between; it does not cut barricades. Bots carry the assault
+rifle, in hand, and the pistol.
+
+The shove (F, with a gun in hand, not the machete): every zombie within
+2.2 m in front is pushed 3 m back and neither walks nor hits for 0.9 s; no
+damage; one shove per 0.9 s, and the gun cannot fire for 0.35 s after it.
+The host decides what moves. Bots shove a zombie that gets that close. All
+these numbers are first guesses. The machete's swing and the change of
+weapon have stand-in motions and the shove has none yet.
 
 `--players=N` is the menu's survivor count; without it a game started from
 the shell has four places and NO bots (the tests rely on that). `--name=`
@@ -159,16 +177,13 @@ Looks only: fire rate, damage and ammunition stay the pistol's.
 
     godot --path . -- --solo --level=room --gun-model=rifle
 
-`--weapon=shotgun` gives EVERY player of the session the pump shotgun
-(`data/weapons/shotgun.tres`, default pistol): the host's choice, sent to joiners
-in the welcome (a joining machine needs no flag), so every machine holds that
-weapon data and model, followers and bots included, and the host judges a
-client's pellets by the shotgun's numbers and fire rate. There is no inventory
-yet, so this is the only way to pick a gun. Through the launcher (which passes
-everything after a bare `--` to the game unchanged):
+The pump shotgun (`data/weapons/shotgun.tres`) is one player's own choice,
+sent to the host with the player, so every machine holds that weapon data
+and the host judges a client's pellets by the shotgun's numbers and fire
+rate:
 
-    ./play.sh -s -- --weapon=shotgun               # alone
-    ./play.sh -H -- --weapon=shotgun               # host; the joiner just joins
+    ./play.sh -s --primary shotgun                 # alone
+    ./play.sh -H --primary shotgun                 # host; each joiner chooses its own
     godot --path . -- --solo --seed=7 --weapon=shotgun
 
 The shotgun works its pump after every shot, throws the shell with the pump, and
@@ -281,6 +296,15 @@ worth 13, 104 for a shot), and a flood of hits (a generic request for 900 and
 more:
 
     godot --headless --path . -- --host --port=24721 --driver=res://tests/net/shotgun_driver.gd
+
+An eleventh (about 20 s) is about the two carried weapons. The host takes
+its rifle in hand before a client joins with a rifle and a machete: the
+client must see what the host holds; its rifle round must take 26 on the
+host and, after it changes weapon, its machete swing 60; its shove must
+slide the zombie 3 m on the host, unhurt; and ten shove messages in one
+frame may move the zombie only once:
+
+    godot --headless --path . -- --host --port=24731 --driver=res://tests/net/loadout_driver.gd
 
 A picture of the running game, for checking layout without playing. Leave out
 `--solo` for a picture of the menu; add `--screenshot-overview` to look

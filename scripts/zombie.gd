@@ -16,6 +16,9 @@ extends CharacterBody3D
 ## Body), tells it walk / attack / idle / death, and lights it white for 0.1 s
 ## when hit; headless it keeps the capsule, tints the capsule's own material for
 ## 0.1 s and tips it over with a Tween on death.
+## Shoved: push_back() (host) slides it away for PUSH_TIME and leaves it
+## staggered, neither walking nor hitting, until the stagger runs out; its
+## wind-up starts again. The puppets follow through the positions sent.
 ## Scope: zombies do not steer round each other, they only bump; one attack
 ## type, no sound. The model is reached only through the four play_* calls of
 ## the scene at MODEL_SCENE_PATH, so replacing the model touches no code here.
@@ -48,6 +51,8 @@ const CORNER_REACHED: float = 0.35
 
 ## Seconds of wind-up before the first attack after coming into range.
 const WINDUP_TIME: float = 0.4
+## Seconds a shove's slide lasts (the distance is covered in this time).
+const PUSH_TIME: float = 0.25
 ## Seconds the hit tint lasts.
 const FLASH_TIME: float = 0.1
 
@@ -82,6 +87,10 @@ var _model: Node3D = null
 var _flash_overlay: StandardMaterial3D = null
 ## True once this swing's attack animation has been started.
 var _swing_started: bool = false
+## Shoved: seconds of slide and of stagger left, and the slide's velocity.
+var _push_left: float = 0.0
+var _stagger_left: float = 0.0
+var _push_velocity: Vector3 = Vector3.ZERO
 
 @onready var _body: MeshInstance3D = $Body
 @onready var _health: Health = $Health
@@ -132,6 +141,16 @@ func _physics_process(delta: float) -> void:
 		return
 	if not is_on_floor():
 		velocity.y -= _gravity * delta
+
+	if _stagger_left > 0.0:
+		# Shoved: slide back, then stand a moment. No chasing and no blow.
+		_stagger_left -= delta
+		_push_left -= delta
+		velocity.x = _push_velocity.x if _push_left > 0.0 else 0.0
+		velocity.z = _push_velocity.z if _push_left > 0.0 else 0.0
+		_show_moving(false)
+		move_and_slide()
+		return
 
 	_retarget_timer -= delta
 	if target == null or not _is_target_alive() or _retarget_timer <= 0.0:
@@ -197,6 +216,28 @@ func _heading(to_target: Vector3, delta: float) -> Vector3:
 			return to_corner
 		_path_index += 1
 	return to_target
+
+
+## Host: shoves this zombie `distance` metres along the flat `direction`
+## (walls and other bodies may stop it short) and staggers it for `stagger`
+## seconds, counted from now: it does not walk or hit until then, and its
+## wind-up starts again. Does nothing to a dead zombie or a puppet.
+func push_back(direction: Vector3, distance: float, stagger: float) -> void:
+	if _dead or is_puppet:
+		return
+	var flat := Vector3(direction.x, 0.0, direction.z)
+	if flat.length() < 0.001:
+		return
+	_push_velocity = flat.normalized() * (distance / PUSH_TIME)
+	_push_left = PUSH_TIME
+	_stagger_left = maxf(stagger, PUSH_TIME)
+	_attack_timer = WINDUP_TIME
+	_swing_started = false
+
+
+## True while a shove's stagger lasts.
+func is_staggered() -> bool:
+	return _stagger_left > 0.0
 
 
 func _is_target_alive() -> bool:

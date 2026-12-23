@@ -211,21 +211,29 @@ func _merged_aabb(gun: Node3D, names: Array) -> AABB:
 	return result
 
 
-## A wrapper with no parts (the rifle, or a pistol with the slide removed): every call is
-## a safe no-op that returns false, and the marker spots come from the fallback offsets.
+## A wrapper with no parts (the rifle with its magazine taken out, or a pistol with
+## the slide removed): every animation call is a safe no-op that returns false, and
+## the muzzle and port spots come from the model's markers (or, with none, from the
+## fallback offsets).
 func _test_gun_model_missing_parts() -> void:
 	var rifle: GunModel = (load(RIFLE_SCENE) as PackedScene).instantiate() as GunModel
 	check(rifle != null, "the rifle wrapper's root is a GunModel too")
+	var magazine_node: Node = rifle.find_child("Magazine", true, false)
+	magazine_node.get_parent().remove_child(magazine_node)
+	magazine_node.free()
 	root.add_child(rifle)
 	await physics_frames(2)
-	check(not rifle.has_parts(), "the rifle has no moving parts")
-	check(not rifle.play_fire(false) and not rifle.play_fire(true) and not rifle.play_reload(1.0),
-		"every animation call on the rifle returns false")
+	check(not rifle.has_parts(), "the rifle without its magazine has no moving parts")
+	check(not rifle.play_fire(false) and not rifle.play_fire(true) and not rifle.play_reload(1.0) and not rifle.play_reload(1.0, true),
+		"every animation call on it returns false")
 	rifle.reset()
 	check(not rifle.is_slide_locked(), "a partless gun never locks its slide")
 	var muzzle: Transform3D = rifle.get_muzzle_transform()
-	check(muzzle.origin.distance_to(rifle.fallback_muzzle) < 1e-4, "the rifle's muzzle is its fallback offset, %s" % muzzle.origin)
-	check(rifle.get_ejection_transform().origin.distance_to(rifle.fallback_ejection) < 1e-4, "the rifle's ejection port is its fallback offset")
+	var marker: Node3D = rifle.find_child("Muzzle", true, false) as Node3D
+	check(muzzle.origin.distance_to(marker.global_position) < 1e-4 and muzzle.origin.z < -0.5,
+		"the rifle's muzzle is its marker, %s" % muzzle.origin)
+	check(rifle.get_ejection_transform().origin.distance_to((rifle.find_child("Ejection", true, false) as Node3D).global_position) < 1e-4,
+		"the rifle's ejection port is its marker")
 	rifle.queue_free()
 
 	var bare := GunModel.new()

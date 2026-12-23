@@ -15,9 +15,12 @@ extends Node3D
 ##                brings the gun up out of it for SPRINT_FIRE_HOLD seconds
 ##   equip        the gun rises into view on spawn, respawn and refill
 ##   reload       the whole gun dips and tilts so the magazine shows, scaled to
-##                the reload time (works for a gun with no moving parts); a
-##                one-round-at-a-time gun (the shotgun) is rolled instead so its
-##                loading port faces the player, for as long as the reload lasts
+##                the reload time (works for a gun with no moving parts; the
+##                pose is the weapon data's reload_offset and reload_turn_degrees,
+##                the rifle turning its magwell toward the player); a
+##                one-round-at-a-time gun (the shotgun, the sniper) holds that
+##                pose (its own, from the data) for as long as the reload lasts,
+##                so its loading port faces the player
 ##   dry click    a small twitch when the trigger is pulled on an empty gun
 ## and it shows the visuals of a shot: the muzzle flash and the ejected shell.
 ## Everything is driven by the weapon's signals and by the player's intent and
@@ -25,11 +28,22 @@ extends Node3D
 ## the mouse or keyboard, so a VR hand can reuse the same weapon-side code.
 ##   pump gun     after each shot the pump is worked (GunModel.play_pump) and the
 ##                spent shell is thrown when it is full back, not by the shot
+##   bolt gun     the same with the bolt (GunModel.play_bolt_cycle: handle up, back,
+##                the case thrown, forward, down). Its reload (one round at a
+##                time) opens the bolt at the start and holds it open while the
+##                rounds go in through the top; reload_finished closes it, quickly
+##                (also when a shot cancelled the reload: the shot's own cycle then
+##                takes over). The chamber step after an empty start closes the
+##                bolt (that chambers the first round); the next round's loading
+##                opens it again.
 ##   reload parts the old magazine falls to the floor (a DroppedMagazine, a
 ##                world object that stays until the end of the map section) and
 ##                the whole gun jolts up when the new one seats
 ## Recoil, camera kick and the flash are scaled by the weapon data's recoil_scale
-## and flash_scale; the shell thrown is the data's casing.
+## and flash_scale; the shell thrown is the data's casing. An automatic gun
+## kicks once per shot, so the kicks pile up on the springs while the trigger is
+## held (each is scaled down by recoil_scale to keep a burst steady). A model with
+## no slide (the rifle) jolts the whole gun when a reload from empty releases its bolt.
 ## Side effects: adds a MuzzleFlash and, per shot, an EjectedShell as children;
 ## adds a DroppedMagazine to the level (the topmost ancestor below the tree
 ## root) per reload; moves itself (position and rotation) every frame; calls
@@ -56,6 +70,16 @@ const RECOIL_ROLL_DEGREES: float = 2.5
 ## A VR build must switch this off (a moving view in a headset sickens).
 const CAMERA_KICK_PITCH_DEGREES: float = 1.4
 const CAMERA_KICK_YAW_DEGREES: float = 0.35
+## An automatic gun's muzzle also climbs while the trigger is held: each shot
+## adds this many degrees (times recoil_scale) to a slow climb that is added to
+## the gun's pitch, up to the cap (times recoil_scale), and which sinks back at
+## AUTO_CLIMB_DECAY (1/s) when the shots stop. The springs alone leave a burst
+## as steady shaking with no climb at all (their kicks die within 0.2 s). Only a
+## WeaponData.automatic gun climbs, and the camera does not (its kick is the
+## spring's only). The aim never moves.
+const AUTO_CLIMB_PER_SHOT_DEGREES: float = 0.3
+const AUTO_CLIMB_MAX_DEGREES: float = 2.5
+const AUTO_CLIMB_DECAY: float = 1.5
 ## The spring: stiffness (1/s^2) and damping (1/s). ~ 22 rad/s, damping ratio ~0.55.
 const SPRING_STIFFNESS: float = 480.0
 const SPRING_DAMPING: float = 24.0
@@ -70,6 +94,15 @@ const SPRING_MAX_STEP: float = 1.0 / 120.0
 const PUMP_START_DELAY: float = 0.2
 const PUMP_MAX_SECONDS: float = 0.5
 const PUMP_END_MARGIN: float = 0.05
+
+## A bolt cycle takes at most this long (it is otherwise as long as the fire
+## interval allows, like the pump: it starts PUMP_START_DELAY after the shot and
+## is done PUMP_END_MARGIN before the next shot is allowed). A reload's bolt opens
+## in BOLT_OPEN_SECONDS; closing it again takes GunModel.BOLT_CLOSE_SECONDS, which
+## must not be more than PUMP_START_DELAY so a shot that cancels a reload finds the
+## bolt closed before its own cycle starts.
+const BOLT_MAX_SECONDS: float = 1.0
+const BOLT_OPEN_SECONDS: float = 0.3
 
 ## --- Dry click ------------------------------------------------------------
 const DRY_BACK: float = 0.010
@@ -115,6 +148,8 @@ const EQUIP_OFFSET: Vector3 = Vector3(0.05, -0.28, 0.06)
 const EQUIP_TURN_DEGREES: Vector3 = Vector3(-40.0, 0.0, 12.0)
 
 ## --- Reload motion --------------------------------------------------------
+## The pistol's pose, used when there is no weapon data (WeaponData.reload_offset
+## and reload_turn_degrees have the same defaults and are what a gun uses).
 ## Offset and turn at the middle of a reload: the gun dips, comes toward the
 ## middle and rolls its top to the left, with the muzzle up, so the magazine
 ## drops into view. It eases in over the first RELOAD_EASE share of the reload
@@ -124,15 +159,13 @@ const RELOAD_TURN_DEGREES: Vector3 = Vector3(10.0, -55.0, 12.0)
 const RELOAD_EASE: float = 0.2
 const RELOAD_FOLLOW_RATE: float = 18.0
 
-## --- Shotgun reload pose ----------------------------------------------------
-## While a one-round-at-a-time reload lasts the gun is rolled onto its left side
-## (so the loading port on its underside turns toward the player), its muzzle
-## swung to the left across the body and tipped up, and it comes to the middle.
-## Offset (camera space, metres) and turn (degrees about X, Y, Z, applied roll
-## first); it follows the reload (weight toward 1 while reloading, toward 0 when
-## it ends or a shot cancels it) at RELOAD_FOLLOW_RATE.
-const SHOTGUN_RELOAD_OFFSET: Vector3 = Vector3(-0.12, 0.06, 0.02)
-const SHOTGUN_RELOAD_TURN_DEGREES: Vector3 = Vector3(20.0, 50.0, -80.0)
+## --- One-round-at-a-time reload pose ----------------------------------------
+## While a one-round-at-a-time reload lasts the gun holds the weapon data's
+## reload_offset and reload_turn_degrees (the shotgun: rolled onto its left side so
+## the loading port on its underside turns toward the player, its muzzle swung to
+## the left across the body and tipped up; the sniper: tipped back so the top of
+## the action faces the player). It follows the reload (weight toward 1 while
+## reloading, toward 0 when it ends or a shot cancels it) at RELOAD_FOLLOW_RATE.
 ## A round going in jolts the gun a little (the magazine's seat jolt is bigger).
 const SHELL_JOLT_PITCH_DEGREES: float = 1.0
 const SHELL_JOLT_LIFT: float = 0.005
@@ -142,6 +175,11 @@ const SHELL_JOLT_LIFT: float = 0.005
 ## degrees and the gun lifts this many metres, then the spring brings it home.
 const SEAT_JOLT_PITCH_DEGREES: float = 2.5
 const SEAT_JOLT_LIFT: float = 0.012
+## A reload from empty on a gun with no slide ends with the bolt released: a short
+## sharp kick of the whole gun, this far back (metres) and this many degrees of
+## muzzle-up (bigger than the seat jolt's lift, over in about 0.15 s).
+const BOLT_JOLT_BACK: float = 0.022
+const BOLT_JOLT_PITCH_DEGREES: float = 1.8
 ## The dropped magazine takes the gun's motion (relative to the camera) plus
 ## the player's velocity; the gun's own part is capped at this speed (m/s) so a
 ## hitch cannot throw it.
@@ -191,6 +229,8 @@ var _cam_pitch: float = 0.0
 var _cam_pitch_speed: float = 0.0
 var _cam_yaw: float = 0.0
 var _cam_yaw_speed: float = 0.0
+## The automatic gun's muzzle climb, radians.
+var _climb: float = 0.0
 ## Seconds since the last shot (large: none yet).
 var _since_shot: float = 1000.0
 var _last_yaw: float = 0.0
@@ -232,6 +272,7 @@ func setup(player: Player, weapon: Weapon, gun: Node3D, held_at: Vector3) -> voi
 	if _model != null:
 		_model.magazine_dropped.connect(_on_magazine_dropped)
 		_model.magazine_seated.connect(_on_magazine_seated)
+		_model.bolt_released.connect(_on_bolt_released)
 		_model.shell_ejected.connect(_eject_shell)
 	_last_yaw = player.rotation.y
 	_last_pitch = player.head.rotation.x
@@ -258,6 +299,7 @@ func equip() -> void:
 	_cam_pitch_speed = 0.0
 	_cam_yaw = 0.0
 	_cam_yaw_speed = 0.0
+	_climb = 0.0
 	_apply_camera_kick()
 	if _model != null:
 		_model.reset()
@@ -269,6 +311,11 @@ func muzzle_transform() -> Transform3D:
 	if _model != null:
 		return _model.get_muzzle_transform()
 	return global_transform * Transform3D(Basis.IDENTITY, Vector3(0.0, 0.0, -0.2))
+
+
+## How far an automatic gun's muzzle has climbed in the burst so far, in degrees (for tests).
+func climb_degrees() -> float:
+	return rad_to_deg(_climb)
 
 
 ## How far the gun is from its held position right now (metres), for tests.
@@ -283,6 +330,7 @@ func _process(delta: float) -> void:
 	if step <= 0.0:
 		return
 	_step_kick(step)
+	_climb *= exp(-AUTO_CLIMB_DECAY * step)
 	_since_shot += step
 	_apply_camera_kick()
 	var offset: Vector3 = Vector3.ZERO
@@ -290,7 +338,7 @@ func _process(delta: float) -> void:
 
 	# Recoil.
 	offset += Vector3(_kick_side, _kick_lift, _kick_back)
-	turn += Vector3(_kick_pitch, 0.0, _kick_roll)
+	turn += Vector3(_kick_pitch + _climb, 0.0, _kick_roll)
 
 	# Sway: the gun lags behind the head turning.
 	var yaw: float = _player.rotation.y
@@ -339,8 +387,13 @@ func _process(delta: float) -> void:
 			var progress: float = clampf(_reload_age / maxf(_reload_seconds, 0.01), 0.0, 1.0)
 			reload_target = smoothstep(0.0, RELOAD_EASE, progress) * (1.0 - smoothstep(1.0 - RELOAD_EASE, 1.0, progress))
 	_reload_weight = lerpf(_reload_weight, reload_target, 1.0 - exp(-RELOAD_FOLLOW_RATE * step))
-	offset += (SHOTGUN_RELOAD_OFFSET if rolled else RELOAD_OFFSET) * _reload_weight
-	turn += _radians(SHOTGUN_RELOAD_TURN_DEGREES if rolled else RELOAD_TURN_DEGREES) * _reload_weight
+	var swap_offset: Vector3 = RELOAD_OFFSET
+	var swap_turn: Vector3 = RELOAD_TURN_DEGREES
+	if _weapon != null and _weapon.data != null:
+		swap_offset = _weapon.data.reload_offset
+		swap_turn = _weapon.data.reload_turn_degrees
+	offset += swap_offset * _reload_weight
+	turn += _radians(swap_turn) * _reload_weight
 
 	# Equip: starts lowered, rises with an ease-out.
 	if _equip_age < EQUIP_SECONDS:
@@ -369,6 +422,8 @@ func _on_shot_fired(_from: Vector3, _to: Vector3, _hit: Object) -> void:
 		_model.play_fire(_weapon.in_magazine <= 0)
 	_kick(RECOIL_BACK * recoil, deg_to_rad(RECOIL_PITCH_DEGREES) * recoil, true, recoil)
 	_cam_pitch += deg_to_rad(CAMERA_KICK_PITCH_DEGREES) * recoil
+	if data != null and data.automatic:
+		_climb = minf(_climb + deg_to_rad(AUTO_CLIMB_PER_SHOT_DEGREES) * recoil, deg_to_rad(AUTO_CLIMB_MAX_DEGREES) * recoil)
 	_cam_yaw += deg_to_rad(_rng.randf_range(-CAMERA_KICK_YAW_DEGREES, CAMERA_KICK_YAW_DEGREES)) * recoil
 	_since_shot = 0.0
 	_flash.strength = data.flash_scale if data != null else 1.0
@@ -380,6 +435,12 @@ func _on_shot_fired(_from: Vector3, _to: Vector3, _hit: Object) -> void:
 			var delay: float = minf(PUMP_START_DELAY, data.fire_interval * 0.25)
 			var span: float = clampf(data.fire_interval - delay - PUMP_END_MARGIN, GunModel.MIN_PUMP_SECONDS, PUMP_MAX_SECONDS)
 			_model.play_pump(span, delay, true)
+	elif data != null and data.bolt_action:
+		# The bolt cycle throws the case at full back (GunModel.shell_ejected).
+		if _model != null:
+			var delay: float = minf(PUMP_START_DELAY, data.fire_interval * 0.25)
+			var span: float = clampf(data.fire_interval - delay - PUMP_END_MARGIN, GunModel.MIN_BOLT_SECONDS, BOLT_MAX_SECONDS)
+			_model.play_bolt_cycle(span, delay, true)
 	else:
 		_eject_shell()
 
@@ -389,13 +450,18 @@ func _on_reload_started(duration: float) -> void:
 	_reload_age = 0.0
 	_reload_seconds = duration
 	if _model != null and not _loads_one_at_a_time():
-		_model.play_reload(duration)
+		_model.play_reload(duration, _weapon.in_magazine <= 0)
+	elif _model != null and _is_bolt_gun():
+		_model.play_bolt_open(BOLT_OPEN_SECONDS)
 
 
 ## A one-round-at-a-time reload loads its next round: the shell comes in, to
 ## arrive when the round counts as loaded (`duration` from now).
 func _on_round_loading(duration: float) -> void:
 	if _model != null:
+		if _is_bolt_gun():
+			# Opens the bolt again after a chamber step closed it; a no-op when it is open.
+			_model.play_bolt_open(BOLT_OPEN_SECONDS)
 		_model.play_shell_insert(duration)
 
 
@@ -408,7 +474,15 @@ func _on_round_loaded(_in_magazine: int) -> void:
 ## The first round of a reload from empty is in: the pump that chambers it.
 func _on_chambering(duration: float) -> void:
 	if _model != null:
-		_model.play_pump(duration, 0.0, false)
+		if _is_bolt_gun():
+			_model.play_bolt_close(duration)
+		else:
+			_model.play_pump(duration, 0.0, false)
+
+
+## True when the weapon is worked by a bolt (WeaponData.bolt_action).
+func _is_bolt_gun() -> bool:
+	return _weapon != null and _weapon.data != null and _weapon.data.bolt_action
 
 
 ## True when the weapon's reload loads one round at a time.
@@ -438,6 +512,13 @@ func _on_magazine_seated() -> void:
 	_kick_lift += SEAT_JOLT_LIFT
 
 
+## A reload from empty has released the bolt (a model with no slide): the whole
+## gun jolts, sharply.
+func _on_bolt_released() -> void:
+	_kick_back += BOLT_JOLT_BACK
+	_kick_pitch += deg_to_rad(BOLT_JOLT_PITCH_DEGREES)
+
+
 ## The node dropped magazines are added to: the topmost ancestor below the tree
 ## root (the level in the game), so they are not carried with the camera or
 ## listed among the players.
@@ -465,7 +546,12 @@ func _track_gun_motion(step: float) -> void:
 func _on_reload_finished() -> void:
 	_reloading = false
 	if _model != null:
-		_model.reset()
+		if _model.is_bolt_open():
+			# The bolt was held open for the loading: close it (a round still on its
+			# way in vanishes); a shot that cancelled the reload follows at once.
+			_model.play_bolt_close(GunModel.BOLT_CLOSE_SECONDS)
+		else:
+			_model.reset()
 
 
 func _on_dry_fired() -> void:
@@ -518,7 +604,7 @@ func _eject_shell() -> void:
 	var port: Transform3D = _model.get_ejection_transform() if _model != null \
 			else global_transform
 	var shell := EjectedShell.new()
-	shell.kind = EjectedShell.Kind.SHOTSHELL_12GA if _weapon.data.casing == 1 else EjectedShell.Kind.BRASS_9MM
+	shell.kind = EjectedShell.kind_for_casing(_weapon.data.casing)
 	shell.top_level = true
 	add_child(shell)
 	var local_velocity := Vector3(

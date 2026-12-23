@@ -1,0 +1,36 @@
+[gd_scene load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://scripts/gun_model.gd" id="1"]
+[ext_resource type="PackedScene" path="res://assets/models/local/sniper_parts.glb" id="2"]
+
+; Wrapper for the AI-generated bolt-action sniper rifle, cut into parts (see
+; assets/models/CREDITS.md). Grip at the origin (the point the hand holds: the
+; wrist of the stock, behind the trigger guard, below and behind the action),
+; barrel along -Z, 1.1 m long (a long rifle; the model is 1.0 long, so Fit
+; scales by 1.1). The model is upright with its long axis along Z, the MUZZLE
+; toward -Z (z = -0.502) and the stock toward +Z; the gun's right is +X (the
+; Ejection marker is at x = +0.028, the bolt handle sticks out to +X). So it
+; needs no turn. The grip point in the model is (0, -0.03, 0.21), found from
+; the mesh's profile (the narrow wrist behind the trigger at z = 0.21); scaled by
+; 1.1 it is (0, -0.033, 0.231), so Fit's origin is (0, 0.033, -0.231).
+; The root script (GunModel) animates the part named Bolt (its origin is on the
+; bore axis; turning it about the model's Z lifts the handle, sliding it +Z opens
+; the action) and the Round (one .308 cartridge, hidden at rest), and uses the
+; markers Muzzle, Ejection and LoadingPort (top of the action) inside the model.
+; The Round is carried in from low on the player's left and pressed DOWN into the
+; port: shell_approach is UP, and shell_fetch_start (the gun's space) is where it
+; starts, relative to the port.
+; To swap the model, replace the instance under "Fit" and fix "Fit" so that the
+; contract above holds.
+
+[node name="SniperModel" type="Node3D"]
+script = ExtResource("1")
+fallback_muzzle = Vector3(0.0017, 0.0853, -0.783)
+fallback_ejection = Vector3(0.0308, 0.088, -0.1265)
+shell_fetch_start = Vector3(-0.35, 0.8, 0.2)
+shell_approach = Vector3(0.7, 0.7, 0)
+
+[node name="Fit" type="Node3D" parent="."]
+transform = Transform3D(1.1, 0, 0, 0, 1.1, 0, 0, 0, 1.1, 0, 0.033, -0.231)
+
+[node name="Model" parent="Fit" instance=ExtResource("2")]

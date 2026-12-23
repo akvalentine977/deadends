@@ -111,8 +111,10 @@ firing). Assault rifle: 26 a round, automatic at ten a second, 30 rounds and
 150 spare. Sniper rifle: 150 a round (one kills a zombie), no spread, 300 m,
 one shot per 1.2 s, 5 rounds and 30 spare; hold the right mouse button to
 look through its 4x scope (the view narrows, turns four times slower, and a
-stand-in scope picture is drawn); it shows the rifle model, as the assault
-rifle does. Bots carry the pistol.
+stand-in scope picture is drawn). It has its own bolt-action model: the bolt
+is worked after every shot (the spent .308 case is thrown), and a reload
+opens the bolt and puts the rounds in one at a time through the top of the
+action. Bots carry the pistol.
 
 `--players=N` is the menu's survivor count; without it a game started from
 the shell has four places and NO bots (the tests rely on that). `--name=`

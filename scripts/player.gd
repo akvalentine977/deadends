@@ -60,6 +60,12 @@ const SHOTGUN_MODEL_PATH: String = "res://scenes/models/shotgun_model.tscn"
 ## Where the shotgun is held, in the camera's space: lower and further right
 ## than the pistol, like the rifle, so its stock stays out of the middle of the view.
 const SHOTGUN_HELD_AT: Vector3 = Vector3(0.3, -0.3, -0.55)
+## The sniper rifle's wrapper (WeaponData.model_path names it too). Grip at the
+## scene's origin (the wrist of the stock), barrel along -Z, 1.1 m long.
+const SNIPER_MODEL_PATH: String = "res://scenes/models/sniper_model.tscn"
+## Where the sniper is held, in the camera's space: lower right like the shotgun,
+## so the scope stays below the crosshair.
+const SNIPER_HELD_AT: Vector3 = Vector3(0.3, -0.3, -0.55)
 ## Where the pistol is held, in the camera's space.
 const PISTOL_HELD_AT: Vector3 = Vector3(0.22, -0.28, -0.45)
 
@@ -492,6 +498,8 @@ func _add_gun_model() -> void:
 		held_at = RIFLE_HELD_AT
 	elif model_path == SHOTGUN_MODEL_PATH:
 		held_at = SHOTGUN_HELD_AT
+	elif model_path == SNIPER_MODEL_PATH:
+		held_at = SNIPER_HELD_AT
 	_gun_view.setup(self, weapon, gun, held_at)
 
 

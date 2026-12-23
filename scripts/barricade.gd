@@ -160,6 +160,9 @@ func host_apply_hit(sender: int, now_msec: int = -1) -> bool:
 	if shooter == null:
 		return false
 	var data: WeaponData = shooter.weapon.data
+	# A blade in hand: it does not cut barricades, and no shot was fired.
+	if data.melee:
+		return false
 	if _distance_from(shooter.weapon.global_position) > data.max_range + HitRules.RANGE_SLACK:
 		return false
 	if not HitRules.spend_token(sender, data, Time.get_ticks_msec() if now_msec < 0 else now_msec):

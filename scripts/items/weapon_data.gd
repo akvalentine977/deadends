@@ -28,6 +28,17 @@ extends Resource
 ## Half-angle of the random cone each pellet is fired into, in degrees.
 @export var spread_degrees: float = 0.0
 
+## --- A blade or a club ---------------------------------------------------------
+
+## True: a melee weapon. It uses no rounds and never reloads; the trigger
+## swings it, once per `fire_interval`. A swing hurts the nearest living
+## zombies (at most `pellets` of them, `damage` each, as melee damage) that
+## are within `max_range` metres and within `melee_half_angle` of where the
+## player looks, with nothing solid between.
+@export var melee: bool = false
+## Degrees either side of the view's direction a swing reaches (melee only).
+@export var melee_half_angle: float = 50.0
+
 ## --- Aiming through a scope ---------------------------------------------------
 
 ## How many times closer things look while the player aims (the aim intent,

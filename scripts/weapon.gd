@@ -18,12 +18,22 @@ extends Node3D
 ## not in the chamber step, CANCELS it and fires at once (when the cooldown
 ## allows). reload_started and reload_finished come once each per reload, in
 ## every case (the HUD's "Reloading" text relies on that pair).
+## Melee: with WeaponData.melee the trigger swings instead (try_fire): no
+## rounds, no ray, no shot_fired. The swing asks the host to hurt the nearest
+## zombies in reach in front (see WeaponData.melee) and emits swung.
+## Carried, not in hand: a Player has two of these and uses one at a time. The
+## one put away is told holster() (a reload under way is dropped, nothing
+## loaded), and the one taken out ready_in() (it cannot fire for that long).
 ## Scope: no recoil here (the owner's view does that, scripts/gun_view.gd), no
 ## projectile weapons, no sound yet.
 
 ## Physics layers a shot can hit: world (layer 1), zombies (layer 3) and
 ## barricades (layer 4), as a bit mask: 0b1101. Players (layer 2) are not hit.
 const HIT_MASK: int = 0b1101
+## Layers that stop a blade on its way to a zombie: world and barricades.
+const MELEE_BLOCK_MASK: int = 0b1001
+## Metres above a zombie's feet that a swing is measured to (its chest).
+const MELEE_AIM_HEIGHT: float = 1.0
 
 ## Emitted for every pellet: where it started, where it ended, and what it hit
 ## (null for a miss). Used for the shot's network message and tests.
@@ -49,6 +59,8 @@ signal chambering(duration: float)
 ## start (nothing in reserve): the "click" of an empty gun. At most once per
 ## fire interval, so a trigger held or buffered for a moment is not a burst.
 signal dry_fired
+## A melee weapon was swung; `hits` is how many zombies it reached (0: a miss).
+signal swung(hits: int)
 
 @export var data: WeaponData
 
@@ -99,6 +111,8 @@ func _physics_process(delta: float) -> void:
 ## True when a shot would go off right now (a one-at-a-time reload with a round
 ## loaded, outside its chamber step, counts as ready: the shot cancels it).
 func can_fire() -> bool:
+	if data != null and data.melee:
+		return _cooldown <= 0.0
 	return data != null and _cooldown <= 0.0 and in_magazine > 0 \
 			and (not is_reloading or can_interrupt_reload())
 
@@ -118,6 +132,12 @@ func can_interrupt_reload() -> bool:
 func try_fire() -> bool:
 	if data == null:
 		return false
+	if data.melee:
+		if _cooldown > 0.0:
+			return false
+		_cooldown = data.fire_interval
+		swung.emit(_swing())
+		return true
 	if is_reloading:
 		if not can_interrupt_reload():
 			return false
@@ -142,7 +162,7 @@ func try_fire() -> bool:
 ## pump gun does not start one while its action is still cycling after a shot
 ## (the cooldown): the caller may ask again, as the player's held reload key does.
 func start_reload() -> bool:
-	if data == null or is_reloading:
+	if data == null or is_reloading or data.melee:
 		return false
 	if in_magazine >= data.magazine_size or in_reserve == 0:
 		return false
@@ -219,6 +239,18 @@ func _end_reload() -> void:
 	reload_finished.emit()
 
 
+## Put away: a reload under way is dropped (reload_finished comes, and no
+## round of an unfinished step is loaded).
+func holster() -> void:
+	if is_reloading:
+		_end_reload()
+
+
+## Taken out: no shot for the next `seconds`, at least.
+func ready_in(seconds: float) -> void:
+	_cooldown = maxf(_cooldown, seconds)
+
+
 ## Back to a full magazine and the starting reserve, for a new round.
 func refill() -> void:
 	if data == null:
@@ -233,6 +265,50 @@ func refill() -> void:
 	ammo_changed.emit(in_magazine, in_reserve)
 	if was_reloading:
 		reload_finished.emit()
+
+
+## The zombies a swing made now would reach, nearest first, at most
+## WeaponData.pellets of them: alive, within max_range of this node (measured
+## to the chest), within melee_half_angle of forward, and with no wall,
+## barricade or closed safe-room door between.
+func melee_targets() -> Array[Node3D]:
+	var found: Array[Node3D] = []
+	if data == null or not is_inside_tree():
+		return found
+	var origin: Vector3 = global_position
+	var forward: Vector3 = -global_transform.basis.z
+	var space: PhysicsDirectSpaceState3D = get_world_3d().direct_space_state
+	var ranked: Array = []
+	for node: Node in get_tree().get_nodes_in_group("zombies"):
+		var zombie := node as Node3D
+		var health: Health = Health.find_on(zombie)
+		if zombie == null or health == null or health.is_dead:
+			continue
+		var chest: Vector3 = zombie.global_position + Vector3.UP * MELEE_AIM_HEIGHT
+		var reach: Vector3 = chest - origin
+		var distance: float = reach.length()
+		if distance > data.max_range:
+			continue
+		if distance > 0.01 and forward.angle_to(reach) > deg_to_rad(data.melee_half_angle):
+			continue
+		if SafeRoom.any_blocks(get_tree(), origin, chest):
+			continue
+		var query := PhysicsRayQueryParameters3D.create(origin, chest, MELEE_BLOCK_MASK, _excluded)
+		if not space.intersect_ray(query).is_empty():
+			continue
+		ranked.append([distance, zombie])
+	ranked.sort_custom(func(a: Array, b: Array) -> bool: return float(a[0]) < float(b[0]))
+	for entry: Array in ranked.slice(0, maxi(data.pellets, 1)):
+		found.append(entry[1] as Node3D)
+	return found
+
+
+## One swing: asks for melee damage on every zombie in reach. Returns how many.
+func _swing() -> int:
+	var targets: Array[Node3D] = melee_targets()
+	for zombie: Node3D in targets:
+		Health.find_on(zombie).request_damage(data.damage, owner, Health.KIND_MELEE)
+	return targets.size()
 
 
 ## Casts one ray forward (with random spread) and damages what it hits.

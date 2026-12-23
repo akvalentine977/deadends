@@ -51,6 +51,10 @@ extends Node3D
 ## way, with the bot's health (dead if it was dead). When a machine leaves,
 ## a bot takes its player's place the same way. A bot's use intent works a
 ## door in its reach, on the host (_handle_bot_use).
+## What a bot has in hand and what it carries besides.
+const BOT_WEAPON: int = Weapons.Kind.RIFLE
+const BOT_OTHER: int = Weapons.Kind.PISTOL
+
 ## The use key: every machine watches its own player's `wants_use` intent
 ## (_handle_use), shows what it would do when a safe room's door is in
 ## reach, and passes a fresh press to the door, which asks the host.
@@ -206,13 +210,13 @@ func _ready() -> void:
 	if multiplayer.is_server():
 		# The host (or a solo player) creates its own player straight away.
 		Net.ready_peers = [multiplayer.get_unique_id()]
-		_create_player_everywhere(multiplayer.get_unique_id(), Net.my_slot, Vector3.INF, INF, Weapons.valid(Net.wanted_weapon))
+		_create_player_everywhere(multiplayer.get_unique_id(), Net.my_slot, Vector3.INF, INF, Weapons.valid(Net.wanted_weapon), Net.wanted_other())
 		if Net.bots:
 			for slot: int in Net.free_slots():
-				_create_player_everywhere(Net.bot_id(slot), slot)
+				_create_player_everywhere(Net.bot_id(slot), slot, Vector3.INF, INF, BOT_WEAPON, BOT_OTHER)
 	else:
 		# Last, so the level is fully built before any world message arrives.
-		request_world.rpc_id(1, Net.wanted_weapon)
+		request_world.rpc_id(1, Net.wanted_weapon, Net.wanted_other())
 
 
 ## Every Player node in the game, in the order they joined.
@@ -507,10 +511,11 @@ func _receive_section_complete(section_number: int, count: int) -> void:
 # --- Players joining and leaving -------------------------------------------
 
 ## Runs on the host: a machine has loaded this scene and wants the world.
-## `weapon_kind` is the gun its player is to carry (a Weapons.Kind; anything
-## else counts as the pistol).
+## `weapon_kind` is the weapon its player is to have in hand (a Weapons.Kind;
+## anything else counts as the pistol) and `other_kind` what it carries in
+## its other place (anything that does not belong there: that place's default).
 @rpc("any_peer", "call_remote", "reliable")
-func request_world(weapon_kind: int = Weapons.Kind.PISTOL) -> void:
+func request_world(weapon_kind: int = Weapons.Kind.PISTOL, other_kind: int = -1) -> void:
 	if not multiplayer.is_server():
 		return
 	var id: int = multiplayer.get_remote_sender_id()
@@ -535,7 +540,7 @@ func request_world(weapon_kind: int = Weapons.Kind.PISTOL) -> void:
 			_receive_section_complete.rpc_id(id, Net.section, Net.section_count)
 	# Then what already exists, sent to the newcomer only...
 	for one: Player in all_players():
-		_receive_player.rpc_id(id, one.peer_id, one.position, one.slot, one.rotation.y, one.weapon_kind)
+		_receive_player.rpc_id(id, one.peer_id, one.position, one.slot, one.rotation.y, one.weapon_kind, one.other_kind)
 		one.health.send_state_to(id)
 	spawner.send_world_to(id)
 	waves.send_state_to(id)
@@ -551,7 +556,7 @@ func request_world(weapon_kind: int = Weapons.Kind.PISTOL) -> void:
 			city.start_room.send_state_to(id)
 	# ...then the newcomer's own player, created on every machine.
 	Net.ready_peers.append(id)
-	var newcomer: Player = _create_player_everywhere(id, slot, at, facing, Weapons.valid(weapon_kind))
+	var newcomer: Player = _create_player_everywhere(id, slot, at, facing, Weapons.valid(weapon_kind), other_kind)
 	if taken_over and newcomer != null:
 		if bot_dead:
 			newcomer.health.apply_damage(LETHAL_DAMAGE)
@@ -572,13 +577,15 @@ func _refresh_round() -> void:
 ## Host only: creates the player for `id`, holding place `slot`, here and on
 ## every ready machine, and returns it. `at` and `facing` default to a free
 ## start point and the start's facing.
-func _create_player_everywhere(id: int, slot: int, at: Vector3 = Vector3.INF, facing: float = INF, weapon_kind: int = Weapons.Kind.PISTOL) -> Player:
+func _create_player_everywhere(id: int, slot: int, at: Vector3 = Vector3.INF, facing: float = INF, weapon_kind: int = Weapons.Kind.PISTOL, other_kind: int = -1) -> Player:
 	if at == Vector3.INF:
 		at = _free_spawn_point()
 	if facing == INF:
 		facing = _start_facing()
-	var one: Player = _create_player(id, at, slot, facing, weapon_kind)
-	Net.send_ready(self, &"_receive_player", [id, at, slot, facing, weapon_kind])
+	var one: Player = _create_player(id, at, slot, facing, weapon_kind, other_kind)
+	if one == null:
+		return null
+	Net.send_ready(self, &"_receive_player", [id, at, slot, facing, one.weapon_kind, one.other_kind])
 	return one
 
 
@@ -606,15 +613,16 @@ func _free_spawn_point() -> Vector3:
 
 
 @rpc("authority", "call_remote", "reliable")
-func _receive_player(id: int, at: Vector3, slot: int, facing: float, weapon_kind: int) -> void:
-	_create_player(id, at, slot, facing, weapon_kind)
+func _receive_player(id: int, at: Vector3, slot: int, facing: float, weapon_kind: int, other_kind: int) -> void:
+	_create_player(id, at, slot, facing, weapon_kind, other_kind)
 
 
 ## Creates the Player node for `id` on this machine and returns it (null if
 ## it exists already). A bot (an id below zero) gets its brain on the host.
 ## `facing` INF: the start's facing for this machine's own player.
-## `weapon_kind`: the gun it carries (bots carry the pistol).
-func _create_player(id: int, at: Vector3, slot: int = -1, facing: float = INF, weapon_kind: int = Weapons.Kind.PISTOL) -> Player:
+## `weapon_kind`: the weapon in its hand; `other_kind`: what it carries in
+## its other place (-1: that place's default).
+func _create_player(id: int, at: Vector3, slot: int = -1, facing: float = INF, weapon_kind: int = Weapons.Kind.PISTOL, other_kind: int = -1) -> Player:
 	var old: Node = players_root.get_node_or_null(str(id))
 	if old != null:
 		if not old.is_queued_for_deletion():
@@ -626,6 +634,7 @@ func _create_player(id: int, at: Vector3, slot: int = -1, facing: float = INF, w
 	one.peer_id = id
 	one.slot = slot
 	one.weapon_kind = Weapons.valid(weapon_kind)
+	one.other_kind = Weapons.other_kind_for(one.weapon_kind, other_kind)
 	one.position = at
 	if facing != INF:
 		one.rotation.y = facing
@@ -684,7 +693,7 @@ func _on_peer_left(id: int) -> void:
 	if gone == null or not Net.bots or not Net.slots_in_play.has(gone.slot):
 		return
 	# A bot takes the place over, where the player stood and as it was.
-	var bot: Player = _create_player_everywhere(Net.bot_id(gone.slot), gone.slot, gone.position, gone.rotation.y)
+	var bot: Player = _create_player_everywhere(Net.bot_id(gone.slot), gone.slot, gone.position, gone.rotation.y, BOT_WEAPON, BOT_OTHER)
 	if bot == null:
 		return
 	if not gone.is_alive():
@@ -705,14 +714,27 @@ func _on_session_ended(_reason: String) -> void:
 
 func _wire_hud(local: Player) -> void:
 	local.health.health_changed.connect(hud.set_health)
-	local.weapon.ammo_changed.connect(hud.set_ammo)
-	local.weapon.reload_started.connect(func(_duration: float) -> void: hud.set_reloading(true))
-	local.weapon.reload_finished.connect(func() -> void: hud.set_reloading(false))
+	# Both carried weapons report; the HUD shows the one in hand.
+	for gun: Weapon in local.guns:
+		gun.ammo_changed.connect(func(in_magazine: int, in_reserve: int) -> void:
+			if local.weapon == gun:
+				hud.set_ammo(in_magazine, in_reserve))
+		gun.reload_started.connect(func(_duration: float) -> void:
+			if local.weapon == gun:
+				hud.set_reloading(true))
+		gun.reload_finished.connect(func() -> void:
+			if local.weapon == gun:
+				hud.set_reloading(false))
+	local.weapon_changed.connect(func(gun: Weapon) -> void:
+		hud.set_weapon(gun.data.display_name if gun.data != null else "", gun.data == null or not gun.data.melee)
+		hud.set_reloading(gun.is_reloading)
+		hud.set_ammo(gun.in_magazine, gun.in_reserve))
 	local.scope_changed.connect(hud.set_scope)
 	# Brought back after a wave, or by a new round: the death message goes.
 	local.health.revived.connect(hud.hide_message)
 	# The signals above only fire on a change, so show the starting values now.
 	hud.set_health(local.health.health, local.health.max_health)
+	hud.set_weapon(local.weapon.data.display_name if local.weapon.data != null else "", local.weapon.data == null or not local.weapon.data.melee)
 	hud.set_ammo(local.weapon.in_magazine, local.weapon.in_reserve)
 
 

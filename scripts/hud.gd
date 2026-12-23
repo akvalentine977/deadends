@@ -72,6 +72,10 @@ const SCOPE_HALO: Color = Color(1.0, 1.0, 1.0, 0.6)
 const SCOPE_HALO_PIXELS: float = 2.0
 
 var _reloading: bool = false
+## The name of the weapon in hand, written before its rounds ("": none).
+var _weapon_name: String = ""
+## False for a weapon in hand that uses no rounds (a blade).
+var _has_rounds: bool = true
 var _last_magazine: int = 0
 var _last_reserve: int = 0
 ## How much of the scope picture shows, 0 (the dark iris) to 1 (the full lens).
@@ -141,6 +145,15 @@ func set_health(current: float, maximum: float) -> void:
 func set_ammo(in_magazine: int, in_reserve: int) -> void:
 	_last_magazine = in_magazine
 	_last_reserve = in_reserve
+	_rewrite_ammo()
+
+
+## Names the weapon in hand: the ammunition line becomes "Pistol  12 / 96",
+## or only the name for one that uses no rounds (`has_rounds` false). ""
+## leaves the name out.
+func set_weapon(weapon_name: String, has_rounds: bool = true) -> void:
+	_weapon_name = weapon_name
+	_has_rounds = has_rounds
 	_rewrite_ammo()
 
 
@@ -285,9 +298,12 @@ func set_prompt(text: String) -> void:
 
 
 func _rewrite_ammo() -> void:
+	if not _has_rounds:
+		ammo_label.text = _weapon_name
+		return
 	# A reserve below zero is a gun whose spare rounds never run out.
 	var reserve: String = "∞" if _last_reserve < 0 else str(_last_reserve)
+	var rounds: String = "%d / %s" % [_last_magazine, reserve]
 	if _reloading:
-		ammo_label.text = "Reloading...  %d / %s" % [_last_magazine, reserve]
-	else:
-		ammo_label.text = "%d / %s" % [_last_magazine, reserve]
+		rounds = "Reloading...  " + rounds
+	ammo_label.text = rounds if _weapon_name == "" else "%s  %s" % [_weapon_name, rounds]

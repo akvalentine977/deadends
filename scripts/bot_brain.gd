@@ -165,6 +165,8 @@ func release() -> void:
 	_player.wants_reload = false
 	_player.wants_use = false
 	_player.wants_aim = false
+	_player.wants_shove = false
+	_player.wants_held = -1
 	_fire_hold = 0
 	_trigger_armed = false
 
@@ -188,6 +190,9 @@ func _physics_process(delta: float) -> void:
 	_hold_walk()
 	_turn_toward_wanted(delta)
 	_player.wants_reload = _player.weapon != null and _player.weapon.in_magazine <= 0
+	# A zombie within reach in front: shove it. The press is let go as soon
+	# as the shove has gone off (can_shove turns false), so each is a fresh press.
+	_player.wants_shove = _player.can_shove() and not _player.shove_targets().is_empty()
 
 
 ## Forgets everything (new life, or taking over): stands where it is.

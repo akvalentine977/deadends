@@ -418,7 +418,11 @@ func _test_auto_fire() -> void:
 	weapon.shot_fired.connect(func(_from: Vector3, _to: Vector3, _hit: Object) -> void: shots[0] += 1)
 	var flashes: int = 0
 	var flash: MuzzleFlash = view.get_node("MuzzleFlash") as MuzzleFlash
+	var flash_lights: Array[Node] = flash.find_children("*", "OmniLight3D", false, false)
+	check(flash_lights.size() == 1 and (flash_lights[0] as OmniLight3D).light_specular == 0.0,
+		"the flash light puts no shine on the metallic gun (it streaked the whole rifle)")
 	var was_active: bool = false
+
 	var cam_peak: float = 0.0
 	var cam_yaw_peak: float = 0.0
 	var pitch_peak: float = 0.0

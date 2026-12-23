@@ -29,6 +29,11 @@ const SIDE_FORWARD_FRACTION: float = 0.35
 const LIGHT_COLOR: Color = Color(1.0, 0.72, 0.38)
 const LIGHT_ENERGY: float = 3.0
 const LIGHT_RANGE: float = 4.5
+## No shine from the flash light. The generated guns are fully metallic, so the
+## light's highlights streaked the whole length of the gun (worst on the rifle,
+## whose light is on most of the time in a burst); without them the light still
+## brightens the walls, floor and zombies near the shot.
+const LIGHT_SPECULAR: float = 0.0
 ## The star texture's side in pixels, and how sharp its four long arms are
 ## (higher = thinner), and the glow of its core (higher = smaller).
 const TEXTURE_SIDE: int = 64
@@ -61,6 +66,7 @@ func _ready() -> void:
 	_light.light_color = LIGHT_COLOR
 	_light.light_energy = LIGHT_ENERGY
 	_light.omni_range = LIGHT_RANGE
+	_light.light_specular = LIGHT_SPECULAR
 	_light.shadow_enabled = false
 	_light.visible = false
 	add_child(_light)

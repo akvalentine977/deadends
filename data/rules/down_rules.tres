@@ -1,0 +1,16 @@
+[gd_resource type="Resource" script_class="DownRules" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/down_rules.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+bleed_out_seconds = 45.0
+hit_slice_seconds = 5.0
+fire_interval_scale = 2.0
+help_reach = 2.0
+revive_seconds = 4.0
+revive_health = 30.0
+zombie_prefers_standing_by = 3.0
+bot_help_range = 60.0
+eye_drop = 1.1
+marker_low_seconds = 10.0

@@ -32,8 +32,8 @@ extends Node3D
 ## Networking: only the host changes the door. A player uses it with use():
 ## the host applies the rules itself, a client sends `_request_use`, with NO
 ## figures in it but the section number, and the host checks who sent it (a
-## living player), that it stands within USE_RANGE of the door, that nobody
-## living stands in the doorway when closing, that the door is not locked, and
+## standing player: not down, not dead), that it stands within USE_RANGE of the door, that nobody
+## living (a downed player included) stands in the doorway when closing, that the door is not locked, and
 ## that the last change was not a moment ago. Every machine builds its own
 ## copy at the same path, and `_receive_closed` sets it. The section number
 ## rides in both messages, because a new section's room takes the old one's
@@ -230,7 +230,7 @@ func use(user: Player) -> void:
 ## Host: `user` works the door, if the rules in the header allow. Returns true
 ## when the door changed. Public so tests can call it without a network.
 func host_use(user: Player) -> bool:
-	if not multiplayer.is_server() or locked or user == null or not user.is_alive() or not is_inside_tree():
+	if not multiplayer.is_server() or locked or user == null or not user.is_standing() or not is_inside_tree():
 		return false
 	if not in_use_range(user.global_position):
 		return false

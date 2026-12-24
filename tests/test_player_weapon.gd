@@ -136,13 +136,17 @@ func run() -> void:
 	weapon.in_magazine = 0
 	check(not weapon.try_fire() and weapon.is_reloading, "an empty magazine reloads instead of firing")
 
-	# The player cannot shoot itself and dies at zero health.
+	# The player cannot shoot itself; at zero health it is down (not dead),
+	# and dies once when killed.
 	var died: Array[int] = [0]
 	player.died.connect(func() -> void: died[0] += 1)
 	player.health.apply_damage(60.0)
 	check(player.is_alive(), "player survives 60 damage")
 	player.health.apply_damage(60.0)
 	player.health.apply_damage(60.0)
-	check(not player.is_alive() and died[0] == 1, "player dies once at zero health")
+	check(player.is_alive() and player.is_down() and died[0] == 0, "player is down, not dead, at zero health: alive=%s, down=%s, died %d" % [player.is_alive(), player.is_down(), died[0]])
+	player.health.kill()
+	player.health.kill()
+	check(not player.is_alive() and died[0] == 1, "player dies once when killed, died %d" % died[0])
 
 	data.spread_degrees = saved_spread

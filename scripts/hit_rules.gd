@@ -3,8 +3,10 @@ extends RefCounted
 ## HitRules -- what the host checks about a client's claimed hit, in one place.
 ##
 ## Purpose: a client says "my shot hit that". The host never takes figures from
-## it; it checks WHO sent it (a living player with a weapon), HOW FAST that
-## player has been shooting, whether that player HAD A ROUND for it (the host's
+## it; it checks WHO sent it (a living player with a weapon, who may attack
+## now: not down without the pistol in hand, not helping a teammate up), HOW
+## FAST that player has been shooting (a downed player's pistol at its slower
+## rate), whether that player HAD A ROUND for it (the host's
 ## own count, scripts/player.gd), and works the damage out from that player's
 ## own weapon data. Barricades and zombies both go through here, so they share
 ## ONE bucket per sender: a player fires one gun, and alternating targets must
@@ -68,26 +70,32 @@ static func spend_token(sender: int, data: WeaponData, now_msec: int) -> bool:
 
 
 ## Takes one whole shot's tokens (its pellets) from `sender`'s bucket at once;
-## false, taking nothing, when it holds less.
-static func spend_shot(sender: int, data: WeaponData, now_msec: int) -> bool:
-	return _spend(sender, data, now_msec, maxf(float(data.pellets), 1.0))
+## false, taking nothing, when it holds less. `interval_scale` slows the
+## refill (a downed player's pistol: DownRules.fire_interval_scale), so a
+## client firing faster than its slowed gun allows is refused past the burst.
+static func spend_shot(sender: int, data: WeaponData, now_msec: int, interval_scale: float = 1.0) -> bool:
+	return _spend(sender, data, now_msec, maxf(float(data.pellets), 1.0), interval_scale)
 
 
 ## Host: pays for one hit of `shooter` (a client's player, judged by the
-## weapon in its hand). A blade: one token. A gun: a pellet of the shot it
+## weapon in its hand). Nothing when the shooter may not attack now (down
+## without the pistol in hand, or helping a teammate up: Player.may_attack).
+## A blade: one token. A gun: a pellet of the shot it
 ## last fired (Player.host_pay_hit), or else a shot of its own (a round of the
 ## host's count and a shot's tokens). False when it cannot be paid for.
 static func pay_for_hit(shooter: Player, now_msec: int) -> bool:
+	if not shooter.may_attack():
+		return false
 	var data: WeaponData = shooter.weapon.data
 	if data.melee:
 		return spend_token(shooter.peer_id, data, now_msec)
 	return shooter.host_pay_hit(now_msec)
 
 
-static func _spend(sender: int, data: WeaponData, now_msec: int, cost: float) -> bool:
+static func _spend(sender: int, data: WeaponData, now_msec: int, cost: float, interval_scale: float = 1.0) -> bool:
 	var pellets: float = maxf(float(data.pellets), 1.0)
 	var capacity: float = pellets * (1.0 + BURST_EXTRA_SHOTS)
-	var rate: float = pellets / maxf(data.fire_interval, MIN_FIRE_INTERVAL)
+	var rate: float = pellets / maxf(data.fire_interval * maxf(interval_scale, 1.0), MIN_FIRE_INTERVAL)
 	var bucket: Array = _buckets.get(sender, [capacity, now_msec])
 	var tokens: float = minf(capacity, float(bucket[0]) + rate * maxf(float(now_msec - int(bucket[1])), 0.0) / MSEC_PER_SEC)
 	var paid: bool = tokens >= cost

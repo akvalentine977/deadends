@@ -35,9 +35,10 @@ Controls: W A S D move, mouse looks, left button fires (or swings the
 machete), right button aims (a gun with a scope), R reloads, 1 takes the
 secondary weapon in hand and 2 the primary, the mouse wheel changes between
 them, F shoves with a gun in hand, Space jumps,
-Shift sprints, E opens and closes a safe room's door, Esc frees the mouse
-pointer (click to take it back). When everyone is dead, Enter on the host's
-machine starts a new round. The pistol carries 12 rounds and 96 spare; both
+Shift sprints, E opens and closes a safe room's door (held beside a downed
+teammate, it helps him up instead: see *Going down* below), Esc frees the mouse
+pointer (click to take it back). When nobody is left standing (everyone dead
+or down), Enter on the host's machine starts a new round. The pistol carries 12 rounds and 96 spare; both
 are full again at the start of every section and every restarted round, and
 nothing else gives ammunition yet. The host keeps the true count of every
 player's rounds: a client's own screen counts at once, and if the host's
@@ -48,14 +49,47 @@ key and mouse button above (the wheel too); it is reachable only from the start
 menu, covers keyboard and mouse only (there is no gamepad support), and saves
 each change at once in the per-user settings file, not in the project folder.
 
+### Going down
+
+A player whose health reaches zero goes **down** instead of dying. Down, he
+cannot move, jump, shove, change weapon or open a door, but can look around,
+and the view drops to the ground. If he carries the pistol it comes out (a
+reload or a scope on the gun in hand is dropped) and fires half as often as
+standing, with its normal reload; a player who carries the machete instead
+cannot attack while down. He **bleeds out** in 45 s, and every zombie hit
+takes 5 s off that; when it runs out he is dead, as before. Zombies still go
+for a downed player, but count him 3 m further away than he is, so a standing
+player about as near is chased first. A standing teammate within 2 m who
+**holds the use action** (E) for 4 s without a break helps him up: he stands
+where he lay with 30 health and the weapon he had in hand before. Letting go,
+moving out of reach, going down or dying (either of them) stops it, and the
+next hold starts from zero; being hit does not. One helper per downed player,
+one downed player per helper; while helping, a player can look, walk, reload
+and change weapon, but not fire or shove. Beside both a downed teammate and a
+safe room's door, the use action helps the teammate. The screen of a downed
+player says DOWN with the seconds left; everyone else sees him lying on the
+ground under a "DOWN 32 s" label that turns red under 10 s, and is offered
+"Hold E  help NAME up" in reach, with a bar while helping. A player can go down
+any number of times. When nobody is left standing the run has failed: every
+downed player dies at once and the screen is the usual everyone-dead one, so
+alone with no bots going down ends the run. A restarted round, a new section
+and a beaten wave stand the downed up at full health, as they bring back the
+dead. A downed player counts as living for the safe room: one lying outside
+holds the section's end back, since he can still be saved. Bots go down too,
+fire their pistol from the ground at the nearest zombie they can see, go to a
+downed teammate within 60 m that nobody else is helping and help him up, and
+never make for the safe room while a teammate is down. The host decides all of
+it; every number is a first guess, kept in `data/rules/down_rules.tres`
+(`scripts/down_rules.gd`), which the difficulty files will take over.
+
 ### A run and its sections
 
 A game is a **run** of **sections**, 5 by default. Each section is one city
 map: get from the start square to the **safe room**, a room behind a red door
 in the north edge wall at the finish square (the green pillar of light stands
 over it). A section is complete when every LIVING player is inside the room
-and its door is closed (at least one must be alive; the dead are not waited
-for, and a player who has left is not counted). The door starts closed. Any living player within 3 m
+and its door is closed (at least one must be alive; a downed player counts as
+living, the dead are not waited for, and a player who has left is not counted). The door starts closed. Any standing player within 3 m
 of it opens or closes it with E, from either side and facing any way;
 an open door lets zombies in, a closed one stops players and zombies, and it
 will not close while someone stands in the doorway itself (the screen says
@@ -99,7 +133,8 @@ One player presses **Host a game**. The others type that machine's address
 into the address box and press **Join a game**, and are then asked who to
 play, from the names no person is playing. A joiner **takes that bot over**:
 it appears where the bot stood, facing the same way, with the bot's health
-(dead, if the bot was dead). When a player leaves, a bot takes the place
+(dead, if the bot was dead; down, with the bot's bleed-out left, if it was
+down). When a player leaves, a bot takes the place
 back the same way. With every place played by a person, a further joiner is
 told the game is full; so a game of 1 survivor cannot be joined. The host's
 machine must accept UDP on port 24565 (the port box) from the others.

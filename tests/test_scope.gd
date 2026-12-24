@@ -24,8 +24,6 @@ const RELOAD_LIMIT: float = 10.0
 const FOV_TOLERANCE: float = 0.05
 ## A made-up machine id for a second player.
 const OTHER_ID: int = 81
-## More damage than a player has health.
-const LETHAL: float = 100000.0
 
 
 func run() -> void:
@@ -120,7 +118,7 @@ func _check_view() -> void:
 	check(is_equal_approx(other.camera.fov, other_fov) and other.is_scoped(), "a remote copy that aims is scoped but its camera is left alone: %.2f degrees, was %.2f" % [other.camera.fov, other_fov])
 
 	# Death lowers it.
-	me.health.apply_damage(LETHAL)
+	me.health.kill()
 	await physics_frames(ZOOM_FRAMES)
 	check(not me.is_scoped() and absf(me.camera.fov - base) < FOV_TOLERANCE and not main.hud.scope_overlay.visible, "a dead player's scope is down: scoped=%s, view %.2f, picture shown=%s" % [me.is_scoped(), me.camera.fov, main.hud.scope_overlay.visible])
 	me.wants_aim = false

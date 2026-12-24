@@ -24,8 +24,6 @@ const NOTICE_FRAMES: int = 10
 const LOAD_MARGIN_FRAMES: int = 20
 ## Net id given to a second, remote player made inside this test.
 const OTHER_ID: int = 2
-## Damage that kills anything in the game at once.
-const LETHAL: float = 100000.0
 
 
 func run() -> void:
@@ -201,7 +199,7 @@ func _check_section_change() -> void:
 	old_barricade.health.apply_damage(hit * 3.0)
 	main._create_player(OTHER_ID, main.player_spawns[1])
 	var other: Player = main.players_root.get_node(str(OTHER_ID)) as Player
-	other.health.apply_damage(LETHAL)
+	other.health.kill()
 	check(not other.is_alive() and main.anyone_alive(), "a second player is dead at the start while this one lives, expected dead/alive, got alive=%s/%s" % [other.is_alive(), me.is_alive()])
 
 	# Every living player in the safe room (the dead one stays at the start).
@@ -246,8 +244,8 @@ func _check_section_change() -> void:
 	# Everyone dead in a section: the same section again, same map, mended.
 	var barricade: Barricade = main.all_barricades()[0]
 	barricade.health.apply_damage(hit * 2.0)
-	me.health.apply_damage(LETHAL)
-	other.health.apply_damage(LETHAL)
+	me.health.kill()
+	other.health.kill()
 	check(main.can_restart(), "with everyone dead the host may restart, can_restart=%s" % main.can_restart())
 	main.restart_round()
 	await physics_frames(2)

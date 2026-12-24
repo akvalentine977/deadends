@@ -8,7 +8,11 @@ extends Node3D
 ## Side effects: calls Health.request_damage() on whatever the ray hits (the
 ## host then applies it), and emits signals. It reads no input itself: the
 ## owner (player or bot) calls try_fire() and start_reload(), so the same code
-## serves both. Ammunition is counted on the shooter's own machine only.
+## serves both. Ammunition is counted on the shooter's own machine, which shows
+## it at once; for a client's player the HOST's copy of this node is the true
+## count (scripts/player.gd, "the host's count"): the host spends a round
+## there with host_spend_round() and reloads it with start_reload(true), and
+## the owner's machine is corrected with set_rounds().
 ## Reloading: a whole-magazine reload (the pistol) takes WeaponData.reload_time
 ## and fills the magazine at its end. With WeaponData.reload_one_at_a_time (a
 ## shotgun's tube) it loads ONE round every reload_time until the magazine is
@@ -49,6 +53,10 @@ const COOLDOWN_EPSILON: float = 1e-6
 ## Emitted for every pellet: where it started, where it ended, and what it hit
 ## (null for a miss). Used for the shot's network message and tests.
 signal shot_fired(from: Vector3, to: Vector3, hit: Object)
+## Emitted once per shot of a gun (never for a swing), after its round is
+## spent and BEFORE its pellets: a client's player tells the host here, so
+## that message goes ahead of the shot's hit requests on the same channel.
+signal fired
 ## Emitted when the magazine or reserve count changes.
 signal ammo_changed(in_magazine: int, in_reserve: int)
 ## `duration` is the whole reload for a magazine swap, and the seconds one
@@ -180,6 +188,7 @@ func try_fire() -> bool:
 	in_magazine -= 1
 	_cooldown = data.fire_interval + _carried_step()
 	ammo_changed.emit(in_magazine, in_reserve)
+	fired.emit()
 	for i in data.pellets:
 		_fire_pellet()
 	return true
@@ -188,12 +197,15 @@ func try_fire() -> bool:
 ## Begins a reload if there is room in the magazine and rounds in reserve. A
 ## pump gun does not start one while its action is still cycling after a shot
 ## (the cooldown): the caller may ask again, as the player's held reload key does.
-func start_reload() -> bool:
+## `ignore_action` true (the host, for a client's request) skips that one
+## wait: the host's copy is never cycled by the client's shots, and a change
+## of weapon's wait there runs late by the message's delay.
+func start_reload(ignore_action: bool = false) -> bool:
 	if data == null or is_reloading or data.melee:
 		return false
 	if in_magazine >= data.magazine_size or in_reserve == 0:
 		return false
-	if data.reload_one_at_a_time and _cooldown > 0.0:
+	if data.reload_one_at_a_time and _cooldown > 0.0 and not ignore_action:
 		return false
 	is_reloading = true
 	_reload_left = data.reload_time
@@ -277,6 +289,59 @@ func holster() -> void:
 ## Taken out: no shot for the next `seconds`, at least.
 func ready_in(seconds: float) -> void:
 	_cooldown = maxf(_cooldown, seconds)
+
+
+## A reload under way stops where it is: nothing more is loaded, and
+## reload_finished comes (nothing if none is under way).
+func drop_reload() -> void:
+	if is_reloading:
+		_end_reload()
+
+
+## Sets both counts at once (the host's correction on the owner's machine, a
+## place taken over from a bot on the host). Emits ammo_changed when either
+## changed. Returns whether either changed.
+func set_rounds(magazine: int, reserve: int) -> bool:
+	if magazine == in_magazine and reserve == in_reserve:
+		return false
+	in_magazine = magazine
+	in_reserve = reserve
+	ammo_changed.emit(in_magazine, in_reserve)
+	return true
+
+
+## Host, on its copy of a client's weapon: the client says it fired a shot.
+## The reload under way, if any, first has every step that is due within
+## `slack` seconds completed now (the client's reload began earlier than the
+## host's, by however much sooner its reload request arrived than this
+## message: see Player.RELOAD_SLACK_STEPS). Then the same rules as try_fire,
+## without the ray or the cooldown (the host's fire-rate bucket judges the
+## rate): a one-round-at-a-time reload with a round loaded and not in its
+## chamber step is cancelled by the shot; any other reload refuses it; an
+## empty magazine refuses it. Spends one round (a shotgun shell is one round,
+## whatever its pellets) and returns true, or changes nothing it was not
+## allowed to and returns false. A melee weapon has no rounds: false.
+func host_spend_round(slack: float) -> bool:
+	if data == null or data.melee:
+		return false
+	# Every step ends after at least one physics step, so this ends; the
+	# guard only bounds it against a reload time of zero.
+	var guard: int = data.magazine_size + 2
+	while is_reloading and _reload_left <= slack + COOLDOWN_EPSILON and guard > 0:
+		guard -= 1
+		if data.reload_one_at_a_time:
+			_finish_step()
+		else:
+			_finish_reload()
+	if is_reloading:
+		if not can_interrupt_reload():
+			return false
+		_end_reload()
+	if in_magazine <= 0:
+		return false
+	in_magazine -= 1
+	ammo_changed.emit(in_magazine, in_reserve)
+	return true
 
 
 ## Back to a full magazine and the starting reserve, for a new round.

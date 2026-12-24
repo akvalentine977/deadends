@@ -4,21 +4,38 @@ extends RefCounted
 ##
 ## Purpose: a client says "my shot hit that". The host never takes figures from
 ## it; it checks WHO sent it (a living player with a weapon), HOW FAST that
-## player has been shooting, and works the damage out from that player's own
-## weapon data. Barricades and zombies both go through here, so they share ONE
-## bucket per sender: a player fires one gun, and alternating targets must not
-## double the allowed rate. The distance check differs per target and stays
+## player has been shooting, whether that player HAD A ROUND for it (the host's
+## own count, scripts/player.gd), and works the damage out from that player's
+## own weapon data. Barricades and zombies both go through here, so they share
+## ONE bucket per sender: a player fires one gun, and alternating targets must
+## not double the allowed rate. The distance check differs per target and stays
 ## with the target (it needs the target's shape).
+## Shots and hits: a client's gun shot reaches the host first as a shot
+## message (Player._submit_fired, which carries nothing), paid here with one
+## shot's worth of tokens (spend_shot) and one round of the host's count; the
+## shot's hits, which follow it on the same ordered channel, are then paid
+## from that shot (at most its pellets: pay_for_hit). A hit with no shot left
+## to pay for it is a shot of its own, paid the same way, so a client that
+## leaves out the shot message gains nothing. A blade's hits have no rounds
+## and pay one token each, as before.
 ## Side effects: keeps the buckets in a static dictionary (host only, one entry
 ## per sending machine). It reads no input, mouse or camera, so VR is unaffected.
-## Scope: bullets only; pellets are one token each, so a shotgun may send
-## several hits in one frame.
+## Scope: bullets and blades.
 
-## A client's hits are paid for with tokens: one per pellet, refilled at the
-## weapon's own rate (pellets per fire interval). The bucket holds one shot's
-## pellets plus this many extra shots, which absorbs network jitter (two shots
-## sent apart can arrive together) but lets a flood through only that far.
-const BURST_EXTRA_SHOTS: float = 1.0
+## A client's shots are paid for with tokens: one per pellet (a whole shot's
+## pellets at once), refilled at the weapon's own rate (pellets per fire
+## interval). The bucket holds one shot's pellets plus this many extra shots,
+## which absorbs network jitter but lets a flood through only that far. Why
+## one and a half: messages that come up to J late and then up to J early
+## bring two shots 2J closer than the fire interval T, and a bucket that was
+## full drops to its capacity less 2J/T shots; it must still hold one shot.
+## The rifle (T = 0.1 s) with J = 50 ms needs at least one spare shot exactly,
+## which float rounding can miss; half a shot more leaves 25 ms each way to
+## spare. A faster refill would not help: a bucket at the top throws its
+## refill away, so only capacity covers bunching. A flood at 1.5 times the
+## rate is first refused at its sixth shot (a third of a second for the rifle).
+## First guess, cheap to change.
+const BURST_EXTRA_SHOTS: float = 1.5
 ## Metres a client's player may be further than the weapon's range, because
 ## the host's copy of it lags the real one by a few network updates.
 const RANGE_SLACK: float = 3.0
@@ -47,14 +64,35 @@ static func shooter_of(tree: SceneTree, sender: int) -> Player:
 
 ## Takes one token from `sender`'s bucket; false when it is empty.
 static func spend_token(sender: int, data: WeaponData, now_msec: int) -> bool:
+	return _spend(sender, data, now_msec, 1.0)
+
+
+## Takes one whole shot's tokens (its pellets) from `sender`'s bucket at once;
+## false, taking nothing, when it holds less.
+static func spend_shot(sender: int, data: WeaponData, now_msec: int) -> bool:
+	return _spend(sender, data, now_msec, maxf(float(data.pellets), 1.0))
+
+
+## Host: pays for one hit of `shooter` (a client's player, judged by the
+## weapon in its hand). A blade: one token. A gun: a pellet of the shot it
+## last fired (Player.host_pay_hit), or else a shot of its own (a round of the
+## host's count and a shot's tokens). False when it cannot be paid for.
+static func pay_for_hit(shooter: Player, now_msec: int) -> bool:
+	var data: WeaponData = shooter.weapon.data
+	if data.melee:
+		return spend_token(shooter.peer_id, data, now_msec)
+	return shooter.host_pay_hit(now_msec)
+
+
+static func _spend(sender: int, data: WeaponData, now_msec: int, cost: float) -> bool:
 	var pellets: float = maxf(float(data.pellets), 1.0)
 	var capacity: float = pellets * (1.0 + BURST_EXTRA_SHOTS)
 	var rate: float = pellets / maxf(data.fire_interval, MIN_FIRE_INTERVAL)
 	var bucket: Array = _buckets.get(sender, [capacity, now_msec])
 	var tokens: float = minf(capacity, float(bucket[0]) + rate * maxf(float(now_msec - int(bucket[1])), 0.0) / MSEC_PER_SEC)
-	var paid: bool = tokens >= 1.0
+	var paid: bool = tokens >= cost
 	if paid:
-		tokens -= 1.0
+		tokens -= cost
 	_buckets[sender] = [tokens, now_msec]
 	return paid
 

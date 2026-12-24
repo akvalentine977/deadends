@@ -48,8 +48,11 @@ extends Node3D
 ## like any player. A machine that joins has picked a place before it loads;
 ## when it asks for the world, that place's bot is removed everywhere and
 ## the newcomer's player is created where the bot stood, facing the same
-## way, with the bot's health (dead if it was dead). When a machine leaves,
-## a bot takes its player's place the same way. A bot's use intent works a
+## way, with the bot's health (dead if it was dead) and, for each carried
+## weapon of the same kind as the bot's, the bot's magazine (spare rounds are
+## the newcomer's own: a bot's never run out); the host's count of the
+## newcomer's rounds is then sent to it alone. When a machine leaves,
+## a bot takes its player's place the same way (with full, endless rounds). A bot's use intent works a
 ## door in its reach, on the host (_handle_bot_use).
 ## What a bot has in hand and what it carries besides.
 const BOT_WEAPON: int = Weapons.Kind.RIFLE
@@ -530,6 +533,7 @@ func request_world(weapon_kind: int = Weapons.Kind.PISTOL, other_kind: int = -1)
 	var facing: float = bot.rotation.y if taken_over else _start_facing()
 	var bot_health: float = bot.health.health if taken_over else 0.0
 	var bot_dead: bool = taken_over and not bot.is_alive()
+	var bot_magazines: Array = bot.magazines() if taken_over else []
 	if taken_over:
 		_remove_player_everywhere(bot.peer_id)
 	# First which section is being played: the host may have moved on since
@@ -562,6 +566,11 @@ func request_world(weapon_kind: int = Weapons.Kind.PISTOL, other_kind: int = -1)
 			newcomer.health.apply_damage(LETHAL_DAMAGE)
 		elif bot_health < newcomer.health.max_health:
 			newcomer.health.apply_damage(newcomer.health.max_health - bot_health)
+		newcomer.take_magazines(bot_magazines)
+	# The host's count of the newcomer's own rounds, after the message that
+	# creates its player, to it alone (nobody else is told anyone's count).
+	if newcomer != null:
+		newcomer.send_all_ammo_to_owner()
 	_refresh_round()
 
 

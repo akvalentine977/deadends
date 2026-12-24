@@ -35,12 +35,15 @@ extends Node3D
 ## Fire rate: an automatic gun carries the part of a physics step left over
 ## when its cooldown ran out into the next one, so a held trigger fires at the
 ## data file's rate on average (0.1 s is 6 steps, 0.08 s alternates 5 and 4).
-## The carry is never more than one step, and an idle gun banks nothing, so a
-## first shot after a pause is one shot. Single-shot guns and blades keep a
+## The carry is never more than one step and lasts one step: a gun not fired
+## in the step its cooldown ran out keeps none (whatever it fired before), so
+## a first shot after a pause is one shot. Single-shot guns and blades keep a
 ## whole number of steps between shots. `interval_scale` (set by the owner:
 ## 2.0 for a downed player) stretches every gun shot's interval.
 ## Melee timing: WeaponData.hit_delay holds a swing's damage back, counted in
-## physics steps; swung is still emitted when the swing STARTS (see _swing).
+## physics steps from the frame after the swing's (hit_delay_steps() frames
+## after it, whichever of the owner and this node takes its step first); swung
+## is still emitted when the swing STARTS (see _swing).
 ## Scope: no recoil here (the owner's view does that, scripts/gun_view.gd), no
 ## projectile weapons, no sound yet.
 
@@ -98,8 +101,10 @@ var is_reloading: bool = false
 ## Seconds until the next shot is allowed.
 var _cooldown: float = 0.0
 ## Physics steps left before a swing's damage is requested, 0 when none is
-## waiting (see WeaponData.hit_delay).
+## waiting (see WeaponData.hit_delay), and the physics frame the swing began
+## in, which counts for none of them.
 var _hit_steps_left: int = 0
+var _swing_frame: int = -1
 ## Seconds left in the current reload step (a whole reload, one round, or the
 ## chamber step).
 var _reload_left: float = 0.0
@@ -139,7 +144,14 @@ func _physics_process(delta: float) -> void:
 		_cooldown -= delta
 		if absf(_cooldown) < COOLDOWN_EPSILON:
 			_cooldown = 0.0
-	if _hit_steps_left > 0:
+	elif _cooldown < 0.0:
+		# The step the carried remainder was for has passed without a shot
+		# (the owner, this node's parent, tries before this node's step): it
+		# is gone.
+		_cooldown = 0.0
+	if _hit_steps_left > 0 and Engine.get_physics_frames() != _swing_frame:
+		# Counted from the frame after the swing's, whichever of the owner
+		# and this node takes its step first in that frame.
 		_hit_steps_left -= 1
 		if _hit_steps_left == 0:
 			_land_swing()
@@ -187,6 +199,7 @@ func try_fire() -> bool:
 		# The blade is still on its way: tell the view now, hurt the zombies
 		# that are in reach when the delay ends.
 		_hit_steps_left = steps
+		_swing_frame = Engine.get_physics_frames()
 		swung.emit(melee_targets().size())
 		return true
 	if is_reloading:

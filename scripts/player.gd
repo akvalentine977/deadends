@@ -78,6 +78,12 @@ extends CharacterBody3D
 ## way (apply_host_ammo); what it shows then is the host's count, and the
 ## HUD follows. Nobody else is ever sent a player's count. Bots and the
 ## host's own player never send these: their counts are already the host's.
+## A restock crossing shots on their way: the owner, applying a restock,
+## forgets its unanswered shots and reloads and sends `_submit_restocked`
+## (carrying nothing, on the same channel, after them); until it arrives the
+## host ignores that player's shot, hit and reload requests (awaits_restock),
+## which were sent for the rounds the restock replaced. A refused shot leaves
+## no pellets for the hits sent after it.
 ## Going down (scripts/health.gd; numbers in the difficulty level's file, read
 ## through scripts/down_rules.gd): at zero
 ## health the player is down (is_down; still is_alive, not is_standing). Every
@@ -338,6 +344,11 @@ var _ammo_dirty: Array[bool] = [false, false]
 ## message, and the physics frame after which they lapse.
 var _shot_hits_left: int = 0
 var _shot_hits_until: int = 0
+## Host, for a client's player: restocks (respawn) whose owner has not yet
+## said it applied them (_submit_restocked). While above zero, the owner's
+## shot, hit and reload requests were sent before the restock and are
+## ignored: they belong to the rounds it replaced (awaits_restock).
+var _restocks_unanswered: int = 0
 ## Owner's machine of a client: requests sent so far, and those the host has
 ## not yet said it has seen: [number, AmmoAsk, carried place].
 var _ammo_sent: int = 0
@@ -378,6 +389,7 @@ func _ready() -> void:
 		gun.fired.connect(_on_gun_fired.bind(carry))
 		gun.reload_started.connect(_on_gun_reload_started.bind(carry))
 		gun.reload_finished.connect(_on_gun_reload_finished.bind(carry))
+		gun.dry_fired.connect(_on_gun_dry_fired)
 	health.died.connect(_on_health_died)
 	health.revived.connect(_on_health_revived)
 	health.down_rules = DownRules.current()
@@ -750,6 +762,13 @@ func _use_weapon() -> void:
 			_fire_buffer -= get_physics_process_delta_time()
 
 
+## The gun in hand clicked empty (nothing to load): the press is answered, so
+## it is not remembered to click again when the click's interval ends. A held
+## automatic trigger still clicks once per interval (it pulls every step).
+func _on_gun_dry_fired() -> void:
+	_fire_buffer = 0.0
+
+
 # --- Network: position and aim -------------------------------------------
 
 ## Local player: sends where it is. The host sends straight to the others; a
@@ -858,6 +877,11 @@ func _respawn_here(at: Vector3, restock: bool = false) -> void:
 			_gun_view.equip()
 		if reads_input and not _is_headless():
 			Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+		_forget_asks_before_restock()
+		if is_own() and not multiplayer.is_server():
+			# After every shot and reload sent before it, on their channel:
+			# the host pays nothing more from those (host_restocked).
+			_submit_restocked.rpc_id(1)
 	elif _keeps_count_for_client():
 		# The restock, on the host's count, by the same rule: and the owner is
 		# sent the host's numbers after its own (see _send_ammo_corrections).
@@ -865,6 +889,9 @@ func _respawn_here(at: Vector3, restock: bool = false) -> void:
 			guns[carry].restock(fraction)
 			_ammo_dirty[carry] = true
 		_shot_hits_left = 0
+		# Shots, hits and reloads its owner sent before it applies this
+		# restock are still on their way: they belong to the rounds before it.
+		_restocks_unanswered += 1
 
 
 # --- Ammunition: the host's count of a client's rounds ---------------------
@@ -919,6 +946,30 @@ func pending_ammo_requests() -> int:
 	return _ammo_pending.size()
 
 
+## Owner's machine, applying a restock: the shots and reloads it sent before
+## are forgotten (the host ignores them: awaits_restock), so a correction
+## from the host is not lessened by them. A change of weapon on its way is
+## kept: the host still applies it.
+func _forget_asks_before_restock() -> void:
+	_ammo_pending = _ammo_pending.filter(func(entry: Array) -> bool: return int(entry[1]) == AmmoAsk.HELD)
+
+
+## Host, for a client's player: true while a restock has been applied here
+## that its owner has not yet said it applied. Its shot, hit and reload
+## requests until then were sent for the rounds before the restock, and are
+## ignored (host_fired, host_reload, HitRules.pay_for_hit): a shot fired just
+## before a new round or section must not spend a round of the new magazine.
+func awaits_restock() -> bool:
+	return _restocks_unanswered > 0
+
+
+## Host, for a client's player: its owner says it applied a restock (sent
+## after every request of the rounds before, on their ordered channel). More
+## of these than restocks change nothing.
+func host_restocked() -> void:
+	_restocks_unanswered = maxi(_restocks_unanswered - 1, 0)
+
+
 ## Host, for a client's player: its owner says a shot went off. Refused (and
 ## the owner corrected) when the player is dead, holds a blade, has shot
 ## faster than its gun allows (HitRules.spend_shot) or had no round on the
@@ -930,8 +981,14 @@ func host_fired(now_msec: int = -1) -> bool:
 	if not multiplayer.is_server():
 		return false
 	ammo_seen += 1
+	if awaits_restock():
+		# Fired before its owner had the restock: from the rounds it replaced.
+		return false
 	if _host_take_shot(now_msec):
 		return true
+	# A refused shot has no pellets: hits sent for it must not be paid from
+	# what the shot before left (only here: host_reload refuses too).
+	_shot_hits_left = 0
 	_host_refused()
 	return false
 
@@ -965,6 +1022,9 @@ func host_reload() -> bool:
 	if not multiplayer.is_server():
 		return false
 	ammo_seen += 1
+	if awaits_restock():
+		# Asked before its owner had the restock, which ended that reload there.
+		return false
 	var began: bool = is_alive() and weapon.data != null and not weapon.data.melee and weapon.start_reload(true)
 	if not began:
 		_host_refused()
@@ -1159,6 +1219,16 @@ func _submit_reload() -> void:
 	if not multiplayer.is_server() or multiplayer.get_remote_sender_id() != peer_id:
 		return
 	host_reload()
+
+
+## A client's player applied a restock the host sent (_receive_respawn).
+## Carries nothing; on the same ordered channel as the shots before it
+## (host_restocked).
+@rpc("any_peer", "call_remote", "reliable")
+func _submit_restocked() -> void:
+	if not multiplayer.is_server() or multiplayer.get_remote_sender_id() != peer_id:
+		return
+	host_restocked()
 
 
 # --- Network: shots, so others see the flash ------------------------------

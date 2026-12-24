@@ -16,7 +16,12 @@ extends TestCase
 ## the rifle held for 30 s with arrival jittered by up to 50 ms, and against
 ## 1.5 times its rate; every request that must keep its order uses ONE
 ## reliable channel; and the owner's side of a correction from the host
-## (rounds still on their way subtracted, a reload dropped, the HUD following).
+## (rounds still on their way subtracted, a reload dropped, the HUD following);
+## the bucket kept in shots across a change of weapon (a shotgun blast a
+## change's wait after a pistol shot is paid, a change gives nothing back);
+## a refused shot leaves no pellet for its hits; and a shot and hit that cross
+## a restock (sent before the owner applied it) spend nothing of the new
+## magazine, on the host and in the owner's correction.
 ## Every gun number is read from the weapon's data file.
 ## Side effects: builds the level scene a few times (Net.level ROOM) and frees
 ## it; sets Net.wanted_weapon and the carried kinds, and puts them back;
@@ -66,6 +71,9 @@ func run() -> void:
 	await _check_reload_rules()
 	await _check_slack_one_at_a_time()
 	await _check_owner_correction()
+	await _check_bucket_across_change()
+	await _check_refused_shot_credit()
+	await _check_shot_crossing_restock()
 	Net.level = saved_level
 	Net.wanted_weapon = saved[0]
 	Net.wanted_primary = saved[1]
@@ -124,7 +132,8 @@ func _steps(seconds: float) -> int:
 func _check_one_channel() -> void:
 	var wanted: Array = [
 		[load("res://scripts/player.gd"), "_submit_fired"], [load("res://scripts/player.gd"), "_submit_reload"],
-		[load("res://scripts/player.gd"), "_submit_held"], [load("res://scripts/zombie_spawner.gd"), "_request_hit"],
+		[load("res://scripts/player.gd"), "_submit_held"], [load("res://scripts/player.gd"), "_submit_restocked"],
+		[load("res://scripts/zombie_spawner.gd"), "_request_hit"],
 		[load("res://scripts/barricade.gd"), "_request_hit"],
 	]
 	for entry: Array in wanted:
@@ -510,4 +519,125 @@ func _check_owner_correction() -> void:
 	check(_counts(me.guns[Weapons.other_carry(carry)]) == "%d / %d" % [Weapons.data(Weapons.Kind.RIFLE).magazine_size, Weapons.data(Weapons.Kind.RIFLE).starting_reserve],
 		"the weapon carried besides is untouched: %s" % _counts(me.guns[Weapons.other_carry(carry)]))
 	check(pistol != null, "pistol data loaded")
+	await _free_level(main)
+
+
+# --- The bucket across a change of weapon ------------------------------------------
+
+## A client's pistol shot, then the shotgun taken in hand and fired as soon
+## as the change allows (Player.SWITCH_TIME later): the bucket is one per
+## sender, and a pistol shot must not leave too little for a whole shotgun
+## blast. And the other way: two blasts at once, then the pistol at once (a
+## modified client skipping the change's wait), must not find the bucket
+## filled again by the change.
+func _check_bucket_across_change() -> void:
+	var main: Node3D = await _new_level()
+	var client: Player = main._create_player(CLIENT_ID, Vector3(4.0, 0.0, 4.0), 1, 0.0, Weapons.Kind.PISTOL, Weapons.Kind.SHOTGUN)
+	await physics_frames(SETTLE_FRAMES)
+	var shotgun: WeaponData = Weapons.data(Weapons.Kind.SHOTGUN)
+	var clock: int = T0
+	check(client.host_fired(clock), "(setup) a pistol shot is accepted")
+	client.host_held(Weapons.Carry.PRIMARY)
+	check(client.weapon.data == shotgun, "(setup) the host's copy has the shotgun in hand")
+	clock += roundi(Player.SWITCH_TIME * MSEC_PER_SEC)
+	var blast: bool = client.host_fired(clock)
+	check(blast and client.weapon.in_magazine == shotgun.magazine_size - 1,
+		"a shotgun blast %d ms after a pistol shot (the change's wait) is accepted: %s, shells %d (expected %d)" % [
+			roundi(Player.SWITCH_TIME * MSEC_PER_SEC), blast, client.weapon.in_magazine, shotgun.magazine_size - 1])
+	# Two blasts in one instant empty what the bucket holds beyond them...
+	clock += REST_MSEC
+	var blasts: int = 0
+	for i in 2:
+		if client.host_fired(clock):
+			blasts += 1
+	check(blasts == 2, "(setup) two blasts at one instant are paid for: %d" % blasts)
+	# ...and a change of weapon at that instant gives nothing back.
+	client.host_held(Weapons.Carry.SECONDARY)
+	var pistol_shots: int = 0
+	for i in 3:
+		if client.host_fired(clock):
+			pistol_shots += 1
+	check(pistol_shots == 0,
+		"after two blasts at one instant (%.1f shots in the bucket), a change to the pistol at that instant fires nothing more: %d of 3 accepted" % [1.0 + HitRules.BURST_EXTRA_SHOTS, pistol_shots])
+	await _free_level(main)
+
+
+# --- A refused shot is paid nothing ------------------------------------------------
+
+## The last accepted shot of a magazine leaves its pellet unclaimed; the next
+## shot is refused (the host's magazine is empty), and a hit sent for that
+## refused shot must not be paid from the earlier shot's pellet.
+func _check_refused_shot_credit() -> void:
+	var main: Node3D = await _new_level()
+	var client: Player = main._create_player(CLIENT_ID, Vector3(4.0, 0.0, 4.0), 1, 0.0, Weapons.Kind.PISTOL, Weapons.Kind.SHOTGUN)
+	await physics_frames(SETTLE_FRAMES)
+	var zombie: Zombie = _still_zombie(main, Vector3(4.0, 0.0, 1.0))
+	await physics_frames(SETTLE_FRAMES)
+	var health: Health = Health.find_on(zombie)
+	var number: int = int(String(zombie.name).trim_prefix("Z"))
+	var clock: int = _empty(client, T0)
+	check(client.weapon.in_magazine == 0, "(setup) the host's magazine is empty: %d" % client.weapon.in_magazine)
+	clock += REST_MSEC
+	var before: float = health.health
+	var refused: bool = not client.host_fired(clock)
+	var hit: bool = main.spawner.host_apply_hit(CLIENT_ID, number, clock)
+	check(refused and not hit and is_equal_approx(health.health, before),
+		"a hit sent for a refused shot is refused too, though the shot before left a pellet unclaimed: shot refused %s, hit landed %s, health %.0f (was %.0f)" % [refused, hit, health.health, before])
+	await _free_level(main)
+
+
+# --- A shot that crosses a restock -------------------------------------------------
+
+## The host restocks a client's player (a new round: full) while a shot the
+## owner fired BEFORE it applied the restock is still on its way: the host
+## must not spend that shot, nor pay its hit, from the new magazine. Once the
+## owner has applied the restock (Player.host_restocked, its message on the
+## shots' own channel), its shots spend rounds as before. On the owner's
+## side, the shot sent before the restock is not taken off the host's count.
+func _check_shot_crossing_restock() -> void:
+	var main: Node3D = await _new_level()
+	var pistol: WeaponData = Weapons.data(Weapons.Kind.PISTOL)
+	var client: Player = main._create_player(CLIENT_ID, Vector3(4.0, 0.0, 4.0), 1, 0.0, Weapons.Kind.PISTOL, Weapons.Kind.SHOTGUN)
+	await physics_frames(SETTLE_FRAMES)
+	var zombie: Zombie = _still_zombie(main, Vector3(4.0, 0.0, 1.0))
+	await physics_frames(SETTLE_FRAMES)
+	var health: Health = Health.find_on(zombie)
+	var number: int = int(String(zombie.name).trim_prefix("Z"))
+	var gun: Weapon = client.weapon
+	var clock: int = T0
+	for i in PISTOL_SHOTS:
+		clock += REST_MSEC
+		client.host_fired(clock)
+	check(gun.in_magazine == pistol.magazine_size - PISTOL_SHOTS, "(setup) %d shots spent: %s" % [PISTOL_SHOTS, _counts(gun)])
+	client.respawn(client.position)
+	var full: String = "%d / %d" % [pistol.magazine_size, gun.starting_spare()]
+	check(_counts(gun) == full, "(setup) the host's restock fills the client's pistol: %s, expected %s" % [_counts(gun), full])
+	# The shot and its hit, sent before the owner applied the restock.
+	clock += REST_MSEC
+	var before: float = health.health
+	var stale_shot: bool = client.host_fired(clock)
+	var stale_hit: bool = main.spawner.host_apply_hit(CLIENT_ID, number, clock)
+	check(not stale_shot and not stale_hit and _counts(gun) == full and is_equal_approx(health.health, before),
+		"a shot and its hit sent before the owner had the restock spend nothing of the new magazine: shot %s, hit %s, %s (expected %s), health %.0f (was %.0f)" % [
+			stale_shot, stale_hit, _counts(gun), full, health.health, before])
+	# The owner has applied it: its next shot is paid as always.
+	client.host_restocked()
+	clock += REST_MSEC
+	var fresh: bool = client.host_fired(clock)
+	var fresh_hit: bool = main.spawner.host_apply_hit(CLIENT_ID, number, clock)
+	check(fresh and fresh_hit and gun.in_magazine == pistol.magazine_size - 1 and is_equal_approx(before - health.health, pistol.damage),
+		"after the owner's word that it has the restock, a shot spends a round and its hit lands: %s, %s, %s, damage %.0f (expected %.0f)" % [
+			fresh, fresh_hit, _counts(gun), before - health.health, pistol.damage])
+	# The owner's side: a shot it sent before the restock, which the host's
+	# count, sent after the restock, has not seen yet.
+	var me: Player = main.player
+	var mine: Weapon = me.weapon
+	var carry: int = me.held
+	me.note_ammo_request(Player.AmmoAsk.FIRED, carry)
+	me.respawn(me.position)
+	var mine_full: String = _counts(mine)
+	me.apply_host_ammo(carry, mine.in_magazine, mine.in_reserve, 0)
+	check(_counts(mine) == mine_full and me.pending_ammo_requests() == 0,
+		"on the owner's machine a shot sent before the restock is not taken off the host's restocked count: %s (expected %s), %d pending" % [
+			_counts(mine), mine_full, me.pending_ammo_requests()])
 	await _free_level(main)

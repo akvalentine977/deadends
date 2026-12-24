@@ -5,7 +5,8 @@ extends TestCase
 ## average, even when the interval is not a whole number of physics steps (the
 ## remainder of a step is carried, not thrown away); a gun that sat idle does
 ## not fire a burst when the trigger is pulled (a first shot after a pause is
-## one shot); the single-shot guns (pistol, shotgun, sniper) keep their old
+## one shot), whether fresh or with part of a step carried from held fire
+## before the pause; the single-shot guns (pistol, shotgun, sniper) keep their old
 ## spacing, a whole number of steps; and HitRules (the host's token bucket)
 ## accepts a client firing at that true rate for five seconds and refuses twice
 ## that rate. Every figure is read from the weapon's data file.
@@ -27,6 +28,10 @@ const SHOT_TOLERANCE: float = 1.0
 const ODD_INTERVAL: float = 0.08
 ## Steps a gun is left untouched before the trigger is pulled.
 const IDLE_STEPS: Array[int] = [1, 5, 120]
+## Shots of held fire before the pause in the carry check, and the most steps
+## the trigger is held to get them (a test limit).
+const BURST_SHOTS: int = 4
+const BURST_LIMIT_STEPS: int = 60
 ## Seconds a client fires for in the host checks, and how many times faster
 ## than allowed it fires in the refusal check.
 const HOST_SECONDS: float = 5.0
@@ -44,6 +49,7 @@ func run() -> void:
 	await _check_held_rate()
 	await _check_odd_interval()
 	await _check_no_burst()
+	await _check_no_burst_after_firing()
 	await _check_single_shot_guns()
 	await _check_host_accepts_true_rate()
 
@@ -114,6 +120,31 @@ func _check_no_burst() -> void:
 		weapon.queue_free()
 
 
+## The same after held fire, not only from a fresh gun: a trigger held for
+## BURST_SHOTS shots at an interval that is not a whole number of steps leaves
+## part of a step carried when it is let go. That carry belongs to the next
+## step only; after any pause the first pull is still one shot in the
+## interval's window, not two.
+func _check_no_burst_after_firing() -> void:
+	for idle: int in IDLE_STEPS:
+		var weapon: Weapon = _weapon(RIFLE_DATA, ODD_INTERVAL)
+		var shots: int = 0
+		var held: int = 0
+		while shots < BURST_SHOTS and held < BURST_LIMIT_STEPS:
+			if weapon.try_fire():
+				shots += 1
+			held += 1
+			await physics_frames(1)
+		check(shots == BURST_SHOTS, "(setup) held fire gives %d shots, got %d in %d steps" % [BURST_SHOTS, shots, held])
+		await physics_frames(idle)
+		var window: int = ceili(_steps_per_shot(weapon.data) - STEP_EPSILON)
+		var at: Array[int] = await _hold(weapon, window)
+		check(at.size() == 1,
+			"after %d held shots (interval %.2f s = %.2f steps) and %d idle steps, a pull gives ONE shot in the next %d steps, not a burst; measured %d at steps %s" % [
+				BURST_SHOTS, ODD_INTERVAL, _steps_per_shot(weapon.data), idle, window, at.size(), at])
+		weapon.queue_free()
+
+
 ## Pistol, shotgun and sniper space their shots a whole number of steps apart,
 ## the interval rounded up, as they always did: nothing is carried for them.
 func _check_single_shot_guns() -> void:
@@ -162,7 +193,7 @@ func _check_host_accepts_true_rate() -> void:
 		if HitRules.spend_token(SENDER, data, maxi(roundi(i * data.fire_interval * MSEC_PER_SEC) + jitter, 0)):
 			accepted += 1
 	check(accepted == shots,
-		"the same shots arriving %d ms early or late alternately are all accepted (one spare shot in the bucket): %d of %d" % [JITTER_MSEC, accepted, shots])
+		"the same shots arriving %d ms early or late alternately are all accepted (the bucket holds %.1f spare shots, HitRules.BURST_EXTRA_SHOTS): %d of %d" % [JITTER_MSEC, HitRules.BURST_EXTRA_SHOTS, accepted, shots])
 
 	HitRules.reset()
 	var flood_gap: float = data.fire_interval / FLOOD_FACTOR

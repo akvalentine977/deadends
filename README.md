@@ -475,6 +475,22 @@ the reload takes:
 
     godot --headless --path . -- --host --port=24741 --driver=res://tests/net/ammo_driver.gd
 
+Another (about 70 s) is about going down and being helped up. The host
+plays a game of three as Anthony with Jeff and Lynette as bots, both put
+down, and a client with the rifle takes Jeff's place: it must arrive down,
+with Jeff's bleed-out, the pistol in hand on both machines, and see Lynette
+down under her DOWN marker; while down it must not move, change weapon or
+shove, its pistol must fire at the slower rate, and shot messages sent at
+the standing rate must be refused beyond the bucket. The host's player
+helps Lynette up and she, walking, helps the client up (the rifle back in
+hand); the client, offered "Hold E  help Lynette up", helps her up after
+exactly the revive time on the host, and a hold let go starts again from
+zero; help requests from across the room, fifty in one frame, or for
+itself while down gain nothing; with everyone down the run fails on both
+machines, and a restart stands everyone up at full health:
+
+    godot --headless --path . -- --host --port=24751 --driver=res://tests/net/downed_driver.gd
+
 Another (about 45 s) is about the difficulty level. The host plays three
 games one after another (normal, hard, expert), each joined by clients
 started with a different `--difficulty`, which must play the host's level,
@@ -500,6 +516,16 @@ heal requests with no kit, from across the room and fifty in one frame gain
 nothing beyond one heal; a restart puts the pickups and the starting kit back:
 
     godot --headless --path . -- --host --port=24771 --driver=res://tests/net/pickups_driver.gd
+
+Another (about 10 s) is about a shot that crosses a restock. A client sends a
+shove and fires one pistol shot in the same frame; the host restarts the round
+the moment it judges that shove, so the shot reaches the host after its
+restock: the host's count and the client's must both be a full magazine. A
+shot after the restart must spend a round on both and land; restock answers
+sent with no restock to answer must open nothing, neither before a shot nor
+ahead of a second crossing restart:
+
+    godot --headless --path . -- --host --port=24781 --driver=res://tests/net/restock_driver.gd
 
 A picture of the running game, for checking layout without playing. Leave out
 `--solo` for a picture of the menu; add `--screenshot-overview` to look
@@ -592,13 +618,17 @@ take it off-screen instead, with nothing appearing on the desktop:
   (never id 0 or 1) with a weapon, a target that exists and is not dead or
   down, a shooter no further than the weapon's range plus `HitRules.RANGE_SLACK`
   (measured to the zombie, or to the barricade's near face), and payment:
-  a blade's hit is one token in the sender's bucket; a gun's hit is a pellet
-  of the shot message that went before it, or else a shot of its own. The
-  bucket holds tokens, one per pellet, refilled at the weapon's fire rate,
-  holding one and a half extra shots (room for messages bunched by 50 ms of
-  jitter either way). The bucket is ONE per sender, shared by zombies
-  and barricades (one gun). The damage is the sender's own weapon's, the kind
-  is always bullet, and the sender is the damage source. A `Health` with a
+  a blade's hit is a share of a shot (one over its `pellets`) from the sender's
+  bucket; a gun's hit is a pellet of the shot message that went before it, or
+  else a shot of its own. The bucket is kept in shots, not pellets, refilled
+  at the fire rate of the gun in hand, holding one and a half extra shots
+  (room for messages bunched by 50 ms of jitter either way); in shots, a
+  change of weapon neither fills it again nor leaves too little for the
+  other gun's first shot. The bucket is ONE per sender, shared by zombies
+  and barricades (one gun). The damage is the sender's own weapon's; its
+  kind is bullet for a gun and melee for a blade (a blade does not cut
+  barricades: `Barricade.host_apply_hit` refuses it); the sender is the
+  damage source. A `Health` with a
   `request_relay` (barricade, a client's zombie puppet) and the `Health` of a
   `Zombie` or `Player` take no generic `_request_damage` from clients.
 - Ammunition (`scripts/player.gd`, "the host's count"): the host's copy of a
@@ -612,7 +642,13 @@ take it off-screen instead, with nothing appearing on the desktop:
   client; a shot arriving up to `Player.RELOAD_SLACK_STEPS` (0.15 s) before
   the host's reload ends completes it. The host sends the owner alone its
   count (`_receive_ammo`) after a refusal, at a reload's end, after a change of
-  weapon, a restock or a join; never per shot. The host's own player and the
+  weapon, a restock or a join; never per shot. A shot refused leaves no
+  pellets for hits sent after it. A restock (a new round or section) may
+  cross shots still on their way: the owner, applying it, sends
+  `_submit_restocked()` (no figures, the same channel), and until that
+  arrives the host ignores that player's shot, hit and reload requests (they
+  were sent for the rounds the restock replaced; `Player.awaits_restock`).
+  The host's own player and the
   bots send nothing: their counts are the host's already.
 - How zombies arrive: `scripts/waves.gd` decides when and how many by giving
   the spawner a `budget` to release for each wave;

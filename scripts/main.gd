@@ -157,11 +157,10 @@ var section_pause: float = 0.0
 ## position sent before it was moved to the new start may still arrive, and
 ## must not count as standing at the new finish.
 const SECTION_SETTLE: float = 1.0
-## The use key as shown to the player, and what it is offered for at the
-## safe room's door.
-const USE_KEY_NAME: String = "E"
-const PROMPT_CLOSE_DOOR: String = USE_KEY_NAME + "  close the door"
-const PROMPT_OPEN_DOOR: String = USE_KEY_NAME + "  open the door"
+## What the use action is offered for at the safe room's door, after the use
+## action's current binding (GameInput), as the other offers are.
+const PROMPT_CLOSE_DOOR: String = "%s  close the door"
+const PROMPT_OPEN_DOOR: String = "%s  open the door"
 ## Shown in place of the offer to close while somebody stands in the doorway.
 const PROMPT_DOORWAY_BLOCKED: String = "Someone is standing in the doorway"
 ## A downed teammate in reach: the offer (the use action's binding, his
@@ -459,10 +458,11 @@ func _handle_use() -> void:
 			hud.set_prompt(PROMPT_HEAL_SELF % GameInput.action_binding_name("use"))
 		UseAct.DOOR:
 			var room: SafeRoom = _door_in_reach(player)
+			var use_name: String = GameInput.action_binding_name("use")
 			if room.is_closed():
-				hud.set_prompt(PROMPT_OPEN_DOOR)
+				hud.set_prompt(PROMPT_OPEN_DOOR % use_name)
 			else:
-				hud.set_prompt(PROMPT_DOORWAY_BLOCKED if room.doorway_blocked() else PROMPT_CLOSE_DOOR)
+				hud.set_prompt(PROMPT_DOORWAY_BLOCKED if room.doorway_blocked() else PROMPT_CLOSE_DOOR % use_name)
 			if fresh:
 				room.use(player)
 		_:

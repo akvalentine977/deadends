@@ -94,7 +94,17 @@ extends CharacterBody3D
 ## (its bleed-out, red when low). While this player holds the use action on a
 ## downed teammate (help_wanted_id, scripts/help_acts.gd) it neither fires nor
 ## shoves. Signals for the art side: went_down, got_up.
-## Scope: two carried weapons, no crouch, no picking things up yet.
+## Med kits and ammunition boxes (scripts/pickups.gd lays them, the host's
+## Pickups node judges walking over them): `med_kits` is how many this player
+## carries (at most MAX_MED_KITS), the host's number the true one, set only
+## there (host_set_med_kits: the start of a run or round, a kit taken, the
+## safe room, a heal spent: scripts/help_acts.gd) and sent to the owner alone
+## (_receive_med_kits); med_kits_changed on both. A box (host_take_box) adds
+## the level's share of each counted gun's starting spare rounds to the
+## host's count, capped (DifficultyData.box_topped_up); the owner is sent the
+## count by the usual correction. A bot takes no box (box_would_help).
+## Scope: two carried weapons, no crouch; a med kit is carried, nothing else
+## is picked up (a box is used at once).
 
 ## Emitted once when this player is dead (bled out while down, or killed).
 signal died
@@ -117,7 +127,9 @@ signal went_down
 ## Emitted on every machine when this player is up again from down (helped
 ## up, or a new round or section). For the art side: getting up.
 signal got_up
-
+## Emitted on the host and on the owner's machine when the number of med kits
+## this player carries changes (the HUD; later a kit on the belt).
+signal med_kits_changed(count: int)
 ## What a client's player asked the host about its ammunition, in the order
 ## asked: a shot, a reload, a change of weapon.
 enum AmmoAsk { FIRED, RELOAD, HELD }
@@ -212,14 +224,19 @@ var wants_shove: bool = false
 ## for no change. Acted on, then set back to -1, on the owner's machine.
 var wants_held: int = -1
 ## The teammate (its peer_id) this player is holding the use action to help
-## up, or 0: set by scripts/help_acts.gd on the machine that moves this
-## player (want) and on the host (host_hold). While it is set the player
-## neither fires nor shoves, and the host refuses its shots.
+## up or heal with a med kit (its own id: healing itself), or 0: set by
+## scripts/help_acts.gd on the machine that moves this player (want) and on
+## the host (host_hold). While it is set the player neither fires nor
+## shoves, and the host refuses its shots.
 var help_wanted_id: int = 0
 ## Going down: the place (a Weapons.Carry) in hand when this player went
 ## down, given back when it gets up; -1 when not down.
 var held_before_down: int = -1
-
+## Med kits carried (0 to MAX_MED_KITS). The HOST's is the true number: it
+## gives (a pickup, the start of a run, the safe room) and spends (a heal:
+## scripts/help_acts.gd); the owner's machine is told (_receive_med_kits),
+## nobody else. Other machines' copies of this player keep 0.
+var med_kits: int = 0
 ## The shove: how far a zombie may be (metres, feet to feet, on the flat) and
 ## how far to either side of where the player faces (degrees); how far it is
 ## pushed (metres) and how long it then neither walks nor hits (seconds);
@@ -256,6 +273,8 @@ const MAX_PENDING_ASKS: int = 512
 const SCOPE_TIME: float = 0.12
 ## A weapon reserve that never runs out (see WeaponData.starting_reserve).
 const ENDLESS: int = -1
+## Most med kits a player carries at once. First guess, cheap to change.
+const MAX_MED_KITS: int = 1
 ## The name over a remote copy's head: how high above its feet, and its size.
 const NAME_HEIGHT: float = 2.1
 const NAME_FONT_SIZE: int = 48
@@ -1057,6 +1076,68 @@ func apply_host_ammo(carry: int, magazine: int, reserve: int, seen: int) -> void
 		gun.drop_reload()
 	if gun.set_rounds(maxi(magazine - shots, 0), reserve):
 		ammo_corrected.emit(gun)
+
+
+# --- Med kits and ammunition boxes (the host's) ---------------------------------
+
+## Host: this player now carries `count` med kits (held to 0..MAX_MED_KITS).
+## A client's player's owner is sent the number, always (even unchanged: a
+## late joiner learns it this way); nobody else is told.
+func host_set_med_kits(count: int) -> void:
+	if not multiplayer.is_server():
+		return
+	var new_count: int = clampi(count, 0, MAX_MED_KITS)
+	var changed: bool = new_count != med_kits
+	med_kits = new_count
+	if changed:
+		med_kits_changed.emit(med_kits)
+	if not is_bot() and not is_local() and multiplayer.get_peers().has(peer_id):
+		_receive_med_kits.rpc_id(peer_id, med_kits)
+
+
+## Runs on a client's own player: the host's number of med kits it carries.
+@rpc("authority", "call_remote", "reliable")
+func _receive_med_kits(count: int) -> void:
+	if not is_own():
+		return
+	var changed: bool = count != med_kits
+	med_kits = count
+	if changed:
+		med_kits_changed.emit(med_kits)
+
+
+## True when an ammunition box would give this player anything now: a
+## standing person (never a bot: a bot's spare rounds never run out) with a
+## counted gun below the level's starting spare rounds (DifficultyData.box_helps).
+## An endless gun is never short.
+func box_would_help() -> bool:
+	if is_bot() or not is_standing():
+		return false
+	var data: DifficultyData = Difficulties.current()
+	for gun: Weapon in guns:
+		if gun != null and data.box_helps(gun.data, gun.in_reserve):
+			return true
+	return false
+
+
+## Host: this player takes an ammunition box: each carried counted gun gets
+## the level's box_share of its starting spare rounds, capped at them
+## (DifficultyData.box_topped_up); endless ones are left alone. On a client's
+## player that is the host's count, and its owner is sent it the usual way
+## (_send_ammo_corrections). Returns false, changing nothing, when the box
+## would give nothing (box_would_help).
+func host_take_box() -> bool:
+	if not multiplayer.is_server() or not box_would_help():
+		return false
+	var data: DifficultyData = Difficulties.current()
+	for carry: int in guns.size():
+		var gun: Weapon = guns[carry]
+		var topped: int = data.box_topped_up(gun.data, gun.in_reserve)
+		if topped != gun.in_reserve:
+			gun.set_rounds(gun.in_magazine, topped)
+			if _keeps_count_for_client():
+				_ammo_dirty[carry] = true
+	return true
 
 
 # --- Network: ammunition requests, run on the host --------------------------

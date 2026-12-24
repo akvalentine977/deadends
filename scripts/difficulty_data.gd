@@ -24,6 +24,11 @@ extends Resource
 ##                 Bots keep endless spare rounds on every level.
 ##   going down    DownRules.current() is a DownRules filled from this
 ##                 (down_rules), so every going-down number comes from here.
+##   med kits and  the starting and safe-room kits (scripts/main.gd), the
+##   ammunition    pickups laid in each section (scripts/pickups.gd), a kit's
+##   boxes         heal and its hold (scripts/help_acts.gd), and what a box
+##                 gives (box_topped_up, scripts/player.gd). The baseline
+##                 lays none, gives none and starts everyone with none.
 ## Adding a number: add the @export var with UNSET as its default, add it to
 ## FIELDS with the direction it moves in from easy to legendary, and set it
 ## in all six files. tests/test_difficulty.gd fails until every file sets it
@@ -71,6 +76,13 @@ const FIELDS: Array[Array] = [
 	["bot_help_range", SAME],
 	["eye_drop", SAME],
 	["marker_low_seconds", SAME],
+	["starting_kits", FALLS],
+	["safe_room_kit", SAME],
+	["kits_per_section", FALLS],
+	["boxes_per_section", FALLS],
+	["kit_heal_amount", SAME],
+	["kit_heal_seconds", SAME],
+	["box_share", SAME],
 ]
 ## The spare-round scale field of each Weapons.Kind, in Kind order ("" for a
 ## weapon with no rounds). A test checks it has one entry per kind.
@@ -141,6 +153,28 @@ const SPARE_FIELDS: Array[String] = ["pistol_spare_scale", "shotgun_spare_scale"
 ## many seconds of bleed-out (a look: the same on every level).
 @export var marker_low_seconds: float = UNSET
 
+## --- Med kits and ammunition boxes (scripts/pickups.gd lays them in the
+## --- street; scripts/help_acts.gd times the heal; scripts/player.gd holds
+## --- what a player carries). The baseline sets the counts to 0: nothing. ---
+
+## Med kits each player and bot carries when a run (or a restarted round)
+## starts. A player carries at most Player.MAX_MED_KITS.
+@export var starting_kits: int = -1
+## 1: entering the next section through the safe room gives each player and
+## bot who carries no med kit one. 0: it gives nothing.
+@export var safe_room_kit: int = -1
+## Med kits, and ammunition boxes, the host lays in the street of each
+## section (Pickups.plan_places spreads them along the route).
+@export var kits_per_section: int = -1
+@export var boxes_per_section: int = -1
+## Hit points a med kit gives back (capped at full), and the seconds the use
+## action is held to use one, on a teammate or on oneself.
+@export var kit_heal_amount: float = UNSET
+@export var kit_heal_seconds: float = UNSET
+## An ammunition box gives each carried counted gun this share of the
+## level's starting spare rounds of that gun, capped at that number.
+@export var box_share: float = UNSET
+
 var _down_rules: DownRules = null
 
 
@@ -192,6 +226,31 @@ func restocked(data: WeaponData, magazine: int, spare: int, fraction: float) -> 
 	var given: int = roundi(clampf(fraction, 0.0, 1.0) * (missing_magazine + missing_spare))
 	var into_magazine: int = mini(given, missing_magazine)
 	return Vector2i(magazine + into_magazine, spare + given - into_magazine)
+
+
+## True when an ammunition box would give a weapon with `data` holding
+## `spare` spare rounds anything: a counted gun (not a blade, not endless)
+## below the level's starting spare rounds.
+func box_helps(data: WeaponData, spare: int) -> bool:
+	if data == null or data.melee or spare < 0:
+		return false
+	var full_spare: int = starting_spare(data)
+	return full_spare >= 0 and spare < full_spare
+
+
+## The spare rounds a weapon with `data` holding `spare` has after an
+## ammunition box: box_share of the level's starting spare rounds added,
+## capped at them. Unchanged for a blade, an endless gun, or a full one.
+func box_topped_up(data: WeaponData, spare: int) -> int:
+	if not box_helps(data, spare):
+		return spare
+	var full_spare: int = starting_spare(data)
+	return mini(spare + roundi(box_share * full_spare), full_spare)
+
+
+## Physics steps of an unbroken hold that use a med kit (kit_heal_seconds).
+func kit_heal_steps() -> int:
+	return DownRules.steps(kit_heal_seconds)
 
 
 ## The going-down rules of this level, as a DownRules (made once).

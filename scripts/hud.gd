@@ -1,7 +1,8 @@
 class_name Hud
 extends CanvasLayer
-## Hud -- the in-game overlay: crosshair, health, ammo, kills, wave, section,
-## the difficulty level, messages, the DOWN state and a help act's progress.
+## Hud -- the in-game overlay: crosshair, health, the med kit carried, ammo,
+## kills, wave, section, the difficulty level, messages, the DOWN state and a
+## help act's progress (helping up, or a med kit's heal).
 ##
 ## Purpose: shows the player's state. Everything is built in code inside
 ## _ready(); there is no scene file for it. Game code calls the set_* and
@@ -45,6 +46,14 @@ var scope_overlay: Control
 ## (set_difficulty). The flat-screen display of it: in a headset it would be a
 ## line on the wrist panel or a sign on the safe room's wall.
 var difficulty_label: Label
+## Bottom-left, above the health line: the med kit carried ("Med kit");
+## hidden when none (set_med_kits). The flat-screen display of it: in a
+## headset it would be a kit on the belt or a line on the wrist panel.
+var med_kit_label: Label
+## The med kit line: its words, its colour, and pixels above the health line.
+const MED_KIT_TEXT: String = "Med kit"
+const MED_KIT_COLOR: Color = Color(1.0, 0.55, 0.55)
+const MED_KIT_RAISE: float = 40.0
 
 ## Font size of every line on the HUD, and of the large centred message.
 const FONT_SIZE: int = 28
@@ -122,6 +131,10 @@ func _ready() -> void:
 	set_process(false)
 	crosshair = _make_label("+", Control.PRESET_CENTER, FONT_SIZE)
 	health_label = _make_label("Health 0 / 0", Control.PRESET_BOTTOM_LEFT, FONT_SIZE)
+	med_kit_label = _make_label(MED_KIT_TEXT, Control.PRESET_BOTTOM_LEFT, FONT_SIZE)
+	med_kit_label.position.y -= MED_KIT_RAISE
+	med_kit_label.add_theme_color_override("font_color", MED_KIT_COLOR)
+	med_kit_label.visible = false
 	ammo_label = _make_label("0 / 0", Control.PRESET_BOTTOM_RIGHT, FONT_SIZE)
 	kills_label = _make_label("Kills 0", Control.PRESET_TOP_RIGHT, FONT_SIZE)
 	wave_label = _make_label("", Control.PRESET_TOP_LEFT, FONT_SIZE)
@@ -235,6 +248,13 @@ func set_section(text: String) -> void:
 func set_difficulty(display_name: String) -> void:
 	difficulty_label.text = DIFFICULTY_TEXT % display_name if display_name != "" else ""
 	difficulty_label.visible = display_name != ""
+
+
+## Shows the med kits carried: "Med kit" (with the count when more than one
+## can be carried and more are), or nothing for none.
+func set_med_kits(count: int) -> void:
+	med_kit_label.text = MED_KIT_TEXT if count <= 1 else "%s x%d" % [MED_KIT_TEXT, count]
+	med_kit_label.visible = count > 0
 
 
 ## Shows `text` in the large centred label.

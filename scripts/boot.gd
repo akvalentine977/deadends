@@ -27,6 +27,9 @@ extends Control
 ##                            with a --driver keeps the secondary in hand,
 ##                            which the network tests are written for.
 ##     --level=room           play in the old single room, not a generated city
+##     --room-pickups         with --level=room on the host or solo: a med kit and
+##                            an ammunition box lie in front of the start (the
+##                            room has none otherwise); for tests and for looking
 ##     --difficulty=NAME      the difficulty level for --solo / --host: easy,
 ##                            normal, hard, expert or legendary (scripts/difficulties.gd).
 ##                            Not given: the baseline, the game exactly as it was
@@ -186,13 +189,13 @@ func _on_session_ended(reason: String) -> void:
 ## none given, else clamped to 1..4), "name" (what followed --name=), "weapon"
 ## (what followed --weapon=), "difficulty" (what followed --difficulty=, "":
 ## none), "level" (-1 =
-## none given, else a Net.Level), "bench", "rifle", "overview", "drivers"
+## none given, else a Net.Level), "room_pickups", "bench", "rifle", "overview", "drivers"
 ## (paths, in order), "screenshot_path" and "screenshot_seconds". A later
 ## argument wins.
 static func parse_launch_arguments(arguments: PackedStringArray) -> Dictionary:
 	var options: Dictionary = {
 		"action": "", "address": "", "port": Net.DEFAULT_PORT, "seed": 0, "sections": 0, "sections_text": "", "players": 0, "name": "", "weapon": "", "primary": "", "secondary": "", "level": -1,
-		"difficulty": "",
+		"difficulty": "", "room_pickups": false,
 		"bench": false, "rifle": false, "overview": false, "drivers": [] as Array[String],
 		"screenshot_path": "", "screenshot_seconds": 4.0,
 	}
@@ -228,6 +231,8 @@ static func parse_launch_arguments(arguments: PackedStringArray) -> Dictionary:
 			options["level"] = Net.Level.ROOM
 		elif argument == "--level=city":
 			options["level"] = Net.Level.CITY
+		elif argument == "--room-pickups":
+			options["room_pickups"] = true
 		elif argument == "--bench":
 			options["bench"] = true
 		elif argument == "--gun-model=rifle":
@@ -275,6 +280,8 @@ func _apply_launch_arguments() -> void:
 		push_warning("--sections=%s is not a whole number; using %d" % [sections_text, Sections.DEFAULT_COUNT])
 	if options["level"] != -1:
 		Net.next_level = options["level"]
+	if options["room_pickups"]:
+		Net.room_pickups = true
 	Net.wanted_primary = _carried(options["primary"], Weapons.Carry.PRIMARY, "--primary")
 	Net.wanted_secondary = _carried(options["secondary"], Weapons.Carry.SECONDARY, "--secondary")
 	if options["weapon"] != "":

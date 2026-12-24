@@ -18,6 +18,8 @@ extends Control
 ##                            the headless network test uses this to play
 ##     --bench                with --solo: the asset bench (scripts/dev_bench.gd), every
 ##                            model wrapper in a row in the old room; development aid
+##     --weapon=shotgun       every player carries the shotgun (default pistol); the host's
+##                            choice, sent to joiners in the welcome, so a client needs no flag
 ##     --gun-model=rifle      show the rifle in the player's hand (looks only; default pistol)
 ##     --screenshot=FILE.png  save one picture and quit (scripts/dev_screenshot.gd);
 ##     --screenshot-seconds=N how long to run first (default 4)
@@ -122,12 +124,13 @@ func _on_session_ended(reason: String) -> void:
 ## "address", "port", "seed" (0 = none given), "sections" (0 = none given or
 ## not a whole number, else clamped to 1..9 by Sections.parse_count),
 ## "sections_text" (what followed --sections=, for the warning), "level" (-1 =
-## none given, else a Net.Level), "bench", "rifle", "overview", "drivers"
+## none given, else a Net.Level), "weapon" (-1 = none given, else a
+## Net.WeaponKind), "bench", "rifle", "overview", "drivers"
 ## (paths, in order), "screenshot_path" and "screenshot_seconds". A later
 ## argument wins.
 static func parse_launch_arguments(arguments: PackedStringArray) -> Dictionary:
 	var options: Dictionary = {
-		"action": "", "address": "", "port": Net.DEFAULT_PORT, "seed": 0, "sections": 0, "sections_text": "", "level": -1,
+		"action": "", "address": "", "port": Net.DEFAULT_PORT, "seed": 0, "sections": 0, "sections_text": "", "level": -1, "weapon": -1,
 		"bench": false, "rifle": false, "overview": false, "drivers": [] as Array[String],
 		"screenshot_path": "", "screenshot_seconds": 4.0,
 	}
@@ -150,6 +153,12 @@ static func parse_launch_arguments(arguments: PackedStringArray) -> Dictionary:
 			options["level"] = Net.Level.ROOM
 		elif argument == "--level=city":
 			options["level"] = Net.Level.CITY
+		elif argument == "--weapon=pistol":
+			options["weapon"] = Net.WeaponKind.PISTOL
+		elif argument == "--weapon=shotgun":
+			options["weapon"] = Net.WeaponKind.SHOTGUN
+		elif argument.begins_with("--weapon="):
+			push_warning("%s is not a weapon (pistol, shotgun); using the pistol" % argument)
 		elif argument == "--bench":
 			options["bench"] = true
 		elif argument == "--gun-model=rifle":
@@ -187,6 +196,8 @@ func _apply_launch_arguments() -> void:
 		push_warning("--sections=%s is not a whole number; using %d" % [sections_text, Sections.DEFAULT_COUNT])
 	if options["level"] != -1:
 		Net.next_level = options["level"]
+	if options["weapon"] != -1:
+		Net.next_weapon_kind = options["weapon"]
 	if options["rifle"]:
 		Player.gun_model_path = Player.RIFLE_MODEL_PATH
 	for driver_path: String in options["drivers"]:

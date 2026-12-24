@@ -15,10 +15,13 @@ extends CharacterBody3D
 ## Side effects: moves its own body, captures the mouse pointer while playing,
 ## sends the network messages above (no tracer lines: the operator wants only
 ## the muzzle flash). On its owner's machine, with a window, it adds
-## the gun (a GunView holding PISTOL_MODEL_PATH, or the rifle with
-## `--gun-model=rifle`) to the camera, with its muzzle flash and shell (nothing
+## the gun (a GunView holding the weapon data's model: the pistol's
+## PISTOL_MODEL_PATH, or the shotgun's; or the rifle with `--gun-model=rifle`) to the camera, with its muzzle flash and shell (nothing
 ## headless). On the other machines a shot shows only a brief light at the
 ## copy's weapon.
+## Which weapon: the session's (Net.weapon_kind, the host's `--weapon=` choice),
+## given to the Weapon node when this node enters the tree, on every machine, so
+## the host judges a client's hits by the data the client shoots with.
 ## Scope: one weapon, no crouch, no inventory yet.
 
 ## Emitted once when health reaches zero.
@@ -33,11 +36,18 @@ const RIFLE_MODEL_PATH: String = "res://scenes/models/rifle_model.tscn"
 ## Where the rifle is held, in the camera's space: lower and further right
 ## than the pistol, so its stock stays out of the middle of the view.
 const RIFLE_HELD_AT: Vector3 = Vector3(0.3, -0.3, -0.55)
+## The shotgun's wrapper (WeaponData.model_path names it too). Grip at the
+## scene's origin (the wrist of the stock), barrel along -Z, 1.0 m long.
+const SHOTGUN_MODEL_PATH: String = "res://scenes/models/shotgun_model.tscn"
+## Where the shotgun is held, in the camera's space: lower and further right
+## than the pistol, like the rifle, so its stock stays out of the middle of the view.
+const SHOTGUN_HELD_AT: Vector3 = Vector3(0.3, -0.3, -0.55)
 ## Where the pistol is held, in the camera's space.
 const PISTOL_HELD_AT: Vector3 = Vector3(0.22, -0.28, -0.45)
 
 ## The wrapper scene held in the hand. Set once at start-up by scripts/boot.gd
-## (`--gun-model=rifle`); the pistol otherwise.
+## (`--gun-model=rifle`); the pistol otherwise, which means "the weapon data's
+## own model" (WeaponData.model_path, if it names one).
 static var gun_model_path: String = PISTOL_MODEL_PATH
 
 ## Physics steps between position messages: 2 is 30 a second.
@@ -100,6 +110,13 @@ var _remote_flash: MuzzleFlash = null
 @onready var camera: Camera3D = $Head/Camera3D
 @onready var weapon: Weapon = $Head/Weapon
 @onready var health: Health = $Health
+
+
+func _enter_tree() -> void:
+	# Before the Weapon's own _ready reads its data (children are ready first).
+	var gun := get_node_or_null("Head/Weapon") as Weapon
+	if gun != null:
+		gun.data = Net.weapon_data()
 
 
 func _ready() -> void:
@@ -344,7 +361,10 @@ func _is_headless() -> bool:
 ## The gun in a GunView, low in the lower right of the view with its grip held
 ## there. Called only with a window.
 func _add_gun_model() -> void:
-	var scene: PackedScene = load(gun_model_path) as PackedScene
+	var model_path: String = gun_model_path
+	if model_path == PISTOL_MODEL_PATH and weapon.data != null and weapon.data.model_path != "":
+		model_path = weapon.data.model_path
+	var scene: PackedScene = load(model_path) as PackedScene
 	if scene == null:
 		return
 	var gun: Node3D = scene.instantiate() as Node3D
@@ -355,7 +375,11 @@ func _add_gun_model() -> void:
 	_gun_view = GunView.new()
 	_gun_view.name = "GunView"
 	camera.add_child(_gun_view)
-	var held_at: Vector3 = RIFLE_HELD_AT if gun_model_path == RIFLE_MODEL_PATH else PISTOL_HELD_AT
+	var held_at: Vector3 = PISTOL_HELD_AT
+	if model_path == RIFLE_MODEL_PATH:
+		held_at = RIFLE_HELD_AT
+	elif model_path == SHOTGUN_MODEL_PATH:
+		held_at = SHOTGUN_HELD_AT
 	_gun_view.setup(self, weapon, gun, held_at)
 
 

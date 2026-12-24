@@ -23,6 +23,20 @@ extends Node3D
 ##                so its loading port faces the player
 ##   dry click    a small twitch when the trigger is pulled on an empty gun
 ## and it shows the visuals of a shot: the muzzle flash and the ejected shell.
+##   melee swing  a blade (WeaponData.melee: the machete) has no shots, magazine,
+##                flash or shell; Weapon.swung of THIS view's weapon plays a
+##                swing instead: a short wind-up (blade cocked up and to one
+##                side), a fast diagonal slash across the view with the edge
+##                leading, a follow-through and the recovery to the held pose, all
+##                inside the fire interval; the next swing goes the other way
+##                (a backhand). With hits (swung's argument above 0) the blade
+##                stops dead for HIT_STOP_SECONDS at the middle of the arc and the
+##                camera is nudged along the slash; with none the arc is followed
+##                through. A faint trail follows the edge during the slash. The
+##                held pose of a blade is WeaponData.held_turn_degrees. The swing
+##                starts when the game has already decided the hit (Weapon.swung),
+##                so the wind-up is only SWING_WINDUP_SECONDS (the blade is held
+##                cocked already): the hit shows a little after it counts.
 ## Everything is driven by the weapon's signals and by the player's intent and
 ## head state (move_intent, wants_sprint, velocity, head rotation), never by
 ## the mouse or keyboard, so a VR hand can reuse the same weapon-side code.
@@ -39,6 +53,19 @@ extends Node3D
 ##   reload parts the old magazine falls to the floor (a DroppedMagazine, a
 ##                world object that stays until the end of the map section) and
 ##                the whole gun jolts up when the new one seats
+##   raise to eye a gun with a scope (WeaponData.scope_zoom above 1) answers the
+##                player's scope_changed: scope up, the gun moves from its held pose
+##                to the eye pose (the scope's eyepiece, GunModel.eyepiece, centred
+##                on the camera EYE_DISTANCE in front of it, the gun level) in
+##                RAISE_SECONDS, then THIS VIEW hides itself (visible = false; it
+##                does not rely on the player's own hide); scope down, it shows
+##                again at once and lowers in LOWER_SECONDS. Sway, bob, sprint and
+##                reload poses fade out as it rises (the recoil stays). A gun that
+##                is not in hand (its view hidden) or has no scope ignores the
+##                signal, so two views on one player never both raise.
+##                A shot with the view hidden still lights the scene: a light-only
+##                MuzzleFlash beside the view (the flash star would be drawn on a
+##                hidden gun).
 ## Recoil, camera kick and the flash are scaled by the weapon data's recoil_scale
 ## and flash_scale; the shell thrown is the data's casing. An automatic gun
 ## kicks once per shot, so the kicks pile up on the springs while the trigger is
@@ -103,6 +130,60 @@ const PUMP_END_MARGIN: float = 0.05
 ## bolt closed before its own cycle starts.
 const BOLT_MAX_SECONDS: float = 1.0
 const BOLT_OPEN_SECONDS: float = 0.3
+
+## --- Melee swing ----------------------------------------------------------
+## A swing is four parts, in seconds (nominal; a short fire interval speeds the
+## whole thing up so it is done SWING_REST_GAP before the next swing is allowed):
+## the wind-up (cocking back), the slash (the fast part, its middle the moment of
+## contact), the follow-through (slowing past the target) and the recovery to
+## the held pose. 0.04 + 0.13 + 0.10 + 0.18 = 0.45 s, plus the hit-stop 0.05 s,
+## inside the machete's 0.55 s.
+const SWING_WINDUP_SECONDS: float = 0.04
+const SWING_SLASH_SECONDS: float = 0.13
+const SWING_FOLLOW_SECONDS: float = 0.10
+const SWING_RECOVER_SECONDS: float = 0.18
+## A swing is over at least this long (seconds) before the fire interval ends.
+const SWING_REST_GAP: float = 0.04
+## The hit-stop: a swing that reached something freezes (at HIT_STOP_SPEED times
+## its pace) for this many real seconds when the slash is HIT_STOP_AT of the way.
+const HIT_STOP_SECONDS: float = 0.05
+const HIT_STOP_SPEED: float = 0.06
+const HIT_STOP_AT: float = 0.5
+## After a hit the follow-through goes only this share of the way a miss goes.
+const HIT_FOLLOW_SHARE: float = 0.35
+## The swing's poses, per direction, as keys: the turn (degrees about X, Y, Z in
+## the node's own Euler order, ABSOLUTE: x lifts the blade's tip, y swings it to
+## the left, z rolls the edge toward +X) and the offset from the held position
+## (camera space, metres). Written for WeaponData.held_turn_degrees (50, 18, -8)
+## as the rest. Order: wind-up, slash end, follow-through end. SWING_KEYS[0] is the
+## first swing, from the upper right to the lower left with the edge leading
+## left; SWING_KEYS[1] is the backhand, from the upper left to the lower right (its
+## roll stays near flat: rolled edge-first, the blade is seen edge-on from the eye).
+const SWING_KEYS: Array = [
+	[[Vector3(70.0, -25.0, 30.0), Vector3(0.05, 0.05, 0.04)],
+	 [Vector3(-5.0, 65.0, -55.0), Vector3(-0.14, -0.06, -0.05)],
+	 [Vector3(-15.0, 80.0, -62.0), Vector3(-0.18, -0.08, -0.07)]],
+	[[Vector3(70.0, 58.0, -35.0), Vector3(-0.05, 0.05, 0.04)],
+	 [Vector3(-5.0, -58.0, 2.0), Vector3(0.08, -0.06, -0.05)],
+	 [Vector3(-12.0, -70.0, 4.0), Vector3(0.12, -0.08, -0.07)]],
+]
+## The camera's nudge along a slash (degrees of yaw toward the slash direction, and
+## down): small on a miss (at the start of the slash), bigger on a hit (at the
+## contact); and the blade's own jolt back toward the player on a hit (metres).
+const SWING_CAMERA_YAW_DEGREES: float = 0.5
+const SWING_CAMERA_PITCH_DEGREES: float = 0.3
+const HIT_CAMERA_YAW_DEGREES: float = 1.2
+const HIT_CAMERA_PITCH_DEGREES: float = 0.7
+const HIT_KICK_BACK: float = 0.02
+## The trail: two points on the blade's edge, in the model's space (near the
+## the tip, a band of about 13 cm), joined into a ribbon for TRAIL_SECONDS, drawn while the
+## swing is in its slash and a little of its follow-through. Peak opacity and colour.
+const TRAIL_ROOT: Vector3 = Vector3(0.0, -0.025, -0.36)
+const TRAIL_TIP: Vector3 = Vector3(0.0, -0.025, -0.49)
+const TRAIL_SECONDS: float = 0.10
+const TRAIL_ALPHA: float = 0.28
+const TRAIL_COLOR: Color = Color(0.85, 0.9, 1.0)
+const TRAIL_MAX_POINTS: int = 64
 
 ## --- Dry click ------------------------------------------------------------
 const DRY_BACK: float = 0.010
@@ -169,6 +250,17 @@ const RELOAD_FOLLOW_RATE: float = 18.0
 ## A round going in jolts the gun a little (the magazine's seat jolt is bigger).
 const SHELL_JOLT_PITCH_DEGREES: float = 1.0
 const SHELL_JOLT_LIFT: float = 0.005
+
+## --- Raise to eye ---------------------------------------------------------
+## Seconds the gun takes to come up to the eye: the same as the camera's zoom
+## easing (Player.SCOPE_TIME, which a test keeps equal), and to go back down.
+const RAISE_SECONDS: float = 0.12
+const LOWER_SECONDS: float = 0.15
+## How far in front of the camera the eyepiece's middle stops (metres): eye
+## relief, a little past the camera's near plane (0.05) so the lens is not cut.
+const EYE_DISTANCE: float = 0.07
+## The raise counts as "at the eye" from this share of the way.
+const AT_EYE_SHARE: float = 0.999
 
 ## --- Magazine swap --------------------------------------------------------
 ## The gun jolts when the new magazine seats: its muzzle rises this many
@@ -246,6 +338,28 @@ var _reload_age: float = 0.0
 var _reload_seconds: float = 0.0
 var _reloading: bool = false
 var _last_shot_frame: int = -1
+## True from the scope going up (accepted by this view) until it goes down;
+## how far the gun is raised, 0 (held) to 1 (at the eye), moved in time.
+var _scope_active: bool = false
+var _raise: float = 0.0
+## The light-only flash used while this view is hidden (made at the first such shot).
+var _hidden_flash: MuzzleFlash = null
+## The melee swing: nominal seconds into it (negative: none), the direction it goes
+## (0 the first kind, 1 the backhand) and the next swing's, the hits it reached, the
+## hit-stop left (real seconds) and whether it has happened.
+var _swing_age: float = -1.0
+var _swing_kind: int = 0
+var _next_kind: int = 0
+var _swing_hits: int = 0
+var _stop_left: float = 0.0
+var _stopped: bool = false
+var _swing_pace: float = 1.0
+var _swing_nudged: bool = false
+## The trail: edge points (root, tip, world space) with their ages, and its mesh.
+var _trail_points: Array[Vector3] = []
+var _trail_ages: Array[float] = []
+var _trail_mesh: ImmediateMesh = null
+var _trail: MeshInstance3D = null
 
 
 ## Takes `gun` (the wrapper scene's root, already instanced) as its child, holds
@@ -263,12 +377,14 @@ func setup(player: Player, weapon: Weapon, gun: Node3D, held_at: Vector3) -> voi
 	_flash.name = "MuzzleFlash"
 	add_child(_flash)
 	weapon.shot_fired.connect(_on_shot_fired)
+	weapon.swung.connect(_on_swung)
 	weapon.reload_started.connect(_on_reload_started)
 	weapon.reload_finished.connect(_on_reload_finished)
 	weapon.dry_fired.connect(_on_dry_fired)
 	weapon.round_loading.connect(_on_round_loading)
 	weapon.round_loaded.connect(_on_round_loaded)
 	weapon.chambering.connect(_on_chambering)
+	player.scope_changed.connect(_on_scope_changed)
 	if _model != null:
 		_model.magazine_dropped.connect(_on_magazine_dropped)
 		_model.magazine_seated.connect(_on_magazine_seated)
@@ -300,7 +416,13 @@ func equip() -> void:
 	_cam_yaw = 0.0
 	_cam_yaw_speed = 0.0
 	_climb = 0.0
+	# Put away or taken out: not at the eye. Without this a gun put away while
+	# scoped would show itself again when the scope then goes down.
+	_scope_active = false
+	_raise = 0.0
 	_apply_camera_kick()
+	_end_swing()
+	_next_kind = 0
 	if _model != null:
 		_model.reset()
 
@@ -323,6 +445,44 @@ func pose_offset() -> Vector3:
 	return position - held_position
 
 
+## How far the gun is raised to the eye, 0 (held) to 1 (at the eye); moves
+## linearly in time (the pose eases it). For tests and for the HUD.
+func raise_amount() -> float:
+	return _raise
+
+
+## True when the gun has come all the way up to the eye (the scope is up).
+func is_at_eye() -> bool:
+	return _scope_active and _raise >= AT_EYE_SHARE
+
+
+## True while this view answers the scope (it was accepted and not yet lowered).
+func is_scope_raised() -> bool:
+	return _scope_active
+
+
+## Where the gun rests when it is at the eye, in the camera's space: the
+## eyepiece's middle on the camera's axis EYE_DISTANCE in front, the gun level.
+func eye_position() -> Vector3:
+	var eyepiece: Vector3 = _model.transform * _model.eyepiece if _model != null else Vector3(0.0, 0.1, 0.0)
+	return Vector3(0.0, 0.0, -EYE_DISTANCE) - eyepiece
+
+
+## The scope went up or down. Only a gun that has a scope and is in hand
+## (this view visible) goes up; the lowering is answered only if this view
+## went up. Hides this view when it is up at the eye (in _process).
+func _on_scope_changed(scoped: bool) -> void:
+	if scoped:
+		if _scope_active or not visible or _weapon == null or _weapon.data == null or _weapon.data.scope_zoom <= 1.0:
+			return
+		_scope_active = true
+	else:
+		if not _scope_active:
+			return
+		_scope_active = false
+		visible = true
+
+
 func _process(delta: float) -> void:
 	if _player == null:
 		return
@@ -339,6 +499,9 @@ func _process(delta: float) -> void:
 	# Recoil.
 	offset += Vector3(_kick_side, _kick_lift, _kick_back)
 	turn += Vector3(_kick_pitch + _climb, 0.0, _kick_roll)
+	# What follows (sway, bob, sprint, reload, equip) fades out as the gun comes to the eye.
+	var kick_offset: Vector3 = offset
+	var kick_turn: Vector3 = turn
 
 	# Sway: the gun lags behind the head turning.
 	var yaw: float = _player.rotation.y
@@ -357,6 +520,17 @@ func _process(delta: float) -> void:
 	_sway_turn = _sway_turn.lerp(turn_target.limit_length(max_turn), follow)
 	offset += Vector3(_sway_move.x, _sway_move.y, 0.0)
 	turn += Vector3(_sway_turn.x, _sway_turn.y, 0.0)
+
+	# How the weapon is held at rest (a blade is cocked up and inward), and a swing
+	# in progress as an offset from that.
+	var held_turn: Vector3 = _held_turn_degrees()
+	turn += _radians(held_turn)
+	_step_swing(step)
+	if _swing_age >= 0.0:
+		var pose: Array = _swing_pose()
+		offset += pose[1] as Vector3
+		turn += _radians((pose[0] as Vector3) - held_turn)
+	_step_trail(step)
 
 	# Walk bob: only on the floor, by the horizontal speed.
 	var speed: float = Vector2(_player.velocity.x, _player.velocity.z).length()
@@ -403,6 +577,16 @@ func _process(delta: float) -> void:
 		offset += EQUIP_OFFSET * lowered
 		turn += _radians(EQUIP_TURN_DEGREES) * lowered
 
+	# Raise to eye: toward the eye pose while the scope is up, back to the held pose
+	# after; hides this view once it is there, shows it the moment it comes down.
+	var raise_goal: float = 1.0 if _scope_active else 0.0
+	_raise = move_toward(_raise, raise_goal, step / (RAISE_SECONDS if _scope_active else LOWER_SECONDS))
+	if _scope_active and _raise >= AT_EYE_SHARE:
+		visible = false
+	var eased: float = smoothstep(0.0, 1.0, _raise)
+	offset = kick_offset + (offset - kick_offset) * (1.0 - eased) + (eye_position() - held_position) * eased
+	turn = kick_turn + (turn - kick_turn) * (1.0 - eased)
+
 	position = held_position + offset
 	rotation = turn
 	if _flash != null and _flash.is_active() and _model != null:
@@ -429,6 +613,8 @@ func _on_shot_fired(_from: Vector3, _to: Vector3, _hit: Object) -> void:
 	_flash.strength = data.flash_scale if data != null else 1.0
 	_flash.global_transform = muzzle_transform()
 	_flash.flash()
+	if is_inside_tree() and not is_visible_in_tree():
+		_light_while_hidden()
 	if data != null and data.pump_action:
 		# The pump throws the shell, a moment later (GunModel.shell_ejected).
 		if _model != null:
@@ -443,6 +629,207 @@ func _on_shot_fired(_from: Vector3, _to: Vector3, _hit: Object) -> void:
 			_model.play_bolt_cycle(span, delay, true)
 	else:
 		_eject_shell()
+
+
+## True while a melee swing is playing (from Weapon.swung until the blade is back
+## at its held pose).
+func is_swinging() -> bool:
+	return _swing_age >= 0.0
+
+
+## True during the hit-stop of a swing that reached something.
+func is_hit_stopped() -> bool:
+	return _stop_left > 0.0
+
+
+## Which way the swing now playing (or last played) went: 1 from the upper right
+## to the lower left, -1 the backhand. For tests.
+func swing_direction() -> int:
+	return -1 if _swing_kind == 1 else 1
+
+
+## The hit-stop's seconds still to run (real time), for tests.
+func hit_stop_left() -> float:
+	return _stop_left
+
+
+## Seconds of nominal swing time the swing has had, -1 when none is playing.
+func swing_age() -> float:
+	return _swing_age
+
+
+## The blade is swung: a swing of its own plays (this view's weapon only: the
+## weapon's own swung signal is connected, so a stowed weapon's view never moves).
+## `hits` is how many zombies it reached; the swing was decided by the weapon
+## already, this only shows it.
+func _on_swung(hits: int) -> void:
+	_swing_kind = _next_kind
+	_next_kind = 1 - _next_kind
+	_swing_age = 0.0
+	_swing_hits = hits
+	_stop_left = 0.0
+	_stopped = false
+	_swing_nudged = false
+	var interval: float = _weapon.data.fire_interval if _weapon != null and _weapon.data != null else 0.55
+	var allowed: float = maxf(interval - SWING_REST_GAP - HIT_STOP_SECONDS, 0.1)
+	_swing_pace = maxf(1.0, _swing_total() / allowed)
+
+
+## Nominal seconds a swing takes, all four parts.
+func _swing_total() -> float:
+	return SWING_WINDUP_SECONDS + SWING_SLASH_SECONDS + SWING_FOLLOW_SECONDS + SWING_RECOVER_SECONDS
+
+
+## Moves the swing on by `step` real seconds: slowed to a crawl in the hit-stop,
+## nudges the camera (and jolts the blade) at the contact, ends it when done.
+func _step_swing(step: float) -> void:
+	if _swing_age < 0.0:
+		return
+	var pace: float = _swing_pace
+	if _stop_left > 0.0:
+		pace *= HIT_STOP_SPEED
+		_stop_left = maxf(_stop_left - step, 0.0)
+	_swing_age += step * pace
+	var slash_start: float = SWING_WINDUP_SECONDS
+	if not _swing_nudged and _swing_age >= slash_start:
+		_swing_nudged = true
+		if _swing_hits <= 0:
+			_nudge_camera(SWING_CAMERA_YAW_DEGREES, SWING_CAMERA_PITCH_DEGREES)
+	if _swing_hits > 0 and not _stopped and _swing_age >= slash_start + SWING_SLASH_SECONDS * HIT_STOP_AT:
+		_stopped = true
+		_stop_left = HIT_STOP_SECONDS
+		_nudge_camera(HIT_CAMERA_YAW_DEGREES, HIT_CAMERA_PITCH_DEGREES)
+		_kick_back += HIT_KICK_BACK
+	if _swing_age >= _swing_total():
+		_end_swing()
+
+
+## The camera turned toward the slash and a little down (a spring brings it back).
+func _nudge_camera(yaw_degrees: float, pitch_degrees: float) -> void:
+	var toward: float = float(swing_direction())
+	_cam_yaw += deg_to_rad(yaw_degrees) * toward
+	_cam_pitch -= deg_to_rad(pitch_degrees)
+
+
+## No swing playing, the hit-stop over, the trail gone.
+func _end_swing() -> void:
+	_swing_age = -1.0
+	_swing_hits = 0
+	_stop_left = 0.0
+	_stopped = false
+	_trail_points.clear()
+	_trail_ages.clear()
+	if _trail_mesh != null:
+		_trail_mesh.clear_surfaces()
+
+
+## The pose of the swing now: [turn (degrees, absolute), offset (metres, from the
+## held position)]. Wind-up eases out, the slash is quickest in the middle, the
+## follow-through slows, the recovery eases back to the held pose.
+func _swing_pose() -> Array:
+	var keys: Array = SWING_KEYS[_swing_kind]
+	var rest_turn: Vector3 = _held_turn_degrees()
+	var windup: Array = keys[0]
+	var slash_end: Array = keys[1]
+	var follow_end: Array = keys[2]
+	var follow_turn: Vector3 = (slash_end[0] as Vector3).lerp(follow_end[0] as Vector3, HIT_FOLLOW_SHARE if _swing_hits > 0 else 1.0)
+	var follow_offset: Vector3 = (slash_end[1] as Vector3).lerp(follow_end[1] as Vector3, HIT_FOLLOW_SHARE if _swing_hits > 0 else 1.0)
+	var age: float = _swing_age
+	if age < SWING_WINDUP_SECONDS:
+		var u: float = age / SWING_WINDUP_SECONDS
+		var e: float = 1.0 - (1.0 - u) * (1.0 - u)
+		return [rest_turn.lerp(windup[0] as Vector3, e), (windup[1] as Vector3) * e]
+	age -= SWING_WINDUP_SECONDS
+	if age < SWING_SLASH_SECONDS:
+		var e: float = smoothstep(0.0, 1.0, age / SWING_SLASH_SECONDS)
+		return [(windup[0] as Vector3).lerp(slash_end[0] as Vector3, e), (windup[1] as Vector3).lerp(slash_end[1] as Vector3, e)]
+	age -= SWING_SLASH_SECONDS
+	if age < SWING_FOLLOW_SECONDS:
+		var u: float = age / SWING_FOLLOW_SECONDS
+		var e: float = 1.0 - (1.0 - u) * (1.0 - u)
+		return [(slash_end[0] as Vector3).lerp(follow_turn, e), (slash_end[1] as Vector3).lerp(follow_offset, e)]
+	age -= SWING_FOLLOW_SECONDS
+	var e: float = smoothstep(0.0, 1.0, clampf(age / SWING_RECOVER_SECONDS, 0.0, 1.0))
+	return [follow_turn.lerp(rest_turn, e), follow_offset * (1.0 - e)]
+
+
+## The weapon's held turn (degrees), zero without data.
+func _held_turn_degrees() -> Vector3:
+	if _weapon != null and _weapon.data != null:
+		return _weapon.data.held_turn_degrees
+	return Vector3.ZERO
+
+
+## Records the blade's edge while the slash is on and draws the ribbon of the last
+## TRAIL_SECONDS: two points per frame (a hand's width from the tip and the tip), fading.
+func _step_trail(step: float) -> void:
+	if _model == null or not is_inside_tree():
+		return
+	for i in _trail_ages.size():
+		_trail_ages[i] += step
+	while _trail_ages.size() > 0 and _trail_ages[0] > TRAIL_SECONDS:
+		_trail_ages.pop_front()
+		_trail_points.pop_front()
+		_trail_points.pop_front()
+	var in_slash: bool = _swing_age >= SWING_WINDUP_SECONDS * 0.5 \
+			and _swing_age < SWING_WINDUP_SECONDS + SWING_SLASH_SECONDS + SWING_FOLLOW_SECONDS * 0.4
+	if in_slash and _trail_ages.size() < TRAIL_MAX_POINTS:
+		_trail_ages.append(0.0)
+		_trail_points.append(_model.to_global(TRAIL_ROOT))
+		_trail_points.append(_model.to_global(TRAIL_TIP))
+	if _trail_ages.size() < 2:
+		if _trail_mesh != null:
+			_trail_mesh.clear_surfaces()
+		return
+	if _trail == null:
+		_trail_mesh = ImmediateMesh.new()
+		var material := StandardMaterial3D.new()
+		material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		material.vertex_color_use_as_albedo = true
+		material.cull_mode = BaseMaterial3D.CULL_DISABLED
+		_trail = MeshInstance3D.new()
+		_trail.name = "SwingTrail"
+		_trail.mesh = _trail_mesh
+		_trail.material_override = material
+		_trail.top_level = true
+		_trail.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		add_child(_trail)
+		_trail.global_transform = Transform3D.IDENTITY
+	_trail_mesh.clear_surfaces()
+	_trail_mesh.surface_begin(Mesh.PRIMITIVE_TRIANGLE_STRIP)
+	for i in _trail_ages.size():
+		var fade: float = 1.0 - clampf(_trail_ages[i] / TRAIL_SECONDS, 0.0, 1.0)
+		var tip_color := Color(TRAIL_COLOR, TRAIL_ALPHA * fade)
+		var root_color := Color(TRAIL_COLOR, 0.0)
+		_trail_mesh.surface_set_color(root_color)
+		_trail_mesh.surface_add_vertex(_trail_points[i * 2])
+		_trail_mesh.surface_set_color(tip_color)
+		_trail_mesh.surface_add_vertex(_trail_points[i * 2 + 1])
+	_trail_mesh.surface_end()
+
+
+## A shot while this view is hidden (the scope is up, or the player hid it): the
+## star would be drawn on a hidden gun and a hidden light gives no light, so the
+## flash's LIGHT is made by a light-only copy beside this view.
+func _light_while_hidden() -> void:
+	var parent: Node = get_parent()
+	if parent == null:
+		return
+	if _hidden_flash == null:
+		_hidden_flash = MuzzleFlash.new()
+		_hidden_flash.name = "HiddenMuzzleLight"
+		_hidden_flash.light_only = true
+		parent.add_child(_hidden_flash)
+	_hidden_flash.strength = _flash.strength
+	_hidden_flash.global_transform = muzzle_transform()
+	_hidden_flash.flash()
+
+
+func _exit_tree() -> void:
+	if _hidden_flash != null and is_instance_valid(_hidden_flash):
+		_hidden_flash.queue_free()
+	_hidden_flash = null
 
 
 func _on_reload_started(duration: float) -> void:

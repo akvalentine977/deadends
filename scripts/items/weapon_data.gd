@@ -84,6 +84,12 @@ extends Resource
 ## long as the loading lasts; a magazine reload eases in and out.
 @export var reload_offset: Vector3 = Vector3(-0.06, 0.08, 0.0)
 @export var reload_turn_degrees: Vector3 = Vector3(10.0, -55.0, 12.0)
+## How the weapon is turned at rest in the hand, on top of the wrapper's own
+## orientation (degrees about X, Y, Z in the node's Euler order: x lifts the
+## wrapper's -Z end, y swings it to the left, z rolls it so +X goes down). Zero
+## for a gun (it points straight ahead); a blade is held cocked up and inward.
+## Looks only; GunView applies it (and a swing starts from it).
+@export var held_turn_degrees: Vector3 = Vector3.ZERO
 ## The wrapper scene held in the hand (grip at its origin, barrel along -Z);
 ## empty keeps the player's default (the pistol).
 @export_file("*.tscn") var model_path: String = ""

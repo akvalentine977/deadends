@@ -24,6 +24,14 @@ extends Node3D
 ## Carried, not in hand: a Player has two of these and uses one at a time. The
 ## one put away is told holster() (a reload under way is dropped, nothing
 ## loaded), and the one taken out ready_in() (it cannot fire for that long).
+## Fire rate: an automatic gun carries the part of a physics step left over
+## when its cooldown ran out into the next one, so a held trigger fires at the
+## data file's rate on average (0.1 s is 6 steps, 0.08 s alternates 5 and 4).
+## The carry is never more than one step, and an idle gun banks nothing, so a
+## first shot after a pause is one shot. Single-shot guns and blades keep a
+## whole number of steps between shots.
+## Melee timing: WeaponData.hit_delay holds a swing's damage back, counted in
+## physics steps; swung is still emitted when the swing STARTS (see _swing).
 ## Scope: no recoil here (the owner's view does that, scripts/gun_view.gd), no
 ## projectile weapons, no sound yet.
 
@@ -34,6 +42,9 @@ const HIT_MASK: int = 0b1101
 const MELEE_BLOCK_MASK: int = 0b1001
 ## Metres above a zombie's feet that a swing is measured to (its chest).
 const MELEE_AIM_HEIGHT: float = 1.0
+## A cooldown this close to zero (seconds) is zero: float noise from adding up
+## steps must not cost a whole step.
+const COOLDOWN_EPSILON: float = 1e-6
 
 ## Emitted for every pellet: where it started, where it ended, and what it hit
 ## (null for a miss). Used for the shot's network message and tests.
@@ -70,6 +81,9 @@ var is_reloading: bool = false
 
 ## Seconds until the next shot is allowed.
 var _cooldown: float = 0.0
+## Physics steps left before a swing's damage is requested, 0 when none is
+## waiting (see WeaponData.hit_delay).
+var _hit_steps_left: int = 0
 ## Seconds left in the current reload step (a whole reload, one round, or the
 ## chamber step).
 var _reload_left: float = 0.0
@@ -99,6 +113,12 @@ func exclude_body(body: CollisionObject3D) -> void:
 func _physics_process(delta: float) -> void:
 	if _cooldown > 0.0:
 		_cooldown -= delta
+		if absf(_cooldown) < COOLDOWN_EPSILON:
+			_cooldown = 0.0
+	if _hit_steps_left > 0:
+		_hit_steps_left -= 1
+		if _hit_steps_left == 0:
+			_land_swing()
 	if is_reloading:
 		_reload_left -= delta
 		if _reload_left <= 0.0:
@@ -136,7 +156,14 @@ func try_fire() -> bool:
 		if _cooldown > 0.0:
 			return false
 		_cooldown = data.fire_interval
-		swung.emit(_swing())
+		var steps: int = hit_delay_steps()
+		if steps <= 0:
+			swung.emit(_swing())
+			return true
+		# The blade is still on its way: tell the view now, hurt the zombies
+		# that are in reach when the delay ends.
+		_hit_steps_left = steps
+		swung.emit(melee_targets().size())
 		return true
 	if is_reloading:
 		if not can_interrupt_reload():
@@ -151,7 +178,7 @@ func try_fire() -> bool:
 			_cooldown = data.fire_interval
 		return false
 	in_magazine -= 1
-	_cooldown = data.fire_interval
+	_cooldown = data.fire_interval + _carried_step()
 	ammo_changed.emit(in_magazine, in_reserve)
 	for i in data.pellets:
 		_fire_pellet()
@@ -242,6 +269,7 @@ func _end_reload() -> void:
 ## Put away: a reload under way is dropped (reload_finished comes, and no
 ## round of an unfinished step is loaded).
 func holster() -> void:
+	_hit_steps_left = 0
 	if is_reloading:
 		_end_reload()
 
@@ -260,6 +288,7 @@ func refill() -> void:
 	_chambering = false
 	_chamber_pending = false
 	_cooldown = 0.0
+	_hit_steps_left = 0
 	in_magazine = data.magazine_size
 	in_reserve = data.starting_reserve
 	ammo_changed.emit(in_magazine, in_reserve)
@@ -301,6 +330,37 @@ func melee_targets() -> Array[Node3D]:
 	for entry: Array in ranked.slice(0, maxi(data.pellets, 1)):
 		found.append(entry[1] as Node3D)
 	return found
+
+
+## Physics steps between the start of a swing and its damage: WeaponData.hit_delay
+## rounded up to whole steps (0: at once).
+func hit_delay_steps() -> int:
+	if data == null or data.hit_delay <= 0.0:
+		return 0
+	return ceili(data.hit_delay * Engine.physics_ticks_per_second - COOLDOWN_EPSILON)
+
+
+## The delay of a swing is over: hurts whoever is in reach now, unless the
+## owner has died meanwhile. (Holstering, refill() and leaving the tree clear
+## the wait before it gets here.)
+func _land_swing() -> void:
+	var owner_health: Health = Health.find_on(owner) if owner != null else null
+	if owner_health != null and owner_health.is_dead:
+		return
+	_swing()
+
+
+func _exit_tree() -> void:
+	_hit_steps_left = 0
+
+
+## What an automatic gun's next cooldown is shortened by: the part of the last
+## step that was left over when the cooldown ran out, never more than one step
+## (a gun that sat idle has none to give). Zero for single-shot guns.
+func _carried_step() -> float:
+	if not data.automatic or data.melee or _cooldown >= 0.0:
+		return 0.0
+	return maxf(_cooldown, -1.0 / Engine.physics_ticks_per_second)
 
 
 ## One swing: asks for melee damage on every zombie in reach. Returns how many.

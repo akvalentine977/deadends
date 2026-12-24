@@ -321,13 +321,16 @@ func _check_machete() -> void:
 	blade.shot_fired.connect(func(_from: Vector3, _to: Vector3, _hit: Object) -> void: shots[0] += 1)
 	var kills_before: int = main.spawner.kills
 	me.wants_fire = true
-	await physics_frames(SETTLE_FRAMES)
+	# The blade's damage lands hit_delay after the swing starts (tests/test_melee_timing.gd).
+	var hit_frames: int = blade.hit_delay_steps() + MARGIN_FRAMES
+	await physics_frames(SETTLE_FRAMES + hit_frames)
 	check(swings == [1] and is_equal_approx(Health.find_on(near).health, ZOMBIE_HEALTH - MACHETE_DAMAGE) and is_equal_approx(Health.find_on(behind).health, ZOMBIE_HEALTH) and is_equal_approx(Health.find_on(beyond).health, ZOMBIE_HEALTH),
 		"a swing takes %.0f from the zombie in reach in front and nothing from the ones behind and beyond: swings %s, healths %.0f, %.0f, %.0f" % [
 			MACHETE_DAMAGE, swings, Health.find_on(near).health, Health.find_on(behind).health, Health.find_on(beyond).health])
 	# Held, it swings again one interval later: the second kills.
 	await physics_frames(int(blade.data.fire_interval * PHYSICS_FPS) + MARGIN_FRAMES)
 	me.wants_fire = false
+	await physics_frames(hit_frames)
 	check(swings.size() == 2 and main.spawner.kills == kills_before + 1 and shots[0] == 0 and blade.in_magazine == 0 and not blade.is_reloading,
 		"held, it swings once per %.2f s and the second swing kills; no shot, no rounds, no reload: %d swings, kills %d (expected %d), %d shots, %d rounds" % [
 			blade.data.fire_interval, swings.size(), main.spawner.kills, kills_before + 1, shots[0], blade.in_magazine])
@@ -339,6 +342,7 @@ func _check_machete() -> void:
 	await physics_frames(SETTLE_FRAMES)
 	var reached: int = blade.melee_targets().size()
 	blade.try_fire()
+	await physics_frames(hit_frames)
 	var hurt: int = 0
 	for zombie: Zombie in crowd:
 		if Health.find_on(zombie).health < TOUGH:

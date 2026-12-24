@@ -270,6 +270,8 @@ func _ready() -> void:
 	help = HelpActs.new()
 	help.name = "HelpActs"
 	help.door_in_reach = func(who: Player) -> bool: return _door_in_reach(who) != null
+	# No help act runs once the section is complete or the run is over.
+	help.acts_allowed = func() -> bool: return section_state == SectionState.PLAYING
 	add_child(help)
 	pickups = Pickups.new()
 	pickups.name = "Pickups"

@@ -25,10 +25,12 @@ extends TestCase
 ##   restock: a section's start on expert gives back its fraction of what is
 ##      missing; a restart gives everything.
 ##   g. the game refuses an unknown --difficulty, naming the levels (a real
-##      headless run of the game, its exit status and output).
+##      headless run of the game, its exit status and output); and an empty
+##      --difficulty= the same way (given is given; only absent is baseline).
+##   loaded once: each level's file is one object for the whole run.
 ##   HUD: the level's name shows on a named level and nothing on the baseline.
-## Side effects: builds test-room and city levels and frees them; starts one
-## short headless copy of the game (no window, no network); sets
+## Side effects: builds test-room and city levels and frees them; starts two
+## short headless copies of the game (no window, no network); sets
 ## Net.difficulty for a while and puts it back. Writes no files.
 
 const PHYSICS_FPS: int = 60
@@ -83,6 +85,7 @@ func run() -> void:
 	await _check_e_bleed_out()
 	await _check_restock()
 	_check_g_refused()
+	_check_loaded_once()
 	await _check_hud()
 	Net.level = saved_level
 	Net.wanted_weapon = saved[0]
@@ -418,6 +421,44 @@ func _check_g_refused() -> void:
 		named_all = named_all and text.contains(name)
 	check(code == EXIT_BAD_ARGUMENT and named_all and text.contains("impossible"),
 		"g: the game refuses --difficulty=impossible with exit status %d and lists the levels: status %d, said '%s'" % [EXIT_BAD_ARGUMENT, code, text.strip_edges().replace("\n", " | ").substr(0, 300)])
+	# Given but empty is given: refused too, not taken for "no --difficulty".
+	var empty: Dictionary = boot.parse_launch_arguments(PackedStringArray(["--solo", "--difficulty="]))
+	check(bool(empty.get("difficulty_given", false)) and not bool(none.get("difficulty_given", false)) and bool(given.get("difficulty_given", false)),
+		"g: --difficulty= with nothing after it counts as given; no argument does not: empty %s, none %s, named %s" % [empty.get("difficulty_given", false), none.get("difficulty_given", false), given.get("difficulty_given", false)])
+	output = []
+	code = OS.execute(OS.get_executable_path(), PackedStringArray([
+		"--headless", "--fixed-fps", str(PHYSICS_FPS), "--quit-after", str(QUIT_AFTER_FRAMES),
+		"--path", ProjectSettings.globalize_path("res://"), "--", "--difficulty="]), output, true)
+	text = "".join(output)
+	named_all = true
+	for name: String in Difficulties.NAMES:
+		named_all = named_all and text.contains(name)
+	check(code == EXIT_BAD_ARGUMENT and named_all,
+		"g: the game refuses an empty --difficulty= with exit status %d and lists the levels: status %d, said '%s'" % [EXIT_BAD_ARGUMENT, code, text.strip_edges().replace("\n", " | ").substr(0, 300)])
+
+
+# --- Loaded once -------------------------------------------------------------------------
+
+## Each level's file is read from disk once, not on every lookup (the
+## going-down rules are asked for by every zombie every step while a player
+## is down); the levels stay apart.
+func _check_loaded_once() -> void:
+	var first_ids: Array[int] = []
+	for level: int in [Difficulties.BASELINE] + range(Difficulties.NAMES.size()):
+		first_ids.append(Difficulties.data(level).get_instance_id())
+	var again: Array[int] = []
+	var same: bool = true
+	for level: int in [Difficulties.BASELINE] + range(Difficulties.NAMES.size()):
+		var id: int = Difficulties.data(level).get_instance_id()
+		again.append(id)
+		same = same and id == first_ids[again.size() - 1]
+	var apart: bool = true
+	for i in first_ids.size():
+		for j in range(i + 1, first_ids.size()):
+			apart = apart and first_ids[i] != first_ids[j]
+	check(same and apart, "loaded once: asking for each level twice gives the same object each time, and a different one per level: first %s, again %s" % [first_ids, again])
+	var rules_ids: Array[int] = [DownRules.current().get_instance_id(), DownRules.current().get_instance_id()]
+	check(rules_ids[0] == rules_ids[1], "loaded once: the going-down rules in play are one object between two lookups: %s" % [rules_ids])
 
 
 # --- The HUD ---------------------------------------------------------------------------

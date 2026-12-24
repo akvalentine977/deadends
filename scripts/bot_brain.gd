@@ -26,7 +26,8 @@ extends Node
 ## before anything else (it still shoots zombies on the way, as always) and,
 ## within reach, stands and holds the use intent until he is up (the level
 ## turns that hold into the help act: scripts/help_acts.gd); being hit does not
-## stop it. It never makes for the safe room while any teammate is down, and
+## stop it. A safe room's shut door between it and him, in its reach, it
+## opens with a use press on the way (_closed_door_between). It never makes for the safe room while any teammate is down, and
 ## follows only a standing leader. A downed bot cannot move: it turns to the
 ## nearest zombie it can see and fires its pistol (the player allows only the
 ## pistol, at the slower rate), reloading when empty.
@@ -37,7 +38,11 @@ extends Node
 ## the use intent until he is healed; else, below SELF_HEAL_BELOW of its own
 ## health with no living zombie within SELF_HEAL_SAFE_RANGE, it stands and
 ## holds the use intent to heal itself. Never with a safe room's door in
-## reach (the use intent would work the door). A bot carrying none walks to
+## reach (the use intent would work the door). It holds the use intent for a
+## kit only while the level's use_choice (the same order as anyone's) means
+## the heal it wants: to heal itself it first turns away from a hurt
+## teammate in front of it; going to a teammate, it walks on up to him while
+## another hurt one is nearer in front of it. A bot carrying none walks to
 ## a med kit lying within KIT_RANGE of it when no teammate who carries none
 ## is nearer to that kit, and takes it by walking over it (giving one up
 ## after KIT_GIVE_UP_SECONDS, for the rest of that life). Bots never take
@@ -586,6 +591,21 @@ func _downed_teammate() -> Player:
 	return best
 
 
+## The safe room (the end room or the start room) whose door is shut, in
+## this bot's use reach, and between it and `target` (one of them inside,
+## the other not), or null.
+func _closed_door_between(target: Player) -> SafeRoom:
+	var city: CityBuilder = level.get("city") as CityBuilder if level != null else null
+	if city == null or target == null:
+		return null
+	for room: SafeRoom in [city.safe_room, city.start_room]:
+		if room == null or not room.is_closed() or not room.in_use_range(_player.global_position):
+			continue
+		if room.contains(target.global_position) != room.contains(_player.global_position):
+			return room
+	return null
+
+
 ## True while any other player is down: the bot then never makes for the
 ## safe room (_tick_safe_room).
 func _anyone_down() -> bool:
@@ -623,7 +643,10 @@ func _tick_help(delta: float) -> bool:
 		_want_point(target.global_position)
 		return true
 	_holding_help = false
-	_player.wants_use = false
+	# A safe room's door shut between it and him, in its reach: a use press
+	# opens it (the level makes a fresh press the door's use, as anyone's,
+	# when no downed teammate is in reach); otherwise the use intent is let go.
+	_tick_press(_closed_door_between(target) != null, "opening the safe room's door to reach a downed teammate")
 	_path_left -= delta
 	if _path_left <= 0.0:
 		_path_left = REPATH_INTERVAL
@@ -655,7 +678,7 @@ func _tick_kit(delta: float) -> bool:
 		var low: bool = _player.health.health < _player.health.max_health * SELF_HEAL_BELOW
 		var someone_on_me: bool = acts != null and acts.helper_of(_player) != null and acts.helper_of(_player) != _player
 		if low and not someone_on_me and not _zombie_within(SELF_HEAL_SAFE_RANGE):
-			_stand_holding()
+			_heal_self()
 			return true
 	_let_go_of_kit()
 	if _player.med_kits < Player.MAX_MED_KITS:
@@ -692,6 +715,32 @@ func _stand_holding() -> void:
 	_player.wants_use = true
 
 
+## The player the use action would act on for this bot now (the level's
+## use_choice, the same order as anyone's), or null.
+func _use_target() -> Player:
+	var choice: Array = level.call("use_choice", _player)
+	return choice[1] as Player
+
+
+## Heals itself: stands still and holds the use intent only while the use
+## action means a heal on itself. While it means a hurt teammate in front
+## (who comes first in its order, and would get the kit), it turns away
+## from him and holds nothing.
+func _heal_self() -> void:
+	var meant: Player = _use_target()
+	if meant == _player:
+		_stand_holding()
+		return
+	_let_go_of_kit()
+	_player.wants_use = false
+	_mode = "stand"
+	_player.move_intent = Vector2.ZERO
+	_player.wants_sprint = false
+	if meant != null:
+		var away: Vector3 = _player.global_position * 2.0 - meant.global_position
+		_want_point(Vector3(away.x, _player.head.global_position.y, away.z))
+
+
 ## The nearest other standing player below HEAL_OTHER_BELOW health within
 ## HEAL_OTHER_RANGE that nobody else is helping, or null.
 func _badly_hurt_teammate() -> Player:
@@ -711,19 +760,23 @@ func _badly_hurt_teammate() -> Player:
 	return best
 
 
-## Goes to `mate` and, within reach and facing him, holds the use intent.
+## Goes to `mate` and, within reach and facing him, holds the use intent,
+## but only while the use action means him (another hurt teammate nearer
+## and in front would get the kit): until then it keeps walking up to him.
 func _go_heal(mate: Player, delta: float) -> bool:
 	var reach: float = DownRules.current().help_reach
 	var distance: float = HelpActs.flat_distance(_player, mate)
 	_want_point(mate.global_position + Vector3(0.0, ZOMBIE_AIM_HEIGHT, 0.0))
 	if distance <= reach - HELP_START_MARGIN or (_kit_holding and distance <= reach - HELP_KEEP_MARGIN):
-		_mode = "stand"
-		_player.move_intent = Vector2.ZERO
-		_player.wants_sprint = false
-		# Only once it faces him: held on anything else it would heal itself.
-		_kit_holding = HelpActs.faces(_player, mate)
-		_player.wants_use = _kit_holding
-		return true
+		var meant: bool = HelpActs.faces(_player, mate) and _use_target() == mate
+		if meant or not HelpActs.faces(_player, mate):
+			_mode = "stand"
+			_player.move_intent = Vector2.ZERO
+			_player.wants_sprint = false
+			# Only once it faces him: held on anything else it would heal itself.
+			_kit_holding = meant
+			_player.wants_use = _kit_holding
+			return true
 	_let_go_of_kit()
 	_walk_to(mate.global_position, delta, false)
 	return true

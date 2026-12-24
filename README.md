@@ -70,8 +70,10 @@ player about as near is chased first. A standing teammate within 2 m who
 where he lay with 30 health and the weapon he had in hand before. Letting go,
 moving out of reach, going down or dying (either of them) stops it, and the
 next hold starts from zero; being hit does not. One helper per downed player,
-one downed player per helper; while helping, a player can look, walk, reload
-and change weapon, but not fire or shove. Beside both a downed teammate and a
+one downed player per helper; with two downed in reach, the use action means
+the nearest that nobody else is helping. While helping, a player can look, walk, reload
+and change weapon, but not fire or shove (a machete swing already under way
+when he goes down or starts helping lands nothing). Beside both a downed teammate and a
 safe room's door, the use action helps the teammate. The screen of a downed
 player says DOWN with the seconds left; everyone else sees him lying on the
 ground under a "DOWN 32 s" label that turns red under 10 s, and is offered
@@ -84,7 +86,8 @@ and a beaten wave stand the downed up at full health, as they bring back the
 dead. A downed player counts as living for the safe room: one lying outside
 holds the section's end back, since he can still be saved. Bots go down too,
 fire their pistol from the ground at the nearest zombie they can see, go to a
-downed teammate within 60 m that nobody else is helping and help him up, and
+downed teammate within 60 m that nobody else is helping and help him up
+(opening a safe room's shut door that stands between them), and
 never make for the safe room while a teammate is down. The host decides all of
 it. The numbers above are normal's; every one of them is the difficulty
 level's (bleed-out 60 s on easy, 20 s on legendary, and so on), kept in its
@@ -181,14 +184,19 @@ that: letting go, moving out of reach, turning away from the teammate,
 going down or dying (either of you), the teammate getting up to full health
 some other way, or a downed teammate or a door coming into reach (the use
 action then means that) stops it, spends nothing and heals nothing, and the
-next hold starts from zero. While healing you can look and walk (keep in
+next hold starts from zero; so does the section completing or the run
+ending, and no hold starts after that. While healing you can look and walk (keep in
 reach), not fire or shove. The host times every hold and decides who is
 healed and when a kit is spent; a modified client asking it to heal without
 a kit the host knows of, from across the map, or many times at once gets
 nothing. Bots carrying a kit heal a standing teammate below 40 health within
 20 m, and heal themselves below half health with no zombie within 8 m; a bot
 carrying none walks to a kit within 10 m of it when no teammate who has none
-is nearer to it.
+is nearer to it. A bot holds the use action for a kit only while it means
+the heal the bot wants (it follows the same order as everyone): to heal
+itself it first turns away from a hurt teammate in front of it, and going to
+heal a teammate it walks on up to him while another hurt one is nearer in
+front of it.
 
 Signals for the art side: `Pickups.picked_up` (what, by whom, where),
 `HelpActs.heal_completed`, and the help act's `help_progress` for the hold.
@@ -202,7 +210,8 @@ not on the menu. `play.sh` plays `normal` when none is named. Every joiner,
 a late one too, plays the host's level whatever it was started with, and the
 level stays the same for the whole game (a restart, a new section and a new
 run keep it). An unknown name is refused, by `play.sh` and by the game, with
-the list of names. The level is shown small under the section line at the top
+the list of names; so is `--difficulty=` with no name after it (only no
+`--difficulty` at all plays the baseline). The level is shown small under the section line at the top
 of the screen ("Difficulty: Hard").
 
 Each level is one file in `data/difficulty/` (the numbers in

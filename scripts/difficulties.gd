@@ -18,7 +18,8 @@ extends RefCounted
 ## before levels existed, number for number (the pistol's spare rounds
 ## counted), which every network test and the suite play. It is not a level
 ## and cannot be chosen by name.
-## Side effects: data() loads a resource file the first time it is asked.
+## Side effects: data() loads a resource file the first time it is asked
+## for a level, and keeps it for the rest of the run.
 ## Scope: all static.
 
 enum Level { EASY, NORMAL, HARD, EXPERT, LEGENDARY }
@@ -39,6 +40,9 @@ const DATA_PATHS: Array[String] = [
 ]
 ## The BASELINE's file.
 const BASELINE_PATH: String = "res://data/difficulty/baseline.tres"
+
+## Every level's numbers loaded so far, by level (see data()).
+static var _loaded: Dictionary = {}
 
 
 ## `level` if it is one of the levels, else BASELINE.
@@ -64,9 +68,15 @@ static func display_name(level: int) -> String:
 
 
 ## The numbers of `level` (BASELINE's for anything that is not a level).
+## Each file is loaded once and kept (by level, BASELINE included): the
+## going-down rules are looked up every physics step by every zombie while a
+## player is down, and a resource nobody else holds would otherwise be read
+## from disk again on each lookup. The files are never changed in play.
 static func data(level: int) -> DifficultyData:
 	var known: int = valid(level)
-	return load(BASELINE_PATH if known == BASELINE else DATA_PATHS[known]) as DifficultyData
+	if not _loaded.has(known):
+		_loaded[known] = load(BASELINE_PATH if known == BASELINE else DATA_PATHS[known]) as DifficultyData
+	return _loaded[known]
 
 
 ## The numbers of the level in play (Net.difficulty).

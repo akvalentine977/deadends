@@ -37,7 +37,11 @@ extends TestCase
 ##      none (and no second one).
 ##   j. bots: a hurt bot heals itself; a bot heals a badly hurt teammate; a
 ##      bot walks to a kit near it when nobody nearer needs it, and not when
-##      somebody does.
+##      somebody does; a bot's kit goes where it means it to (itself, not a
+##      mildly hurt teammate in front of it; the badly hurt teammate it went
+##      to, not a mildly hurt one nearer in front of it).
+##   k. a heal under way when the section completes ends without spending
+##      the kit or healing, and a hold arriving afterwards starts nothing.
 ## Side effects: builds test-room and city levels and frees them; sets
 ## Net.level, Net.difficulty and the seed for a while and puts them back.
 
@@ -82,6 +86,11 @@ const BOT_KIT_GAP: float = 6.0
 const NEEDY_GAP: float = 2.5
 ## A badly hurt teammate's health for the bot checks (below the bots' line).
 const BADLY_HURT_HEALTH: float = 30.0
+## Health of a teammate hurt, but not badly enough for a bot to go to him
+## (above BotBrain.HEAL_OTHER_BELOW), and where (from SPOT) one stands near
+## the badly hurt teammate: nearer to where the bot stops, and in front of it.
+const MILD_HURT_HEALTH: float = 90.0
+const MILD_BESIDE := Vector3(5.6, 0.0, 0.3)
 
 var _completed: Array[int] = [0]
 
@@ -105,6 +114,7 @@ func run() -> void:
 	await _check_g_built()
 	await _check_i_restart_and_safe_room()
 	await _check_j_bots()
+	await _check_k_section_end()
 	Net.level = saved_level
 	Net.difficulty = saved[0]
 	Net.forced_seed = saved[1]
@@ -803,4 +813,90 @@ func _check_j_bots() -> void:
 	main.pickups.host_place_at(Pickups.Kind.MED_KIT, kit_at)
 	await physics_frames(int(BOT_KIT_SECONDS * PHYSICS_FPS))
 	check(bot.med_kits == 0 and main.pickups.count() == 1, "j: but not when a teammate without one is nearer to it: kits %d, %d left" % [bot.med_kits, main.pickups.count()])
+	await _free_level(main)
+	await _check_j_bots_kit_goes_where_meant()
+
+
+## j. A bot's kit goes where the bot means it to, under the use action's
+## order (a faced hurt teammate in reach comes before oneself; the nearest
+## faced one before another): (1) a badly hurt bot with a mildly hurt
+## teammate in front of it heals itself, not him; (2) a bot going to heal a
+## badly hurt teammate, with a mildly hurt one nearer and in front of it
+## where it would stop, heals the badly hurt one.
+func _check_j_bots_kit_goes_where_meant() -> void:
+	var main: Node3D = await _new_level(Difficulties.Level.NORMAL)
+	var data: DifficultyData = Difficulties.current()
+	var me: Player = main.player
+	var bot: Player = main._create_player(Net.bot_id(1), Vector3.ZERO, 1, 0.0, main.BOT_WEAPON, main.BOT_OTHER)
+	var mild: Player = main._create_player(OTHER_ID, Vector3.ZERO, 2)
+	await physics_frames(SETTLE_FRAMES)
+	_place(me, Vector3(-10.0, 0.05, 10.0))
+	# (1) The bot badly hurt, a mildly hurt teammate straight in front of it.
+	_place(bot, SPOT)
+	bot.rotation.y = 0.0
+	_place(mild, SPOT + Vector3(0.0, 0.0, -NEAR))
+	bot.health.apply_damage(bot.health.health - BADLY_HURT_HEALTH)
+	mild.health.apply_damage(mild.health.health - MILD_HURT_HEALTH)
+	bot.host_set_med_kits(1)
+	mild.host_set_med_kits(0)
+	var healed: bool = await _steps_until(func() -> bool: return bot.med_kits == 0, int(BOT_SELF_SECONDS * PHYSICS_FPS)) >= 0
+	await physics_frames(SETTLE_FRAMES)
+	check(healed and is_equal_approx(bot.health.health, minf(BADLY_HURT_HEALTH + data.kit_heal_amount, 100.0)) and is_equal_approx(mild.health.health, MILD_HURT_HEALTH),
+		"j: a bot at %.0f health with a teammate at %.0f in front of it heals itself, not him: kit spent %s, bot %.0f (expected %.0f), teammate %.0f (expected %.0f)" % [
+			BADLY_HURT_HEALTH, MILD_HURT_HEALTH, healed, bot.health.health, minf(BADLY_HURT_HEALTH + data.kit_heal_amount, 100.0), mild.health.health, MILD_HURT_HEALTH])
+	# (2) Going to a badly hurt teammate, a mildly hurt one nearer where it stops.
+	var mate: Player = main._create_player(MATE_ID, Vector3.ZERO, 3)
+	await physics_frames(SETTLE_FRAMES)
+	bot.health.reset()
+	bot.host_set_med_kits(1)
+	mate.host_set_med_kits(0)
+	_place(bot, SPOT)
+	_place(mate, SPOT + Vector3(BOT_KIT_GAP, 0.0, 0.0))
+	_place(mild, SPOT + MILD_BESIDE)
+	mild.health.reset()
+	mild.health.apply_damage(mild.health.health - MILD_HURT_HEALTH)
+	mate.health.apply_damage(mate.health.health - BADLY_HURT_HEALTH)
+	healed = await _steps_until(func() -> bool: return bot.med_kits == 0, int(BOT_OTHER_SECONDS * PHYSICS_FPS)) >= 0
+	await physics_frames(SETTLE_FRAMES)
+	check(healed and is_equal_approx(mate.health.health, minf(BADLY_HURT_HEALTH + data.kit_heal_amount, 100.0)) and is_equal_approx(mild.health.health, MILD_HURT_HEALTH),
+		"j: a bot going to heal a teammate at %.0f, a teammate at %.0f nearer in front of it, heals the one it went to: kit spent %s, that one %.0f (expected %.0f), the nearer %.0f (expected %.0f)" % [
+			BADLY_HURT_HEALTH, MILD_HURT_HEALTH, healed, mate.health.health, minf(BADLY_HURT_HEALTH + data.kit_heal_amount, 100.0), mild.health.health, MILD_HURT_HEALTH])
+	await _free_level(main)
+
+
+# --- k. The section's end ------------------------------------------------------------------
+
+## A kit's heal under way when the section completes (a client's hold, which
+## the host keeps until the client's own word that it let go arrives) ends
+## there: no kit is spent and nobody healed after the section is over, and a
+## hold that arrives afterwards starts nothing.
+func _check_k_section_end() -> void:
+	var main: Node3D = await _new_level(Difficulties.Level.NORMAL, true)
+	var data: DifficultyData = Difficulties.current()
+	var acts: HelpActs = main.help
+	var helper: Player = main._create_player(HELPER_ID, main.player_spawns[1], 1)
+	var mate: Player = main._create_player(MATE_ID, main.player_spawns[2], 2)
+	await physics_frames(SETTLE_FRAMES)
+	var at: Vector3 = main.player_spawns[1] + Vector3(0.0, 0.05, 0.0)
+	_place(helper, at)
+	_place(mate, at + Vector3(NEAR, 0.0, 0.0))
+	_face(helper, mate.global_position)
+	_hurt(mate)
+	helper.host_set_med_kits(1)
+	await physics_frames(SETTLE_FRAMES)
+	check(main.use_choice(helper)[1] == mate, "(setup) k: the helper's use action heals the teammate: %s" % [main.use_choice(helper)])
+	acts.host_hold(helper, mate.peer_id)
+	await physics_frames(PART_STEPS)
+	var under_way: bool = acts.target_of(helper) == mate
+	main._complete_section()
+	await physics_frames(data.kit_heal_steps() + MARGIN_FRAMES)
+	check(under_way and main.section_state != main.SectionState.PLAYING and acts.target_of(helper) == null and helper.med_kits == 1 and is_equal_approx(mate.health.health, _hurt_health()),
+		"k: a heal under way when the section completes ends there: under way %s, state %d, act %s, kits %d (expected 1), health %.0f (expected %.0f)" % [
+			under_way, main.section_state, acts.target_of(helper), helper.med_kits, mate.health.health, _hurt_health()])
+	acts.host_hold(helper, 0)
+	acts.host_hold(helper, mate.peer_id)
+	await physics_frames(data.kit_heal_steps() + MARGIN_FRAMES)
+	check(acts.target_of(helper) == null and helper.med_kits == 1 and is_equal_approx(mate.health.health, _hurt_health()),
+		"k: and a hold that arrives after it starts nothing: act %s, kits %d, health %.0f" % [acts.target_of(helper), helper.med_kits, mate.health.health])
+	acts.host_hold(helper, 0)
 	await _free_level(main)

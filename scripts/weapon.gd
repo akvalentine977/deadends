@@ -43,7 +43,8 @@ extends Node3D
 ## Melee timing: WeaponData.hit_delay holds a swing's damage back, counted in
 ## physics steps from the frame after the swing's (hit_delay_steps() frames
 ## after it, whichever of the owner and this node takes its step first); swung
-## is still emitted when the swing STARTS (see _swing).
+## is still emitted when the swing STARTS (see _swing). A Player owner who may
+## no longer attack when the delay ends (down, helping) lands nothing.
 ## Scope: no recoil here (the owner's view does that, scripts/gun_view.gd), no
 ## projectile weapons, no sound yet.
 
@@ -449,11 +450,16 @@ func hit_delay_steps() -> int:
 
 
 ## The delay of a swing is over: hurts whoever is in reach now, unless the
-## owner has died meanwhile. (Holstering, refill() and leaving the tree clear
+## owner has died meanwhile, or is a Player who may no longer attack
+## (Player.may_attack: he went down with the blade in hand, or started
+## helping a teammate up). (Holstering, refill() and leaving the tree clear
 ## the wait before it gets here.)
 func _land_swing() -> void:
 	var owner_health: Health = Health.find_on(owner) if owner != null else null
 	if owner_health != null and owner_health.is_dead:
+		return
+	var holder := owner as Player
+	if holder != null and not holder.may_attack():
 		return
 	_swing()
 

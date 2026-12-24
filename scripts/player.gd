@@ -1274,6 +1274,23 @@ func _on_health_revived() -> void:
 	if _body_model != null:
 		_body_model.rotation = Vector3.ZERO
 		_body_model.position = Vector3(0.0, 0.9, 0.0)
+	_tell_held_later()
+
+
+## Host, on getting up or coming back from dead: tells every machine what is
+## in hand, deferred to the end of this frame so the message goes AFTER the
+## health state that Health sends once its signal returns (one ordered
+## channel). A machine that joined while this player was down or dead made
+## its copy with the weapon of that moment and may restore a stale one when
+## the state arrives; this word, arriving last, then sets it right.
+func _tell_held_later() -> void:
+	if multiplayer.is_server():
+		_tell_held.call_deferred()
+
+
+func _tell_held() -> void:
+	if is_inside_tree() and is_alive():
+		Net.send_ready(self, &"_receive_held", [held])
 
 
 ## Every machine: this player went down (the host decided; see Health). It
@@ -1307,15 +1324,16 @@ func _on_health_went_down() -> void:
 
 ## Every machine: this player is up again from down (helped up, or a new round
 ## or section). It stands where it lay with the weapon it had in hand before.
-## The host then tells every machine what is in hand, so a machine that joined
-## while it was down (and never saw what it held before) agrees.
+## The host then tells every machine what is in hand (after the standing
+## state: _tell_held_later), so a machine that joined while it was down (and
+## never saw what it held before) agrees. The same after coming back from
+## dead (_on_health_revived).
 func _on_health_got_up() -> void:
 	_back_on_feet()
 	if _body_model != null:
 		_body_model.rotation.z = 0.0
 		_body_model.position = Vector3(0.0, 0.9, 0.0)
-	if multiplayer.is_server():
-		Net.send_ready(self, &"_receive_held", [held])
+	_tell_held_later()
 	got_up.emit()
 
 

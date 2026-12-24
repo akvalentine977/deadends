@@ -16,6 +16,9 @@ extends TestCase
 ## real Players in the level (a person's and a bot's), whose own physics step
 ## starts the swing before the weapon's (parent first): the damage lands
 ## exactly hit_delay_steps() frames after the frame of the swing for both.
+## And a swing in progress lands nothing when its owner may no longer attack
+## by the time the delay ends (Player.may_attack): he went down carrying no
+## pistol (the machete stays in hand), or he started helping a teammate up.
 ## Every figure is read from the machete's data file.
 ## Side effects: adds a weapon, zombies and a holder under `root`; builds the
 ## level scene once (Net.level ROOM) and puts Net's choices back.
@@ -44,6 +47,8 @@ const PERSON_AT := Vector3(-6.0, 0.0, 8.0)
 const BOT_AT := Vector3(2.0, 0.0, 8.0)
 ## Hit points of a zombie nothing here should kill.
 const TOUGH: float = 5000.0
+## Metres beside the person a teammate stands (inside DownRules.help_reach).
+const HELP_GAP: float = 1.2
 
 
 func run() -> void:
@@ -54,6 +59,7 @@ func run() -> void:
 	await _check_interval_unchanged()
 	await _check_real_frames()
 	await _check_real_players()
+	await _check_attack_taken_away()
 
 
 ## A machete (with `delay` seconds of hit_delay when given) whose own physics
@@ -298,6 +304,67 @@ func _check_real_players() -> void:
 		zombie.queue_free()
 	main.queue_free()
 	await physics_frames(SETTLE_FRAMES)
+	Net.level = saved_level
+	Net.wanted_weapon = saved[0]
+	Net.wanted_primary = saved[1]
+	Net.wanted_secondary = saved[2]
+
+
+## A real person's player, the machete in hand and no pistol carried, swings
+## at a zombie in reach; one step later he may no longer attack: (1) he goes
+## down (a standing bot keeps the run going), (2) he holds the use action on
+## a downed teammate in reach. Either way the swing in progress lands nothing.
+func _check_attack_taken_away() -> void:
+	var saved_level: Net.Level = Net.level
+	var saved: Array[int] = [Net.wanted_weapon, Net.wanted_primary, Net.wanted_secondary]
+	Net.level = Net.Level.ROOM
+	Net.wanted_weapon = Weapons.Kind.MACHETE
+	Net.wanted_primary = Weapons.Kind.RIFLE
+	Net.wanted_secondary = Weapons.Kind.MACHETE
+	for case: String in ["goes down", "starts helping a teammate up"]:
+		var main: Node3D = (load("res://scenes/main.tscn") as PackedScene).instantiate()
+		root.add_child(main)
+		main.spawner.max_alive = 0
+		await physics_frames(SETTLE_FRAMES)
+		var person: Player = main.player
+		person.reads_input = false
+		person.position = PERSON_AT
+		var bot: Player = main._create_player(Net.bot_id(BOT_SLOT), PERSON_AT + Vector3(HELP_GAP, 0.0, 0.0), BOT_SLOT, 0.0, Weapons.Kind.RIFLE, Weapons.Kind.PISTOL)
+		await physics_frames(SETTLE_FRAMES)
+		var brain: Node = bot.get_node_or_null("BotBrain")
+		if brain != null:
+			brain.set_physics_process(false)
+		if case != "goes down":
+			bot.health.apply_damage(bot.health.health)
+		check(person.weapon.data.melee and person.pistol_place() < 0,
+			"(setup, %s) the machete in hand and no pistol carried: %s, pistol place %d" % [case, person.weapon.data.display_name, person.pistol_place()])
+		var zombie: Zombie = main.spawner.spawn_at(PERSON_AT + Vector3(0.0, 0.0, -IN_REACH))
+		zombie.move_speed = 0.0
+		zombie.attack_damage = 0.0
+		var health: Health = Health.find_on(zombie)
+		health.max_health = TOUGH
+		health.health = TOUGH
+		await physics_frames(SETTLE_FRAMES)
+		person.aim_at(zombie.global_position + Vector3.UP * Weapon.MELEE_AIM_HEIGHT)
+		var swings: Array[int] = [0]
+		person.weapon.swung.connect(func(_hits: int) -> void: swings[0] += 1)
+		person.wants_fire = true
+		await physics_frames(1)
+		person.wants_fire = false
+		if case == "goes down":
+			person.health.apply_damage(person.health.health)
+		else:
+			person.wants_use = true
+		await physics_frames(1)
+		var barred: bool = not person.may_attack()
+		await physics_frames(person.weapon.hit_delay_steps() + AFTER_STEPS)
+		person.wants_use = false
+		check(swings[0] == 1 and barred and person.weapon.data.melee,
+			"(setup, %s) the swing started, then he may not attack, the machete still in hand: swings %d, barred %s" % [case, swings[0], barred])
+		check(is_equal_approx(health.health, TOUGH),
+			"a swing whose owner %s before its delay ended does no damage: zombie health %.1f of %.1f" % [case, health.health, TOUGH])
+		main.queue_free()
+		await physics_frames(SETTLE_FRAMES)
 	Net.level = saved_level
 	Net.wanted_weapon = saved[0]
 	Net.wanted_primary = saved[1]

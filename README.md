@@ -122,6 +122,13 @@ Looks only: fire rate, damage and ammunition stay the pistol's.
 
     godot --path . -- --solo --level=room --gun-model=rifle
 
+The gun in the owner's view has code-driven feel (looks only, never sent to
+other players): recoil, sway with the head turn, walk bob, a sprint pose, a
+raise on spawn, a reload motion, an empty-click twitch, a muzzle flash and a
+flying shell (`scripts/gun_view.gd`). The pistol is cut into a frame, slide and
+magazine that kick, lock back on the last round and swap on a reload
+(`scripts/gun_model.gd`). Another player's shot shows as a brief light only.
+
 ## Test it (headless, no window)
 
     cd ~/Projects/deadends

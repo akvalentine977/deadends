@@ -1,0 +1,471 @@
+class_name GunView
+extends Node3D
+## GunView -- the owner's view of the gun: all the code-driven "feel".
+##
+## Purpose: the holder the player puts under the camera, with the gun wrapper
+## scene (pistol or rifle, a GunModel or any Node3D) as its child. It moves the
+## whole gun every frame from a few layered effects, the same for every gun:
+##   recoil       a shot kicks the gun back and its muzzle up; springs home;
+##                the camera is kicked up a little too (looks only: the
+##                shot's direction comes from the Weapon node, not the camera)
+##   sway         the gun lags behind the HEAD turning (yaw and pitch change
+##                per frame, read from the player's body and head nodes)
+##   walk bob     a sway with the player's horizontal speed, on the floor only
+##   sprint pose  lowered and turned while the player sprints forward; a shot
+##                brings the gun up out of it for SPRINT_FIRE_HOLD seconds
+##   equip        the gun rises into view on spawn, respawn and refill
+##   reload       the whole gun dips and tilts so the magazine shows, scaled to
+##                the reload time (works for a gun with no moving parts)
+##   dry click    a small twitch when the trigger is pulled on an empty gun
+## and it shows the visuals of a shot: the muzzle flash and the ejected shell.
+## Everything is driven by the weapon's signals and by the player's intent and
+## head state (move_intent, wants_sprint, velocity, head rotation), never by
+## the mouse or keyboard, so a VR hand can reuse the same weapon-side code.
+##   reload parts the old magazine falls to the floor (a DroppedMagazine, a
+##                world object that stays until the end of the map section) and
+##                the whole gun jolts up when the new one seats
+## Side effects: adds a MuzzleFlash and, per shot, an EjectedShell as children;
+## adds a DroppedMagazine to the level (the topmost ancestor below the tree
+## root) per reload; moves itself (position and rotation) every frame; calls
+## GunModel's animation methods. No network or file effects; the only physics is
+## the DroppedMagazine's ray cast down.
+## Scope: looks only. Owner's machine, with a window, only (never headless).
+
+## --- Held position -------------------------------------------------------
+## Where the gun rests in the camera's space is `held_position`; every effect
+## below is an offset from it.
+
+## --- Recoil ---------------------------------------------------------------
+## One shot: the gun jumps this far back (toward the player, +Z, metres) and
+## its muzzle up by this many degrees, with a little random sideways and
+## roll variation (+-), then a spring brings it home.
+## Doubled and more after the operator's first playtest ("too light and barely
+## noticeable"): was 0.035 m and 3.5 deg.
+const RECOIL_BACK: float = 0.07
+const RECOIL_PITCH_DEGREES: float = 9.0
+const RECOIL_SIDE: float = 0.008
+const RECOIL_ROLL_DEGREES: float = 2.5
+## The camera's kick per shot: its view tilts up this many degrees (with a
+## little random yaw, +-) and springs back. Looks only, aim is unchanged.
+## A VR build must switch this off (a moving view in a headset sickens).
+const CAMERA_KICK_PITCH_DEGREES: float = 1.4
+const CAMERA_KICK_YAW_DEGREES: float = 0.35
+## The spring: stiffness (1/s^2) and damping (1/s). ~ 22 rad/s, damping ratio ~0.55.
+const SPRING_STIFFNESS: float = 480.0
+const SPRING_DAMPING: float = 24.0
+## Longest step the spring is integrated in at once, seconds.
+const SPRING_MAX_STEP: float = 1.0 / 120.0
+
+## --- Dry click ------------------------------------------------------------
+const DRY_BACK: float = 0.010
+const DRY_PITCH_DEGREES: float = -2.0
+
+## --- Sway -----------------------------------------------------------------
+## Head turn rate (rad/s) to gun offset (metres per rad/s) and tilt (radians per
+## rad/s); sideways for yaw, vertical for pitch. The offset is capped.
+const SWAY_POSITION_PER_RATE: float = 0.012
+const SWAY_ROTATION_PER_RATE: float = 0.018
+const SWAY_MAX_OFFSET: float = 0.05
+const SWAY_MAX_ROTATION_DEGREES: float = 6.0
+## How quickly the sway follows its target (1/s): the lag.
+const SWAY_FOLLOW_RATE: float = 10.0
+
+## --- Walk bob -------------------------------------------------------------
+## Bob phase advance per metre walked (radians), sideways and vertical
+## amplitude (metres) at walking speed, and the most the amplitude grows when
+## faster (sprinting).
+const BOB_RADIANS_PER_METRE: float = 2.6
+const BOB_SIDE: float = 0.006
+const BOB_UP: float = 0.007
+const BOB_MAX_SPEED_FACTOR: float = 1.4
+const BOB_FOLLOW_RATE: float = 8.0
+
+## --- Sprint pose ----------------------------------------------------------
+## Offset (camera space, metres) and turn (degrees about X, Y, Z) at full
+## sprint: lowered, brought toward the middle, muzzle down and turned in.
+## About 55 % of the first try, which the operator found "a bit too much".
+const SPRINT_OFFSET: Vector3 = Vector3(-0.03, -0.04, 0.015)
+const SPRINT_TURN_DEGREES: Vector3 = Vector3(-8.0, 20.0, -5.0)
+## After a shot the gun stays out of the sprint pose this long (seconds),
+## so firing while sprinting points the gun forward.
+const SPRINT_FIRE_HOLD: float = 0.6
+## The player counts as sprinting forward above this speed (m/s).
+const SPRINT_MIN_SPEED: float = 3.0
+const SPRINT_FOLLOW_RATE: float = 9.0
+
+## --- Equip ----------------------------------------------------------------
+## The gun starts lowered and tipped by this much and rises in this many seconds.
+const EQUIP_SECONDS: float = 0.5
+const EQUIP_OFFSET: Vector3 = Vector3(0.05, -0.28, 0.06)
+const EQUIP_TURN_DEGREES: Vector3 = Vector3(-40.0, 0.0, 12.0)
+
+## --- Reload motion --------------------------------------------------------
+## Offset and turn at the middle of a reload: the gun dips, comes toward the
+## middle and rolls its top to the left, with the muzzle up, so the magazine
+## drops into view. It eases in over the first RELOAD_EASE share of the reload
+## time and out over the last.
+const RELOAD_OFFSET: Vector3 = Vector3(-0.06, 0.08, 0.0)
+const RELOAD_TURN_DEGREES: Vector3 = Vector3(10.0, -55.0, 12.0)
+const RELOAD_EASE: float = 0.2
+const RELOAD_FOLLOW_RATE: float = 18.0
+
+## --- Magazine swap --------------------------------------------------------
+## The gun jolts when the new magazine seats: its muzzle rises this many
+## degrees and the gun lifts this many metres, then the spring brings it home.
+const SEAT_JOLT_PITCH_DEGREES: float = 2.5
+const SEAT_JOLT_LIFT: float = 0.012
+## The dropped magazine takes the gun's motion (relative to the camera) plus
+## the player's velocity; the gun's own part is capped at this speed (m/s) so a
+## hitch cannot throw it.
+const MAX_GUN_VELOCITY: float = 4.0
+
+## --- Shot visuals ---------------------------------------------------------
+## The shell leaves toward the gun's right (+X), up (+Y) and a little back
+## (+Z), speeds in m/s, random between the two; spin in rad/s per axis.
+const SHELL_RIGHT_SPEED: Vector2 = Vector2(1.6, 2.4)
+const SHELL_UP_SPEED: Vector2 = Vector2(1.2, 2.0)
+const SHELL_BACK_SPEED: Vector2 = Vector2(0.2, 0.9)
+const SHELL_SPIN: float = 30.0
+## Most shells in flight at once; the oldest is freed first.
+const MAX_SHELLS: int = 12
+## Longest frame time the effects integrate (a hitch must not throw the gun).
+const MAX_FRAME: float = 0.05
+
+## Where the gun rests in the camera's space. Set by the player.
+var held_position: Vector3 = Vector3.ZERO
+
+var _player: Player = null
+var _weapon: Weapon = null
+var _model: GunModel = null
+var _flash: MuzzleFlash = null
+var _shells: Array[EjectedShell] = []
+var _rng := RandomNumberGenerator.new()
+## Recoil spring: offset and velocity of the back kick (Z, metres), side (X),
+## muzzle pitch and roll (radians).
+var _kick_back: float = 0.0
+var _kick_back_speed: float = 0.0
+var _kick_side: float = 0.0
+var _kick_side_speed: float = 0.0
+var _kick_pitch: float = 0.0
+var _kick_pitch_speed: float = 0.0
+var _kick_roll: float = 0.0
+var _kick_roll_speed: float = 0.0
+## The seat jolt's lift (Y, metres) and its speed.
+var _kick_lift: float = 0.0
+var _kick_lift_speed: float = 0.0
+## How the gun moves relative to the camera, in world directions (m/s), and
+## where it was in the camera's space last frame.
+var _gun_velocity: Vector3 = Vector3.ZERO
+var _last_gun_local: Vector3 = Vector3.ZERO
+var _has_last_gun: bool = false
+## The camera's kick: pitch and yaw (radians) and their speeds.
+var _cam_pitch: float = 0.0
+var _cam_pitch_speed: float = 0.0
+var _cam_yaw: float = 0.0
+var _cam_yaw_speed: float = 0.0
+## Seconds since the last shot (large: none yet).
+var _since_shot: float = 1000.0
+var _last_yaw: float = 0.0
+var _last_pitch: float = 0.0
+var _sway_move: Vector2 = Vector2.ZERO
+var _sway_turn: Vector2 = Vector2.ZERO
+var _bob_phase: float = 0.0
+var _bob_amount: float = 0.0
+var _sprint: float = 0.0
+var _equip_age: float = EQUIP_SECONDS
+var _reload_weight: float = 0.0
+var _reload_age: float = 0.0
+var _reload_seconds: float = 0.0
+var _reloading: bool = false
+var _last_shot_frame: int = -1
+
+
+## Takes `gun` (the wrapper scene's root, already instanced) as its child, holds
+## it at `held_at`, and listens to `weapon`. `player` supplies the head turn
+## and the walking state. Starts with the equip raise.
+func setup(player: Player, weapon: Weapon, gun: Node3D, held_at: Vector3) -> void:
+	_player = player
+	_weapon = weapon
+	_model = gun as GunModel
+	held_position = held_at
+	position = held_at
+	_rng.randomize()
+	add_child(gun)
+	_flash = MuzzleFlash.new()
+	_flash.name = "MuzzleFlash"
+	add_child(_flash)
+	weapon.shot_fired.connect(_on_shot_fired)
+	weapon.reload_started.connect(_on_reload_started)
+	weapon.reload_finished.connect(_on_reload_finished)
+	weapon.dry_fired.connect(_on_dry_fired)
+	if _model != null:
+		_model.magazine_dropped.connect(_on_magazine_dropped)
+		_model.magazine_seated.connect(_on_magazine_seated)
+	_last_yaw = player.rotation.y
+	_last_pitch = player.head.rotation.x
+	equip()
+
+
+## The gun rises into view: for spawn, respawn and refill. Cancels a reload,
+## the kick and every part animation, so the gun is whole when it appears.
+func equip() -> void:
+	_equip_age = 0.0
+	_reloading = false
+	_reload_weight = 0.0
+	_kick_back = 0.0
+	_kick_back_speed = 0.0
+	_kick_side = 0.0
+	_kick_side_speed = 0.0
+	_kick_pitch = 0.0
+	_kick_pitch_speed = 0.0
+	_kick_roll = 0.0
+	_kick_roll_speed = 0.0
+	_kick_lift = 0.0
+	_kick_lift_speed = 0.0
+	_cam_pitch = 0.0
+	_cam_pitch_speed = 0.0
+	_cam_yaw = 0.0
+	_cam_yaw_speed = 0.0
+	_apply_camera_kick()
+	if _model != null:
+		_model.reset()
+
+
+## Where the muzzle is in the world (the basis is level and unscaled, -Z along
+## the barrel). The muzzle flash is placed here.
+func muzzle_transform() -> Transform3D:
+	if _model != null:
+		return _model.get_muzzle_transform()
+	return global_transform * Transform3D(Basis.IDENTITY, Vector3(0.0, 0.0, -0.2))
+
+
+## How far the gun is from its held position right now (metres), for tests.
+func pose_offset() -> Vector3:
+	return position - held_position
+
+
+func _process(delta: float) -> void:
+	if _player == null:
+		return
+	var step: float = minf(delta, MAX_FRAME)
+	if step <= 0.0:
+		return
+	_step_kick(step)
+	_since_shot += step
+	_apply_camera_kick()
+	var offset: Vector3 = Vector3.ZERO
+	var turn: Vector3 = Vector3.ZERO
+
+	# Recoil.
+	offset += Vector3(_kick_side, _kick_lift, _kick_back)
+	turn += Vector3(_kick_pitch, 0.0, _kick_roll)
+
+	# Sway: the gun lags behind the head turning.
+	var yaw: float = _player.rotation.y
+	var pitch: float = _player.head.rotation.x
+	var yaw_rate: float = wrapf(yaw - _last_yaw, -PI, PI) / step
+	var pitch_rate: float = (pitch - _last_pitch) / step
+	_last_yaw = yaw
+	_last_pitch = pitch
+	var follow: float = 1.0 - exp(-SWAY_FOLLOW_RATE * step)
+	# Turning left (yaw grows) swings the gun to the right in the view and
+	# points it a little right of where the head points; looking up drops it.
+	var move_target := Vector2(yaw_rate, -pitch_rate) * SWAY_POSITION_PER_RATE
+	var turn_target := Vector2(-pitch_rate, -yaw_rate) * SWAY_ROTATION_PER_RATE
+	_sway_move = _sway_move.lerp(move_target.limit_length(SWAY_MAX_OFFSET), follow)
+	var max_turn: float = deg_to_rad(SWAY_MAX_ROTATION_DEGREES)
+	_sway_turn = _sway_turn.lerp(turn_target.limit_length(max_turn), follow)
+	offset += Vector3(_sway_move.x, _sway_move.y, 0.0)
+	turn += Vector3(_sway_turn.x, _sway_turn.y, 0.0)
+
+	# Walk bob: only on the floor, by the horizontal speed.
+	var speed: float = Vector2(_player.velocity.x, _player.velocity.z).length()
+	var on_floor: bool = _player.is_on_floor()
+	var bob_target: float = 0.0
+	if on_floor and speed > 0.1:
+		bob_target = clampf(speed / _player.walk_speed, 0.0, BOB_MAX_SPEED_FACTOR)
+		_bob_phase = fposmod(_bob_phase + speed * BOB_RADIANS_PER_METRE * step, TAU * 4.0)
+	_bob_amount = lerpf(_bob_amount, bob_target, 1.0 - exp(-BOB_FOLLOW_RATE * step))
+	offset += Vector3(sin(_bob_phase) * BOB_SIDE, sin(_bob_phase * 2.0) * BOB_UP, 0.0) * _bob_amount
+
+	# Sprint pose: sprint intent, forward, and really moving fast on the floor.
+	var sprinting: bool = _player.wants_sprint and _player.move_intent.y > 0.0 \
+			and on_floor and speed > SPRINT_MIN_SPEED and _since_shot >= SPRINT_FIRE_HOLD
+	_sprint = lerpf(_sprint, 1.0 if sprinting else 0.0, 1.0 - exp(-SPRINT_FOLLOW_RATE * step))
+	offset += SPRINT_OFFSET * _sprint
+	turn += _radians(SPRINT_TURN_DEGREES) * _sprint
+
+	# Reload: the whole gun dips and tilts, over the time the reload takes.
+	var reload_target: float = 0.0
+	if _reloading:
+		_reload_age += step
+		var progress: float = clampf(_reload_age / maxf(_reload_seconds, 0.01), 0.0, 1.0)
+		reload_target = smoothstep(0.0, RELOAD_EASE, progress) * (1.0 - smoothstep(1.0 - RELOAD_EASE, 1.0, progress))
+	_reload_weight = lerpf(_reload_weight, reload_target, 1.0 - exp(-RELOAD_FOLLOW_RATE * step))
+	offset += RELOAD_OFFSET * _reload_weight
+	turn += _radians(RELOAD_TURN_DEGREES) * _reload_weight
+
+	# Equip: starts lowered, rises with an ease-out.
+	if _equip_age < EQUIP_SECONDS:
+		_equip_age += step
+		var rise: float = clampf(_equip_age / EQUIP_SECONDS, 0.0, 1.0)
+		var lowered: float = pow(1.0 - rise, 2.0)
+		offset += EQUIP_OFFSET * lowered
+		turn += _radians(EQUIP_TURN_DEGREES) * lowered
+
+	position = held_position + offset
+	rotation = turn
+	if _flash != null and _flash.is_active() and _model != null:
+		_flash.global_transform = muzzle_transform()
+	_track_gun_motion(step)
+
+
+func _on_shot_fired(_from: Vector3, _to: Vector3, _hit: Object) -> void:
+	# A shotgun emits one signal per pellet: only the first of a physics step is a shot.
+	var frame: int = Engine.get_physics_frames()
+	if frame == _last_shot_frame:
+		return
+	_last_shot_frame = frame
+	if _model != null:
+		_model.play_fire(_weapon.in_magazine <= 0)
+	_kick(RECOIL_BACK, deg_to_rad(RECOIL_PITCH_DEGREES), true)
+	_cam_pitch += deg_to_rad(CAMERA_KICK_PITCH_DEGREES)
+	_cam_yaw += deg_to_rad(_rng.randf_range(-CAMERA_KICK_YAW_DEGREES, CAMERA_KICK_YAW_DEGREES))
+	_since_shot = 0.0
+	_flash.global_transform = muzzle_transform()
+	_flash.flash()
+	_eject_shell()
+
+
+func _on_reload_started(duration: float) -> void:
+	_reloading = true
+	_reload_age = 0.0
+	_reload_seconds = duration
+	if _model != null:
+		_model.play_reload(duration)
+
+
+## The old magazine has left the grip: a copy of it falls to the floor, with the
+## gun's motion (relative to the camera), the player's velocity and the speed it
+## slid out at.
+func _on_magazine_dropped(magazine: Node3D, release_velocity: Vector3) -> void:
+	var source := magazine as MeshInstance3D
+	if _player == null or source == null or not is_inside_tree():
+		return
+	var dropped := DroppedMagazine.new()
+	dropped.name = "DroppedMagazine"
+	_level_root().add_child(dropped)
+	if not dropped.build_from(source):
+		dropped.queue_free()
+		return
+	dropped.launch(release_velocity + _gun_velocity + _player.velocity, _player.global_position.y)
+
+
+## The new magazine is home: the whole gun jolts up a little.
+func _on_magazine_seated() -> void:
+	_kick_pitch += deg_to_rad(SEAT_JOLT_PITCH_DEGREES)
+	_kick_lift += SEAT_JOLT_LIFT
+
+
+## The node dropped magazines are added to: the topmost ancestor below the tree
+## root (the level in the game), so they are not carried with the camera or
+## listed among the players.
+func _level_root() -> Node:
+	var top: Node = self
+	while top.get_parent() != null and top.get_parent() != get_tree().root:
+		top = top.get_parent()
+	return top
+
+
+## Works out how fast the gun moves relative to the camera (in world
+## directions), from where it is in the camera's space now and last frame.
+func _track_gun_motion(step: float) -> void:
+	var camera := get_parent() as Camera3D
+	if camera == null or _model == null:
+		return
+	var local: Vector3 = camera.global_transform.affine_inverse() * _model.global_position
+	if _has_last_gun:
+		var in_camera: Vector3 = (local - _last_gun_local) / step
+		_gun_velocity = (camera.global_transform.basis * in_camera).limit_length(MAX_GUN_VELOCITY)
+	_last_gun_local = local
+	_has_last_gun = true
+
+
+func _on_reload_finished() -> void:
+	_reloading = false
+	if _model != null:
+		_model.reset()
+
+
+func _on_dry_fired() -> void:
+	_kick(DRY_BACK, deg_to_rad(DRY_PITCH_DEGREES), false)
+
+
+## Jumps the spring: `back` metres toward the player and `pitch` radians
+## (positive: muzzle up), with a random side and roll when `random`.
+func _kick(back: float, pitch: float, random: bool) -> void:
+	_kick_back += back
+	_kick_pitch += pitch
+	if random:
+		_kick_side += _rng.randf_range(-RECOIL_SIDE, RECOIL_SIDE)
+		_kick_roll += deg_to_rad(_rng.randf_range(-RECOIL_ROLL_DEGREES, RECOIL_ROLL_DEGREES))
+
+
+## Integrates the springs (all with the same stiffness and damping).
+func _step_kick(delta: float) -> void:
+	var left: float = delta
+	while left > 0.0:
+		var h: float = minf(left, SPRING_MAX_STEP)
+		left -= h
+		_kick_back_speed += (-SPRING_STIFFNESS * _kick_back - SPRING_DAMPING * _kick_back_speed) * h
+		_kick_back += _kick_back_speed * h
+		_kick_side_speed += (-SPRING_STIFFNESS * _kick_side - SPRING_DAMPING * _kick_side_speed) * h
+		_kick_side += _kick_side_speed * h
+		_kick_pitch_speed += (-SPRING_STIFFNESS * _kick_pitch - SPRING_DAMPING * _kick_pitch_speed) * h
+		_kick_pitch += _kick_pitch_speed * h
+		_kick_roll_speed += (-SPRING_STIFFNESS * _kick_roll - SPRING_DAMPING * _kick_roll_speed) * h
+		_kick_roll += _kick_roll_speed * h
+		_kick_lift_speed += (-SPRING_STIFFNESS * _kick_lift - SPRING_DAMPING * _kick_lift_speed) * h
+		_kick_lift += _kick_lift_speed * h
+		_cam_pitch_speed += (-SPRING_STIFFNESS * _cam_pitch - SPRING_DAMPING * _cam_pitch_speed) * h
+		_cam_pitch += _cam_pitch_speed * h
+		_cam_yaw_speed += (-SPRING_STIFFNESS * _cam_yaw - SPRING_DAMPING * _cam_yaw_speed) * h
+		_cam_yaw += _cam_yaw_speed * h
+
+
+## Throws one shell from the ejection port: to the gun's right and up, plus
+## the shooter's own velocity, spinning. Frees the oldest when too many fly.
+func _eject_shell() -> void:
+	# Shells free themselves; forget the ones that already have.
+	var alive: Array[EjectedShell] = []
+	for old: Variant in _shells:
+		if is_instance_valid(old):
+			alive.append(old as EjectedShell)
+	_shells = alive
+	while _shells.size() >= MAX_SHELLS:
+		_shells.pop_front().queue_free()
+	var port: Transform3D = _model.get_ejection_transform() if _model != null \
+			else global_transform
+	var shell := EjectedShell.new()
+	shell.top_level = true
+	add_child(shell)
+	var local_velocity := Vector3(
+		_rng.randf_range(SHELL_RIGHT_SPEED.x, SHELL_RIGHT_SPEED.y),
+		_rng.randf_range(SHELL_UP_SPEED.x, SHELL_UP_SPEED.y),
+		_rng.randf_range(SHELL_BACK_SPEED.x, SHELL_BACK_SPEED.y))
+	var spin := Vector3(_rng.randf_range(-1.0, 1.0), _rng.randf_range(-1.0, 1.0), _rng.randf_range(-1.0, 1.0)) * SHELL_SPIN
+	shell.launch(port, port.basis * local_velocity + _player.velocity, spin, _player.global_position.y)
+	_shells.append(shell)
+
+
+## Sets the camera's kick (its own rotation under the head; the head, and so
+## the Weapon and the aim, are not touched). This holder is the camera's child.
+func _apply_camera_kick() -> void:
+	var camera := get_parent() as Camera3D
+	if camera != null:
+		camera.rotation = Vector3(_cam_pitch, _cam_yaw, 0.0)
+
+
+## Degrees (x, y, z) to radians.
+func _radians(degrees: Vector3) -> Vector3:
+	return Vector3(deg_to_rad(degrees.x), deg_to_rad(degrees.y), deg_to_rad(degrees.z))

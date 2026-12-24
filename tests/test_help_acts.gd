@@ -8,10 +8,14 @@ extends TestCase
 ##      DownRules.revive_health and the weapon he had in hand before going
 ##      down; letting go, moving out of reach, the helper going down or dying,
 ##      and the target dying each cancel it, and the next hold starts again
-##      from zero; damage to either does not cancel it.
+##      from zero; damage to either does not cancel it. A release and a fresh
+##      hold (or a switch to another target and back) with no host step
+##      between them still start the act again from zero.
 ##   d. two helpers on one downed player are not faster than one (the second
 ##      waits; it takes over from zero if the first lets go); one helper
-##      cannot help two at once (naming another cancels the first).
+##      cannot help two at once (naming another cancels the first); with the
+##      nearer of two downed teammates already being helped by someone else,
+##      the use action means the other, and a bot beside them helps him at once.
 ##   g. (unit) a bot walks to a downed person and helps him up; a person
 ##      helps a downed bot up; a downed bot fires its pistol at a zombie in
 ##      view; a bot taking over a downed leaver's place is down with the
@@ -21,7 +25,8 @@ extends TestCase
 ##      change nothing.
 ##   f. the safe room: a downed player outside holds the section's end back,
 ##      one inside does not, a dead one outside does not (as today); and a bot
-##      does not make for the safe room while a teammate is down.
+##      does not make for the safe room while a teammate is down; a bot outside
+##      the shut door, a teammate down inside, opens it and helps him up.
 ##   the use action's priority: a downed teammate in reach wins over a door
 ##      in reach; with nobody down the door works as before; the HUD offers
 ##      "Hold <the use action's binding>  help NAME up" and shows progress.
@@ -41,6 +46,8 @@ const SEED: int = 99
 ## Metres apart: in reach (inside DownRules.help_reach), and out of it.
 const NEAR: float = 1.2
 const FAR_OFF: float = 1.0
+## Metres from a helper to a downed teammate nearer than NEAR.
+const NEAR_TAKEN: float = 0.8
 ## Steps a hold runs before something is done to it in the cancel checks.
 const PART_STEPS: int = 60
 ## How many hold messages the flood check sends in one step.
@@ -72,7 +79,9 @@ func run() -> void:
 	var saved_forced: int = Net.forced_seed
 	Net.level = Net.Level.ROOM
 	await _check_c_full_hold_and_cancels()
+	await _check_c_between_steps()
 	await _check_d_two_helpers()
+	await _check_d_helped_one_nearer()
 	await _check_i_host_cheats()
 	await _check_g_bots()
 	Net.level = Net.Level.CITY
@@ -220,6 +229,42 @@ func _cancel_case(main: Node3D, helper: Player, target: Player, what: String, ca
 	await physics_frames(1)
 
 
+# --- c. A break that falls between two host steps ---------------------------------
+
+## A client's release and re-press (or a switch to another target and back)
+## can reach the host in one batch, with no host step between them. The
+## break still counts: the act starts again from zero.
+func _check_c_between_steps() -> void:
+	var main: Node3D = await _new_level()
+	var acts: HelpActs = main.help
+	var target: Player = main._create_player(TARGET_ID, Vector3.ZERO, 1)
+	var other: Player = main._create_player(HELPER_B, Vector3.ZERO, 3)
+	var helper: Player = main._create_player(HELPER_A, Vector3.ZERO, 2)
+	await physics_frames(SETTLE_FRAMES)
+	_place(main.player, Vector3(-10.0, 0.05, -10.0))
+	_place(helper, Vector3(0.0, 0.05, 2.0))
+	_place(target, Vector3(NEAR, 0.05, 2.0))
+	_place(other, Vector3(0.0, 0.05, 2.0 + NEAR))
+	_down(target)
+	_down(other)
+	for way: String in ["lets go and holds again", "names another and then him again"]:
+		acts.host_hold(helper, target.peer_id)
+		await physics_frames(PART_STEPS)
+		var had: int = acts.steps_of(helper)
+		if way == "lets go and holds again":
+			acts.host_hold(helper, 0)
+		else:
+			acts.host_hold(helper, other.peer_id)
+		acts.host_hold(helper, target.peer_id)
+		await physics_frames(1)
+		check(had >= PART_STEPS - 2 and acts.target_of(helper) == target and acts.steps_of(helper) >= 0 and acts.steps_of(helper) <= 1,
+			"c: a helper who %s with no host step between starts again from zero: had %d steps, then %d on %s" % [way, had, acts.steps_of(helper), acts.target_of(helper)])
+		acts.host_hold(helper, 0)
+		await physics_frames(1)
+	check(target.is_down() and other.is_down(), "c: and nobody was helped up meanwhile: %s, %s" % [target.is_down(), other.is_down()])
+	await _free_level(main)
+
+
 # --- d. Two helpers, two targets -------------------------------------------------
 
 func _check_d_two_helpers() -> void:
@@ -275,6 +320,44 @@ func _check_d_two_helpers() -> void:
 		"d: one helper naming a second target drops the first and starts again: %d acts, on the first %s, %d steps" % [acting, acts.helper_of(target), acts.steps_of(a)])
 	await physics_frames(rules.revive_steps() + MARGIN_FRAMES)
 	check(second.is_standing() and target.is_down(), "d: only the one he held on is up: second %s, first still down %s" % [second.is_standing(), target.is_down()])
+	await _free_level(main)
+
+
+# --- d. Someone else helping the nearer one ----------------------------------------
+
+## Two downed teammates in a helper's reach, the nearer already being helped
+## by someone else: the use action means the other one (a bot that goes to
+## him helps him at once, not after the first is up).
+func _check_d_helped_one_nearer() -> void:
+	var main: Node3D = await _new_level()
+	var acts: HelpActs = main.help
+	var bot: Player = main._create_player(Net.bot_id(1), Vector3.ZERO, 1, 0.0, main.BOT_WEAPON, main.BOT_OTHER)
+	var taken: Player = main._create_player(TARGET_ID, Vector3.ZERO, 2)
+	var free: Player = main._create_player(LEAVER_ID, Vector3.ZERO, 3)
+	var other_helper: Player = main._create_player(HELPER_A, Vector3.ZERO, 0)
+	await physics_frames(SETTLE_FRAMES)
+	var brain: BotBrain = bot.get_node("BotBrain") as BotBrain
+	brain.set_physics_process(false)
+	brain.release()
+	var at := Vector3(0.0, 0.05, 6.0)
+	_place(main.player, Vector3(-10.0, 0.05, -10.0))
+	_place(bot, at)
+	_place(taken, at + Vector3(NEAR_TAKEN, 0.0, 0.0))
+	_place(free, at - Vector3(NEAR, 0.0, 0.0))
+	_place(other_helper, taken.global_position + Vector3(0.0, 0.0, NEAR))
+	_down(taken)
+	_down(free)
+	acts.host_hold(other_helper, taken.peer_id)
+	await physics_frames(1)
+	check(acts.helper_of(taken) == other_helper, "(setup) someone else is helping the nearer one: %s" % acts.helper_of(taken))
+	var choice: Array = main.use_choice(bot)
+	check(choice[0] == main.UseAct.REVIVE and choice[1] == free,
+		"d: with the nearer downed teammate (%.1f m) being helped by someone else, the use action means the other (%.1f m): %s" % [NEAR_TAKEN, NEAR, choice])
+	brain.set_physics_process(true)
+	var steps: int = await _steps_until(func() -> bool: return free.is_standing(), 2 * rules.revive_steps() + PHYSICS_FPS)
+	check(steps >= 0 and steps <= rules.revive_steps() + PHYSICS_FPS / 2,
+		"d: a bot beside them helps the other up at once, within %d steps, not after the first is up: %d steps" % [rules.revive_steps() + PHYSICS_FPS / 2, steps])
+	acts.host_hold(other_helper, 0)
 	await _free_level(main)
 
 
@@ -443,5 +526,17 @@ func _check_f_and_use_priority() -> void:
 	other.health.host_get_up(rules.revive_health)
 	await physics_frames(NAV_FRAMES / 4)
 	check(brain._to_safe_room, "f: once nobody is down it makes for the room again: %s" % brain._to_safe_room)
+	# A teammate down inside the room, its door shut, the bot outside: the
+	# bot opens the door (a use press, as a person would) and helps him up.
+	room.host_set_closed(true)
+	_place(me, main.player_spawns[0])
+	_place(other, room.center() + Vector3(0.0, 0.05, 0.0))
+	_place(bot, outside + Vector3(0.0, 0.05, 0.0))
+	await physics_frames(SETTLE_FRAMES)
+	_down(other)
+	var steps: int = await _steps_until(func() -> bool: return other.is_standing(), BOT_WALK_FRAMES)
+	check(steps >= 0 and other.is_standing() and not room.is_closed(),
+		"f: a bot outside the closed door, a teammate down inside (%.0f m away), opens the door and helps him up: up=%s after %d steps, door closed=%s" % [
+			HelpActs.flat_distance(bot, other), other.is_standing(), steps, room.is_closed()])
 	main.queue_free()
 	await physics_frames(SETTLE_FRAMES)

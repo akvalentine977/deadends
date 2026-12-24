@@ -14,19 +14,25 @@ extends RefCounted
 ## with the target (it needs the target's shape).
 ## Shots and hits: a client's gun shot reaches the host first as a shot
 ## message (Player._submit_fired, which carries nothing), paid here with one
-## shot's worth of tokens (spend_shot) and one round of the host's count; the
+## whole shot from the sender's bucket (spend_shot) and one round of the host's count; the
 ## shot's hits, which follow it on the same ordered channel, are then paid
 ## from that shot (at most its pellets: pay_for_hit). A hit with no shot left
 ## to pay for it is a shot of its own, paid the same way, so a client that
 ## leaves out the shot message gains nothing. A blade's hits have no rounds
-## and pay one token each, as before.
+## and pay one pellet's share each (spend_token), as before. While a client's
+## player waits for its owner to apply a restock (Player.awaits_restock), its
+## hits are refused: they were sent for the rounds before it.
 ## Side effects: keeps the buckets in a static dictionary (host only, one entry
 ## per sending machine). It reads no input, mouse or camera, so VR is unaffected.
 ## Scope: bullets and blades.
 
-## A client's shots are paid for with tokens: one per pellet (a whole shot's
-## pellets at once), refilled at the weapon's own rate (pellets per fire
-## interval). The bucket holds one shot's pellets plus this many extra shots,
+## A client's shots are paid from a balance kept in shots (a pellet is that
+## gun's 1/pellets of a shot: a whole shot's pellets at once), refilled at the
+## rate of the gun in hand (one shot per fire interval). Shots, not pellets,
+## so a change of weapon leaves the balance worth the same: no reset (which
+## would let a burst through) and no shortfall (a pistol shot must not leave
+## too little for a whole shotgun blast). The bucket holds one shot plus this
+## many extra shots,
 ## which absorbs network jitter but lets a flood through only that far. Why
 ## one and a half: messages that come up to J late and then up to J early
 ## bring two shots 2J closer than the fire interval T, and a bucket that was
@@ -46,8 +52,11 @@ const RANGE_SLACK: float = 3.0
 const MIN_FIRE_INTERVAL: float = 0.001
 ## Milliseconds in one second: the bucket's clock is in ms, the rate per s.
 const MSEC_PER_SEC: float = 1000.0
+## A balance this little short of the price still pays (in shots): float noise
+## from dividing by the pellets must not refuse what whole pellets allowed.
+const SHOT_EPSILON: float = 1e-6
 
-## [tokens left, time of the last hit in milliseconds], per sending machine.
+## [shots left, time of the last hit in milliseconds], per sending machine.
 static var _buckets: Dictionary = {}
 
 
@@ -64,12 +73,13 @@ static func shooter_of(tree: SceneTree, sender: int) -> Player:
 	return null
 
 
-## Takes one token from `sender`'s bucket; false when it is empty.
+## Takes one pellet's share of a shot (1 / the gun's pellets) from `sender`'s
+## bucket; false when it holds less.
 static func spend_token(sender: int, data: WeaponData, now_msec: int) -> bool:
 	return _spend(sender, data, now_msec, 1.0)
 
 
-## Takes one whole shot's tokens (its pellets) from `sender`'s bucket at once;
+## Takes one whole shot (all its pellets) from `sender`'s bucket at once;
 ## false, taking nothing, when it holds less. `interval_scale` slows the
 ## refill (a downed player's pistol: DownRules.fire_interval_scale), so a
 ## client firing faster than its slowed gun allows is refused past the burst.
@@ -79,12 +89,14 @@ static func spend_shot(sender: int, data: WeaponData, now_msec: int, interval_sc
 
 ## Host: pays for one hit of `shooter` (a client's player, judged by the
 ## weapon in its hand). Nothing when the shooter may not attack now (down
-## without the pistol in hand, or helping a teammate up: Player.may_attack).
-## A blade: one token. A gun: a pellet of the shot it
+## without the pistol in hand, or helping a teammate up: Player.may_attack),
+## nor while the host waits for its owner to apply a restock (the hit was
+## sent before it: Player.awaits_restock).
+## A blade: one pellet's share. A gun: a pellet of the shot it
 ## last fired (Player.host_pay_hit), or else a shot of its own (a round of the
-## host's count and a shot's tokens). False when it cannot be paid for.
+## host's count and a whole shot). False when it cannot be paid for.
 static func pay_for_hit(shooter: Player, now_msec: int) -> bool:
-	if not shooter.may_attack():
+	if not shooter.may_attack() or shooter.awaits_restock():
 		return false
 	var data: WeaponData = shooter.weapon.data
 	if data.melee:
@@ -93,15 +105,19 @@ static func pay_for_hit(shooter: Player, now_msec: int) -> bool:
 
 
 static func _spend(sender: int, data: WeaponData, now_msec: int, cost: float, interval_scale: float = 1.0) -> bool:
+	# Kept in SHOTS, not pellets, so a change of weapon (another pellet
+	# count) leaves the balance meaning the same: one shot is one shot of
+	# whichever gun is in hand, and `cost` pellets are cost / pellets of it.
 	var pellets: float = maxf(float(data.pellets), 1.0)
-	var capacity: float = pellets * (1.0 + BURST_EXTRA_SHOTS)
-	var rate: float = pellets / maxf(data.fire_interval * maxf(interval_scale, 1.0), MIN_FIRE_INTERVAL)
+	var capacity: float = 1.0 + BURST_EXTRA_SHOTS
+	var rate: float = 1.0 / maxf(data.fire_interval * maxf(interval_scale, 1.0), MIN_FIRE_INTERVAL)
 	var bucket: Array = _buckets.get(sender, [capacity, now_msec])
-	var tokens: float = minf(capacity, float(bucket[0]) + rate * maxf(float(now_msec - int(bucket[1])), 0.0) / MSEC_PER_SEC)
-	var paid: bool = tokens >= cost
+	var shots: float = minf(capacity, float(bucket[0]) + rate * maxf(float(now_msec - int(bucket[1])), 0.0) / MSEC_PER_SEC)
+	var price: float = cost / pellets
+	var paid: bool = shots >= price - SHOT_EPSILON
 	if paid:
-		tokens -= cost
-	_buckets[sender] = [tokens, now_msec]
+		shots -= price
+	_buckets[sender] = [shots, now_msec]
 	return paid
 
 

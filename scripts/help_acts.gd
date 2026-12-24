@@ -30,12 +30,15 @@ extends Node
 ##     full health, with no such teammate in reach (can_heal_self);
 ##   - it then counts one step per physics step while all of that still holds;
 ##   - it is CANCELLED, its progress forgotten (a new hold starts again from
-##     zero), when the helper lets go or names another target, moves out of
+##     zero), when the helper lets go or names another target (at once, in
+##     host_hold, even when a fresh hold follows before the next step), moves out of
 ##     reach, goes down, dies or leaves, or the target dies, gets up some other
 ##     way, goes down (a heal; the hold then means the revive), reaches full
 ##     health some other way (a heal) or leaves; a heal also when the helper
 ##     turns away from the teammate, or when a downed teammate or a door
-##     comes into his reach (the use action then means that). Taking damage
+##     comes into his reach (the use action then means that); any act when
+##     the section completes or the run is over (acts_allowed, set by the
+##     level), after which none starts. Taking damage
 ##     does not cancel it (either of them);
 ##   - at the kind's number of steps it is complete: REVIVE stands the target
 ##     up where he lies with DownRules.revive_health (Health.host_get_up; his
@@ -47,8 +50,9 @@ extends Node
 ## While a hold is set the helper neither fires nor shoves (Player.may_attack,
 ## can_shove); he can look, walk (out of reach cancels), jump, reload and
 ## change weapon. The use action's order (scripts/main.gd use_choice): a
-## downed teammate in reach, a safe-room door in reach, a faced hurt
-## teammate (a kit), oneself (a kit).
+## downed teammate in reach (the nearest nobody else is helping:
+## candidate_for), a safe-room door in reach, a faced hurt teammate (a kit),
+## oneself (a kit).
 ## Networking: the machine that moves the helper calls want() each physics
 ## step with the target it would help (use_choice's, while the use action is
 ## held) or null. On the host that is host_hold() at once (the host's own
@@ -93,6 +97,11 @@ const FACING_MIN_DISTANCE: float = 0.01
 ## Set by the level: whether a safe room's door is in reach of a player now
 ## (true makes the door the use action, above a kit). Empty: never.
 var door_in_reach: Callable = Callable()
+## Set by the level: whether help acts may run at all now (false once the
+## section is complete or the run is over: an act under way then ends,
+## cancelled, and none starts, so nothing is spent or healed after the
+## end). Empty: always.
+var acts_allowed: Callable = Callable()
 
 ## Host: what each helper holds the use action on, by helper id: the target's id.
 var _holds: Dictionary = {}
@@ -106,20 +115,31 @@ var _sent: Dictionary = {}
 ## Any machine: the downed teammate `helper` would help with the use action
 ## now (the nearest within DownRules.help_reach, this machine's positions),
 ## or null. Only a standing helper helps. Kit or no kit, this is the revive.
+## One that somebody else is helping up already is passed over for one that
+## nobody is (a second helper would wait for nothing: one act per target);
+## with only such ones in reach, the nearest of them (the HUD then says who
+## is helping him, and the use action still means him, not a kit or a door).
 func candidate_for(helper: Player) -> Player:
 	if helper == null or not helper.is_standing() or not is_inside_tree():
 		return null
 	var best: Player = null
 	var best_distance: float = DownRules.current().help_reach
+	var taken: Player = null
+	var taken_distance: float = best_distance
 	for node: Node in get_tree().get_nodes_in_group("players"):
 		var one := node as Player
 		if one == null or one == helper or one.is_queued_for_deletion() or not one.is_down():
 			continue
 		var distance: float = flat_distance(helper, one)
-		if distance <= best_distance:
+		var other: Player = helper_of(one)
+		if other != null and other != helper:
+			if distance <= taken_distance:
+				taken_distance = distance
+				taken = one
+		elif distance <= best_distance:
 			best_distance = distance
 			best = one
-	return best
+	return best if best != null else taken
 
 
 ## Any machine: the teammate `helper` would heal with a med kit by holding
@@ -213,11 +233,16 @@ func want(helper: Player, target: Player) -> void:
 ## Host: `helper` holds the use action on the player with id `target_id` (0:
 ## lets go). A hold naming the helper itself is a hold to heal himself with a
 ## med kit (nothing comes of it unless he may: can_heal_self). The act
-## itself is judged every physics step (see the header).
+## itself is judged every physics step (see the header); but letting go, or
+## naming another target, ends an act under way AT ONCE, so that a release
+## and a fresh hold arriving together (between two host steps) still start
+## again from zero. A repeated hold on the same target changes nothing.
 func host_hold(helper: Player, target_id: int) -> void:
 	if not multiplayer.is_server() or helper == null:
 		return
 	helper.help_wanted_id = target_id
+	if _acts.has(helper.peer_id) and int(_acts[helper.peer_id][1]) != target_id:
+		_end(helper.peer_id, false)
 	if target_id == 0:
 		_holds.erase(helper.peer_id)
 	else:
@@ -334,6 +359,8 @@ func _still_holds(helper_id: int, target_id: int, kind: int) -> bool:
 ## on himself (can_heal_self). The host's copies decide.
 func _kind_for(helper: Player, target: Player) -> int:
 	if helper == null or target == null or not helper.is_standing():
+		return -1
+	if acts_allowed.is_valid() and not bool(acts_allowed.call()):
 		return -1
 	if target == helper:
 		return Kind.HEAL if can_heal_self(helper) else -1

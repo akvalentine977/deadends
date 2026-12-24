@@ -36,8 +36,9 @@ extends Control
 ##                            before levels existed, which every test plays
 ##                            (play.sh passes normal instead). A joiner plays the
 ##                            host's level whatever it was given. An unknown
-##                            name is refused: the names are printed and the
-##                            game quits with exit status 2. Not on the menu.
+##                            name, or none after the = sign, is refused: the
+##                            names are printed and the game quits with exit
+##                            status 2. Not on the menu.
 ##     --screenshot-overview  with --screenshot: look straight down on the map
 ##     --driver=res://x.gd    add that script as a node under the scene root;
 ##                            the headless network test uses this to play
@@ -188,14 +189,15 @@ func _on_session_ended(reason: String) -> void:
 ## "sections_text" (what followed --sections=, for the warning), "players" (0 =
 ## none given, else clamped to 1..4), "name" (what followed --name=), "weapon"
 ## (what followed --weapon=), "difficulty" (what followed --difficulty=, "":
-## none), "level" (-1 =
+## none or empty), "difficulty_given" (true when --difficulty= was given at
+## all, even with nothing after it), "level" (-1 =
 ## none given, else a Net.Level), "room_pickups", "bench", "rifle", "overview", "drivers"
 ## (paths, in order), "screenshot_path" and "screenshot_seconds". A later
 ## argument wins.
 static func parse_launch_arguments(arguments: PackedStringArray) -> Dictionary:
 	var options: Dictionary = {
 		"action": "", "address": "", "port": Net.DEFAULT_PORT, "seed": 0, "sections": 0, "sections_text": "", "players": 0, "name": "", "weapon": "", "primary": "", "secondary": "", "level": -1,
-		"difficulty": "", "room_pickups": false,
+		"difficulty": "", "difficulty_given": false, "room_pickups": false,
 		"bench": false, "rifle": false, "overview": false, "drivers": [] as Array[String],
 		"screenshot_path": "", "screenshot_seconds": 4.0,
 	}
@@ -227,6 +229,7 @@ static func parse_launch_arguments(arguments: PackedStringArray) -> Dictionary:
 			options["secondary"] = argument.trim_prefix("--secondary=")
 		elif argument.begins_with("--difficulty="):
 			options["difficulty"] = argument.trim_prefix("--difficulty=")
+			options["difficulty_given"] = true
 		elif argument == "--level=room":
 			options["level"] = Net.Level.ROOM
 		elif argument == "--level=city":
@@ -257,9 +260,10 @@ static func bench_wanted(options: Dictionary) -> bool:
 func _apply_launch_arguments() -> void:
 	var options: Dictionary = parse_launch_arguments(OS.get_cmdline_user_args())
 	# An unknown level is refused before anything starts: the game says which
-	# names there are and quits.
+	# names there are and quits. Given with nothing after it is unknown too:
+	# only no --difficulty at all is the baseline.
 	var difficulty_text: String = options["difficulty"]
-	if difficulty_text != "":
+	if options["difficulty_given"]:
 		var named: int = Difficulties.named(difficulty_text)
 		if named < 0:
 			printerr("--difficulty=%s is not a difficulty level; choose one of: %s" % [difficulty_text, Difficulties.names_text()])

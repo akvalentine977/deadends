@@ -24,17 +24,22 @@ extends NetDriver
 ##   g. the host's own player (a person) holds the use action beside
 ##      Lynette's bot and helps it up; then her brain is started and she walks
 ##      to the downed client and helps it up: on its own machine it stands with
-##      DownRules.revive_health and the rifle back in hand.
+##      DownRules.revive_health and the rifle back in hand; and Lynette, who
+##      was down when the client joined, has the rifle in hand on both machines.
 ##   c. a person helps a bot up over the network: Lynette is put down beside
 ##      the client, which is offered "Hold E  help Lynette up", holds the use
 ##      action, sees the progress, and she is up after exactly the revive time
 ##      on the host; then a hold let go after a second starts again from zero.
 ##   i. the cheats, each changing nothing: help requests for Lynette lying
-##      across the room; fifty help requests in one frame (the act counts one
-##      step per step); the downed client asking to help itself up, fifty times.
+##      across the room; fifty help requests in one frame (the act starts, and
+##      counts one step per step); the downed client asking to help itself up,
+##      fifty times.
 ##   e. everyone down: the run has failed on both machines (dead, the
 ##      client's "waiting for the host" message); a restart stands everyone up
-##      at full health, the client with its rifle back.
+##      at full health, the client with its rifle back; and Lynette (the
+##      client made to know her as a machine that joined after she died
+##      would: holding the pistol, nothing remembered from before she went
+##      down) with the rifle in hand on both machines.
 ## Side effects: starts the client process and kills it if the test overruns;
 ## opens the port for the length of the test; prints results. Writes no files.
 
@@ -295,6 +300,12 @@ func _run_host() -> void:
 	check(bool(seen.get("standing", false)) and is_equal_approx(float(seen.get("health", 0.0)), rules.revive_health) and int(seen.get("kind", -1)) == Weapons.Kind.RIFLE,
 		"g: on its own machine it stands with %.0f health and the rifle back in hand: standing=%s, health %.0f, kind %d" % [
 			rules.revive_health, seen.get("standing", false), float(seen.get("health", 0.0)), int(seen.get("kind", -1))])
+	# The client joined while Lynette was down (its copy of her was made with
+	# the pistol in hand): helped up, she has on its screen what she has on
+	# the host's, the rifle.
+	check(lynette.weapon_kind == Weapons.Kind.RIFLE and int(seen.get("lynette_kind", -1)) == lynette.weapon_kind,
+		"g: Lynette, down when the client joined and helped up since, has the same weapon in hand on both machines: client %d, host %d (the rifle is %d)" % [
+			int(seen.get("lynette_kind", -1)), lynette.weapon_kind, Weapons.Kind.RIFLE])
 	_brain(lynette, false)
 
 	# c. The client helps Lynette up over the network.
@@ -345,8 +356,9 @@ func _run_host() -> void:
 	seen = await _step(main, "cheat_flood")
 	check(lynette.is_down() and main.help.helper_of(lynette) == null,
 		"i: %d help requests in one frame, then let go, did not help her up: down=%s" % [FLOOD, lynette.is_down()])
-	check(int(seen.get("steps_seen", 99999)) <= int(FLOOD_SECONDS * PHYSICS_FPS) + BLEED_TOLERANCE,
-		"i: the act counted one step per step, not %d: %d steps after %.1f s" % [FLOOD, int(seen.get("steps_seen", -1)), FLOOD_SECONDS])
+	var flood_steps: int = int(seen.get("steps_seen", -1))
+	check(flood_steps >= 1 and flood_steps <= int(FLOOD_SECONDS * PHYSICS_FPS) + BLEED_TOLERANCE,
+		"i: the act started and counted one step per step, not %d: %d steps after %.1f s (at least 1, at most %d)" % [FLOOD, flood_steps, FLOOD_SECONDS, int(FLOOD_SECONDS * PHYSICS_FPS) + BLEED_TOLERANCE])
 	lynette.health.host_get_up(rules.revive_health)
 	_place(lynette, LYNETTE_PLACE)
 	_down(remote)
@@ -363,11 +375,15 @@ func _run_host() -> void:
 	check(not bool(seen.get("alive", true)) and String(seen.get("message", "")).contains("You died") and String(seen.get("message", "")).contains("Waiting for the host to restart"),
 		"e: the client sees it as everyone dead: alive=%s, '%s'" % [seen.get("alive", true), String(seen.get("message", "")).replace("\n", " | ")])
 	main.restart_round()
+	var failed_view: Dictionary = seen
 	seen = await _step(main, "restarted")
 	check(me.is_standing() and remote.is_standing() and lynette.is_standing() and is_equal_approx(remote.health.health, remote.health.max_health),
 		"e: a restart stands everyone up at full health on the host: %s/%s/%s" % [me.is_standing(), remote.is_standing(), lynette.is_standing()])
 	check(bool(seen.get("standing", false)) and is_equal_approx(float(seen.get("health", 0.0)), remote.health.max_health) and int(seen.get("kind", -1)) == Weapons.Kind.RIFLE and not bool(seen.get("message_shown", true)),
 		"e: and on the client: standing=%s, health %.0f, kind %d, message shown=%s" % [seen.get("standing", false), float(seen.get("health", 0.0)), int(seen.get("kind", -1)), seen.get("message_shown", true)])
+	check(int(failed_view.get("lynette_kind", -1)) == Weapons.Kind.PISTOL and lynette.weapon_kind == Weapons.Kind.RIFLE and int(seen.get("lynette_kind", -1)) == lynette.weapon_kind,
+		"e: Lynette, dead holding the pistol and known to the client as a later joiner would know her, is back with the same weapon in hand on both machines: client %d (was %d), host %d" % [
+			int(seen.get("lynette_kind", -1)), int(failed_view.get("lynette_kind", -1)), lynette.weapon_kind])
 	go.rpc_id(remote.peer_id, "leave")
 	var exited: bool = await wait_until(func() -> bool: return not OS.is_process_running(pid), JOIN_WAIT)
 	check(exited and OS.get_process_exit_code(pid) == 0, "the client's half passed, exit status %d" % (OS.get_process_exit_code(pid) if exited else -1))
@@ -461,7 +477,7 @@ func _run_client() -> void:
 		return
 	await wait_until(func() -> bool: return me.is_standing(), STEP_WAIT)
 	await wait_seconds(SETTLE)
-	report.rpc_id(1, "helped_up", {"standing": me.is_standing(), "health": me.health.health, "kind": me.weapon_kind})
+	report.rpc_id(1, "helped_up", {"standing": me.is_standing(), "health": me.health.health, "kind": me.weapon_kind, "lynette_kind": lynette.weapon_kind})
 
 	# c. Helping Lynette up.
 	if not await _wait_go("help"):
@@ -528,12 +544,18 @@ func _run_client() -> void:
 	if not await _wait_go("failed"):
 		return
 	await wait_until(func() -> bool: return not me.is_alive() and main.hud.message_label.visible, STEP_WAIT)
-	report.rpc_id(1, "failed", {"alive": me.is_alive(), "message": main.hud.message_label.text})
+	# From here this machine knows Lynette as a machine that joined after
+	# she died would: made with the pistol she died holding, and never having
+	# seen what she held before she went down.
+	await wait_until(func() -> bool: return not lynette.is_alive(), STEP_WAIT)
+	lynette.held_before_down = -1
+	report.rpc_id(1, "failed", {"alive": me.is_alive(), "message": main.hud.message_label.text, "lynette_kind": lynette.weapon_kind})
 	if not await _wait_go("restarted"):
 		return
 	await wait_until(func() -> bool: return me.is_standing(), STEP_WAIT)
 	await wait_seconds(SETTLE)
-	report.rpc_id(1, "restarted", {"standing": me.is_standing(), "health": me.health.health, "kind": me.weapon_kind, "message_shown": main.hud.message_label.visible})
+	report.rpc_id(1, "restarted", {"standing": me.is_standing(), "health": me.health.health, "kind": me.weapon_kind, "message_shown": main.hud.message_label.visible,
+		"lynette_kind": lynette.weapon_kind})
 	if await _wait_go("leave"):
 		await wait_seconds(0.3)
 		Net.leave()

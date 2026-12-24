@@ -206,6 +206,10 @@ signal bolt_released
 ## different gun set them (the rifle's wrapper does).
 @export var fallback_muzzle: Vector3 = Vector3(0.0, 0.05, -0.2)
 @export var fallback_ejection: Vector3 = Vector3(0.0, 0.06, -0.05)
+## Where the middle of a scope's eyepiece (its rear lens) is, in the wrapper's own
+## space (metres): what the owner's view moves to the eye when the scope goes up
+## (GunView). Only a gun with a scope (WeaponData.scope_zoom above 1) uses it.
+@export var eyepiece: Vector3 = Vector3(0.0, 0.1, 0.0)
 ## The magazine's travel, set per model (metres or model units as the constants
 ## above say): how far it slides out (model units), where the new one comes from
 ## relative to its seat, and how far below the seat it is lined up (metres).

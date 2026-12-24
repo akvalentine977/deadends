@@ -134,8 +134,9 @@ The shove (F, with a gun in hand, not the machete): every zombie within
 2.2 m in front is pushed 3 m back and neither walks nor hits for 0.9 s; no
 damage; one shove per 0.9 s, and the gun cannot fire for 0.35 s after it.
 The host decides what moves. Bots shove a zombie that gets that close. All
-these numbers are first guesses. The machete's swing and the change of
-weapon have stand-in motions and the shove has none yet.
+these numbers are first guesses. The machete has its own swing (a
+fast diagonal slash, a backhand next, a hit-stop on a hit; scripts/gun_view.gd); the change of
+weapon has a stand-in motion and the shove has none yet.
 
 `--players=N` is the menu's survivor count; without it a game started from
 the shell has four places and NO bots (the tests rely on that). `--name=`

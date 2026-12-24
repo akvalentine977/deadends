@@ -3,18 +3,22 @@
 [ext_resource type="Script" path="res://scripts/gun_model.gd" id="1"]
 [ext_resource type="PackedScene" path="res://assets/models/local/machete.glb" id="2"]
 
-; Wrapper for the AI-generated machete (see assets/models/CREDITS.md). Handle at
-; the origin (the point the hand holds), blade along -Z, 0.60 m long, no
-; collision. The model is 1.0 long with its long axis along X and its blade flat
-; in the XY plane; "Fit" turns it a quarter turn about Y, scales it by 0.6 and
-; moves the handle to the origin. It has no moving parts: the root script
-; (GunModel) finds none and animates nothing. To swap the model, replace the
+; Wrapper for the AI-generated machete (see assets/models/CREDITS.md). The
+; middle of the handle (the point the hand holds) is the origin, the blade runs
+; along -Z (tip at z = -0.50, the butt of the handle at z = +0.10: 0.60 m in
+; all), the sharp edge is DOWN (-Y), the spine straight on top, the blade's flat
+; sides face +X and -X; no collision. The model is 1.0 long with its long axis
+; along X, the handle at -X (its last 35 %, x from -0.50 to -0.15, the thick
+; part, model z +-0.026 against the blade's +-0.010), the tip at +X curving up to the
+; spine, the edge at -Y. "Fit" turns it a quarter turn about Y, scales it by 0.6
+; and moves the grip (model x = -0.333) to the origin. It has no moving
+; parts: the root script (GunModel) finds none and animates nothing. To swap the model, replace the
 ; instance under "Fit" and fix "Fit" so that the contract above holds.
 
 [node name="MacheteModel" type="Node3D"]
 script = ExtResource("1")
 
 [node name="Fit" type="Node3D" parent="."]
-transform = Transform3D(0, 0, 0.6, 0, 0.6, 0, -0.6, 0, 0, 0, 0, -0.24)
+transform = Transform3D(0, 0, 0.6, 0, 0.6, 0, -0.6, 0, 0, 0, 0, -0.2)
 
 [node name="Model" parent="Fit" instance=ExtResource("2")]

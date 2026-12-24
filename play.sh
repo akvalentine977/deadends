@@ -94,7 +94,10 @@ Starting the game (each becomes a game argument):
   -P, --players N   Survivors in the game, 1-4, with -s or -H; bots play the
                     places no person does          (--players=N)
   -a, --as NAME     Who to play: Anthony, Jeff, Lynette or Jessica (--name=NAME)
-  -w, --weapon NAME Gun to start with: pistol, shotgun, rifle or sniper (--weapon=NAME)
+  -w, --weapon NAME Weapon in hand at the start: pistol, shotgun, rifle, sniper
+                    or machete
+      --primary NAME    Primary carried: rifle (default), shotgun or sniper
+      --secondary NAME  Secondary carried: pistol (default) or machete
   -b, --bot         Let a test bot play this copy    (--driver=res://tests/dev/wander_driver.gd)
   -f, --follow      Bot that follows the other player (the bot, plus --follow)
 
@@ -163,9 +166,17 @@ while (( $# )); do
                       GAME_ARGS+=("--players=$2"); shift ;;
         -a|--as)      need_value "$@"; GAME_ARGS+=("--name=$2"); shift ;;
         -w|--weapon)  need_value "$@"
-                      [[ "$2" =~ ^(pistol|shotgun|rifle|sniper)$ ]] \
-                          || { warn "--weapon needs pistol, shotgun, rifle or sniper, not '$2'."; exit 2; }
+                      [[ "$2" =~ ^(pistol|shotgun|rifle|sniper|machete)$ ]] \
+                          || { warn "--weapon needs pistol, shotgun, rifle, sniper or machete, not '$2'."; exit 2; }
                       GAME_ARGS+=("--weapon=$2"); shift ;;
+        --primary)    need_value "$@"
+                      [[ "$2" =~ ^(shotgun|rifle|sniper)$ ]] \
+                          || { warn "--primary needs rifle, shotgun or sniper, not '$2'."; exit 2; }
+                      GAME_ARGS+=("--primary=$2"); shift ;;
+        --secondary)  need_value "$@"
+                      [[ "$2" =~ ^(pistol|machete)$ ]] \
+                          || { warn "--secondary needs pistol or machete, not '$2'."; exit 2; }
+                      GAME_ARGS+=("--secondary=$2"); shift ;;
         -b|--bot)     BOT=1 ;;
         -f|--follow)  BOT=1; FOLLOW=1 ;;
         -h|--help)    usage; exit 0 ;;

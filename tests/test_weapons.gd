@@ -32,8 +32,8 @@ func run() -> void:
 
 
 func _check_list() -> void:
-	check(Weapons.NAMES == ["pistol", "shotgun", "rifle", "sniper"] and Weapons.DATA_PATHS.size() == Weapons.NAMES.size(),
-		"four guns, named for the command line: %s, %d data files" % [Weapons.NAMES, Weapons.DATA_PATHS.size()])
+	check(Weapons.NAMES == ["pistol", "shotgun", "rifle", "sniper", "machete"] and Weapons.DATA_PATHS.size() == Weapons.NAMES.size(),
+		"four guns and a blade, named for the command line: %s, %d data files" % [Weapons.NAMES, Weapons.DATA_PATHS.size()])
 	check(Weapons.named("Shotgun") == Weapons.Kind.SHOTGUN and Weapons.named(" rifle ") == Weapons.Kind.RIFLE and Weapons.named("bazooka") == -1,
 		"a name's kind, in any letter case, and -1 for none: %d, %d, %d" % [Weapons.named("Shotgun"), Weapons.named(" rifle "), Weapons.named("bazooka")])
 	check(Weapons.valid(NO_SUCH_KIND) == Weapons.Kind.PISTOL and Weapons.valid(-1) == Weapons.Kind.PISTOL and Weapons.valid(Weapons.Kind.RIFLE) == Weapons.Kind.RIFLE,
@@ -82,7 +82,7 @@ func _check_players() -> void:
 	var rifle: WeaponData = Weapons.data(Weapons.Kind.RIFLE)
 	check(me.weapon_kind == Weapons.Kind.RIFLE and me.weapon.data == rifle and me.weapon.in_magazine == rifle.magazine_size and me.weapon.in_reserve == rifle.starting_reserve,
 		"asked for the rifle, this machine's own player carries it fully loaded: kind %d, '%s', %d / %d" % [me.weapon_kind, me.weapon.data.display_name, me.weapon.in_magazine, me.weapon.in_reserve])
-	check(main.hud.ammo_label.text == "%d / %d" % [rifle.magazine_size, rifle.starting_reserve], "and the HUD shows its rounds: '%s'" % main.hud.ammo_label.text)
+	check(main.hud.ammo_label.text == "%s  %d / %d" % [rifle.display_name, rifle.magazine_size, rifle.starting_reserve], "and the HUD shows its rounds: '%s'" % main.hud.ammo_label.text)
 
 	# Held trigger: the rifle keeps firing at its own rate.
 	me.reads_input = false

@@ -38,6 +38,10 @@ extends Resource
 @export var melee: bool = false
 ## Degrees either side of the view's direction a swing reaches (melee only).
 @export var melee_half_angle: float = 50.0
+## Seconds from the start of a swing until its damage is requested (melee
+## only): the blade needs this long to cross the target. 0.0: at once. The
+## zombies hurt are those in reach when the delay ends. Counted in physics steps.
+@export var hit_delay: float = 0.0
 
 ## --- Aiming through a scope ---------------------------------------------------
 

@@ -44,13 +44,27 @@ extends Resource
 ## True: the action is cycled (pumped) after EVERY shot. The spent shell is
 ## thrown out by the pump at the end of its backward stroke, not by the shot.
 @export var pump_action: bool = false
+## True: the bolt is worked after EVERY shot (handle up, bolt back, the spent
+## case thrown at full back, bolt forward, handle down). The same idea as
+## `pump_action`, a different motion; set at most one of the two. A bolt gun also
+## opens its bolt for a one-round-at-a-time reload and holds it open while it loads.
+@export var bolt_action: bool = false
 ## How hard the shot kicks the gun and the camera, as a multiple of the
 ## pistol's (1.0).
 @export var recoil_scale: float = 1.0
 ## How big the muzzle flash is, as a multiple of the pistol's (1.0).
 @export var flash_scale: float = 1.0
-## The case this gun throws out: 0 a 9 mm brass case, 1 a 12-gauge shotshell.
-@export_enum("9mm", "12 gauge") var casing: int = 0
+## The case this gun throws out: 0 a 9 mm brass case, 1 a 12-gauge shotshell,
+## 2 a 5.56 mm rifle case, 3 a .308 rifle case (see EjectedShell.kind_for_casing).
+@export_enum("9mm", "12 gauge", "5.56", ".308") var casing: int = 0
+## How the whole gun is held during a reload (the pose that shows the magwell, or
+## the loading port): where it moves (camera space, metres) and how it turns
+## (degrees about X, Y, Z, applied roll first). The defaults are the pistol's pose
+## (muzzle up, muzzle left, top rolled left); the assault rifle, the shotgun and
+## the sniper set their own. A one-round-at-a-time reload holds the pose for as
+## long as the loading lasts; a magazine reload eases in and out.
+@export var reload_offset: Vector3 = Vector3(-0.06, 0.08, 0.0)
+@export var reload_turn_degrees: Vector3 = Vector3(10.0, -55.0, 12.0)
 ## The wrapper scene held in the hand (grip at its origin, barrel along -Z);
 ## empty keeps the player's default (the pistol).
 @export_file("*.tscn") var model_path: String = ""

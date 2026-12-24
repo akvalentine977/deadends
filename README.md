@@ -108,8 +108,10 @@ the menu. Shotgun: a pump gun, 8 pellets of 13, 6 shells and 36 spare, one shot 
 0.9 s, 30 m, loaded one shell at a time (the reload can be broken off by
 firing). Assault rifle: 26 a round, automatic at ten a second, 30 rounds and
 150 spare. Sniper rifle: 150 a round (one kills a zombie), no spread, 300 m,
-one shot per 1.2 s, 5 rounds and 30 spare; no scope yet, and it shows the
-rifle model, as the assault rifle does. Bots carry the pistol.
+one shot per 1.2 s, 5 rounds and 30 spare; no scope yet. It has its own
+bolt-action model: the bolt is worked after every shot (the spent .308 case is
+thrown), and a reload opens the bolt and puts the rounds in one at a time
+through the top of the action. Bots carry the pistol.
 
 `--players=N` is the menu's survivor count; without it a game started from
 the shell has four places and NO bots (the tests rely on that). `--name=`

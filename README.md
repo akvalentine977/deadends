@@ -19,9 +19,10 @@ on the other:
     ./play.sh -H                   # PC one
     ./play.sh -j ADDRESS -f        # PC two (the bot follows you)
 
-`./play.sh --help` lists the rest (`-s` solo, `-p` port, `-S` seed, `-c` check
-only, `--` passes arguments straight to the game). Its log is in
-`~/.local/state/dead-ends/play.log`.
+`./play.sh --help` lists the rest (`-s` solo, `-p` port, `-S` seed, `-d`
+difficulty, `-c` check only, `--` passes arguments straight to the game). Its
+log is in `~/.local/state/dead-ends/play.log`. `play.sh` always names a
+difficulty level: `normal` unless `-d` gives another (see *Difficulty*).
 
 ### Running godot directly
 
@@ -38,9 +39,12 @@ them, F shoves with a gun in hand, Space jumps,
 Shift sprints, E opens and closes a safe room's door (held beside a downed
 teammate, it helps him up instead: see *Going down* below), Esc frees the mouse
 pointer (click to take it back). When nobody is left standing (everyone dead
-or down), Enter on the host's machine starts a new round. The pistol carries 12 rounds and 96 spare; both
-are full again at the start of every section and every restarted round, and
-nothing else gives ammunition yet. The host keeps the true count of every
+or down), Enter on the host's machine starts a new round. The pistol carries
+12 rounds; its spare rounds never run out on easy, normal and hard, and on
+expert and legendary they are counted like every other gun's (the numbers are
+the level's: see *Difficulty*). Every gun is full again at every restarted
+round; a new section gives back what the level's restock says (all of it up
+to hard), and nothing else gives ammunition yet. The host keeps the true count of every
 player's rounds: a client's own screen counts at once, and if the host's
 count ever differs (a shot it refused, a reload cut short) the number shown
 changes to the host's; a shot the host counts as having no round does no
@@ -79,8 +83,9 @@ holds the section's end back, since he can still be saved. Bots go down too,
 fire their pistol from the ground at the nearest zombie they can see, go to a
 downed teammate within 60 m that nobody else is helping and help him up, and
 never make for the safe room while a teammate is down. The host decides all of
-it; every number is a first guess, kept in `data/rules/down_rules.tres`
-(`scripts/down_rules.gd`), which the difficulty files will take over.
+it. The numbers above are normal's; every one of them is the difficulty
+level's (bleed-out 60 s on easy, 20 s on legendary, and so on), kept in its
+file under `data/difficulty/` and read through `scripts/down_rules.gd`.
 
 ### A run and its sections
 
@@ -98,7 +103,9 @@ and cannot hit anyone through it, and players can shoot them through the
 bars. When the section is complete the zombies are cleared and the next
 section loads everywhere at once, with no message and no wait but the
 loading: a new city, and every player, the dead included, back alive with
-full health and a full gun in its **start room**. Every section after the first begins in one: the same
+full health in its **start room**, each gun given back the level's restock
+(full on easy, normal and hard; three quarters of what it is missing on
+expert, half on legendary, the magazine first). Every section after the first begins in one: the same
 room turned round, beyond the south edge wall at the start square, with its
 door closed, so to the players it is the room they just shut themselves
 into. They open that door with E and walk out into the new map. Each room
@@ -115,6 +122,38 @@ worked out from the run's first seed and the section number
 (`Sections.section_seed` in `scripts/sections.gd`), so `--seed=N` gives the
 same run, section after section, on every machine. The old test room
 (`--level=room`) has no finish and no sections.
+
+### Difficulty
+
+Five levels: **easy**, **normal**, **hard**, **expert** and **legendary**,
+chosen by the host when the game starts, with `-d NAME` in `play.sh`
+(`./play.sh -s -d hard`) or `--difficulty=NAME` on the game's command line;
+not on the menu. `play.sh` plays `normal` when none is named. Every joiner,
+a late one too, plays the host's level whatever it was started with, and the
+level stays the same for the whole game (a restart, a new section and a new
+run keep it). An unknown name is refused, by `play.sh` and by the game, with
+the list of names. The level is shown small under the section line at the top
+of the screen ("Difficulty: Hard").
+
+Each level is one file in `data/difficulty/` (the numbers in
+`scripts/difficulty_data.gd`, the list of levels in `scripts/difficulties.gd`):
+zombie health and the damage of their blow (scales on the zombie's own
+numbers), the waves (size of the first, growth, extra share per extra player,
+seconds between zombies, seconds of rest), each gun's starting spare rounds (a
+scale on its data file's number, which is never changed), whether the
+pistol's spare rounds are endless (easy, normal and hard only), the safe
+room's restock, and every number of going down. Normal is the game as it was
+before levels existed except for the pistol's endless spare rounds; easy is
+gentler and hard, expert and legendary steeper in every number, a test checks
+the direction of each, and every file must set every number. All of them are
+first guesses, to be settled by playing. Bots' spare rounds never run out on
+any level.
+
+A game started **without** `--difficulty` (a bare `godot` command, every
+network test and the headless suite) plays the **baseline**,
+`data/difficulty/baseline.tres`: the game exactly as it was before levels
+existed, number for number, the pistol's spare rounds counted. It is not a
+level and cannot be chosen by name; a test pins its numbers.
 
 ## Play together
 
@@ -361,6 +400,19 @@ the reload takes:
 
     godot --headless --path . -- --host --port=24741 --driver=res://tests/net/ammo_driver.gd
 
+Another (about 45 s) is about the difficulty level. The host plays three
+games one after another (normal, hard, expert), each joined by clients
+started with a different `--difficulty`, which must play the host's level,
+a late joiner and a restarted round included. On normal a client's pistol
+spare rounds must stay endless through its reloads and its rifle's be counted,
+on its machine and on the host's count; on hard every zombie must have the
+hard health on the host and on both clients, the late joiner's too; on
+expert the pistol's spare rounds must be counted, a reload past them must not
+start, and a client pretending its pistol is endless must gain nothing on
+the host:
+
+    godot --headless --path . -- --host --port=24761 --driver=res://tests/net/difficulty_driver.gd
+
 A picture of the running game, for checking layout without playing. Leave out
 `--solo` for a picture of the menu; add `--screenshot-overview` to look
 straight down on the whole map, north at the top:
@@ -376,7 +428,8 @@ take it off-screen instead, with nothing appearing on the desktop:
 ## Layout
 
 - `scripts/` code, `scenes/` the few hand-written `.tscn` files, `data/` item
-  files (a new gun is a new `.tres` in `data/weapons/`), `tests/` headless tests.
+  files (a new gun is a new `.tres` in `data/weapons/`) and the difficulty
+  levels (`data/difficulty/`), `tests/` headless tests.
 - `.godot/` is Godot's cache: ignored, rebuilt by `--import`.
 - `*.gd.uid` files are Godot's and ARE committed.
 
@@ -411,7 +464,9 @@ take it off-screen instead, with nothing appearing on the desktop:
   the host with `rpc_id(1, ...)` on an `any_peer` function that checks who
   sent it. Playing alone runs the same code as hosting.
 - Joining: the host answers a connection with a welcome carrying the run's
-  first seed, the section being played and the section count; the joiner
+  first seed, the section being played, the section count and the difficulty
+  level (`Net.difficulty`, never changed during a game, so it needs no other
+  message); the joiner
   works the map seed (`Net.map_seed`) out of them, and only then loads the
   level, builds it from that seed, and asks for the world (`request_world`,
   the last line of `Main._ready`). The host's answer starts with the section

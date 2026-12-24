@@ -27,6 +27,14 @@ extends Control
 ##                            with a --driver keeps the secondary in hand,
 ##                            which the network tests are written for.
 ##     --level=room           play in the old single room, not a generated city
+##     --difficulty=NAME      the difficulty level for --solo / --host: easy,
+##                            normal, hard, expert or legendary (scripts/difficulties.gd).
+##                            Not given: the baseline, the game exactly as it was
+##                            before levels existed, which every test plays
+##                            (play.sh passes normal instead). A joiner plays the
+##                            host's level whatever it was given. An unknown
+##                            name is refused: the names are printed and the
+##                            game quits with exit status 2. Not on the menu.
 ##     --screenshot-overview  with --screenshot: look straight down on the map
 ##     --driver=res://x.gd    add that script as a node under the scene root;
 ##                            the headless network test uses this to play
@@ -50,6 +58,8 @@ extends Control
 ## Scope: no settings screen; the player count is not remembered.
 
 const LEVEL_SCENE_PATH: String = "res://scenes/main.tscn"
+## The exit status of a game refused for a bad launch argument (--difficulty).
+const EXIT_BAD_ARGUMENT: int = 2
 
 var menu: Menu
 
@@ -174,13 +184,15 @@ func _on_session_ended(reason: String) -> void:
 ## not a whole number, else clamped to 1..9 by Sections.parse_count),
 ## "sections_text" (what followed --sections=, for the warning), "players" (0 =
 ## none given, else clamped to 1..4), "name" (what followed --name=), "weapon"
-## (what followed --weapon=), "level" (-1 =
+## (what followed --weapon=), "difficulty" (what followed --difficulty=, "":
+## none), "level" (-1 =
 ## none given, else a Net.Level), "bench", "rifle", "overview", "drivers"
 ## (paths, in order), "screenshot_path" and "screenshot_seconds". A later
 ## argument wins.
 static func parse_launch_arguments(arguments: PackedStringArray) -> Dictionary:
 	var options: Dictionary = {
 		"action": "", "address": "", "port": Net.DEFAULT_PORT, "seed": 0, "sections": 0, "sections_text": "", "players": 0, "name": "", "weapon": "", "primary": "", "secondary": "", "level": -1,
+		"difficulty": "",
 		"bench": false, "rifle": false, "overview": false, "drivers": [] as Array[String],
 		"screenshot_path": "", "screenshot_seconds": 4.0,
 	}
@@ -210,6 +222,8 @@ static func parse_launch_arguments(arguments: PackedStringArray) -> Dictionary:
 			options["primary"] = argument.trim_prefix("--primary=")
 		elif argument.begins_with("--secondary="):
 			options["secondary"] = argument.trim_prefix("--secondary=")
+		elif argument.begins_with("--difficulty="):
+			options["difficulty"] = argument.trim_prefix("--difficulty=")
 		elif argument == "--level=room":
 			options["level"] = Net.Level.ROOM
 		elif argument == "--level=city":
@@ -237,6 +251,16 @@ static func bench_wanted(options: Dictionary) -> bool:
 
 func _apply_launch_arguments() -> void:
 	var options: Dictionary = parse_launch_arguments(OS.get_cmdline_user_args())
+	# An unknown level is refused before anything starts: the game says which
+	# names there are and quits.
+	var difficulty_text: String = options["difficulty"]
+	if difficulty_text != "":
+		var named: int = Difficulties.named(difficulty_text)
+		if named < 0:
+			printerr("--difficulty=%s is not a difficulty level; choose one of: %s" % [difficulty_text, Difficulties.names_text()])
+			get_tree().quit(EXIT_BAD_ARGUMENT)
+			return
+		Net.next_difficulty = named
 	var action: String = options["action"]
 	var address: String = options["address"]
 	var port: int = options["port"]

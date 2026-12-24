@@ -39,7 +39,8 @@ extends Node3D
 ## while it was loading. The test room has no finish and no sections.
 ## Side effects: adds all of those as child nodes, sends the messages above,
 ## and returns to the menu scene when the session ends. Writes no files.
-## Going down (scripts/health.gd, numbers in scripts/down_rules.gd): a player
+## Going down (scripts/health.gd, numbers in the difficulty level's file, read
+## through scripts/down_rules.gd): a player
 ## at zero health is DOWN, not dead, and a standing teammate can help him up
 ## by holding the use action beside him (the help act: scripts/help_acts.gd,
 ## the HelpActs child). The run FAILS when nobody is standing: the host then
@@ -58,6 +59,13 @@ extends Node3D
 ## Scope: one level scene per session; the city inside it is rebuilt for each
 ## section. The safe room holds nothing yet, and there is no score or loot
 ## between sections (load_section is the place for them).
+## Difficulty (scripts/difficulties.gd; Net.difficulty, the same on every
+## machine for the whole session): the waves take the level's zombie numbers
+## here, the spawner scales each zombie it makes, the guns start with the
+## level's rounds, and the HUD names the level. A section reached through the
+## safe room gives the level's restock (DifficultyData.restock_fraction of
+## what each gun is missing); a restart after everyone died, a beaten wave's
+## return of the dead and a new run give everything, as before.
 ## Places and bots (Net has the places): on the host, every place of the
 ## game that no machine plays holds a bot when Net.bots is on: a Player with
 ## the id Net.bot_id(slot) and a BotBrain child, created on every machine
@@ -222,11 +230,14 @@ func _ready() -> void:
 	waves = Waves.new()
 	waves.name = "Waves"
 	waves.spawner = spawner
+	# The difficulty level's zombie numbers (the baseline's are Waves' own).
+	Difficulties.current().apply_to_waves(waves)
 	add_child(waves)
 
 	hud = Hud.new()
 	hud.name = "Hud"
 	add_child(hud)
+	hud.set_difficulty(Difficulties.display_name(Net.difficulty))
 	help = HelpActs.new()
 	help.name = "HelpActs"
 	add_child(help)
@@ -484,7 +495,8 @@ func load_section(section_number: int) -> void:
 	if not multiplayer.is_server() or Net.level != Net.Level.CITY:
 		return
 	Net.begin_section(Net.run_seed, section_number, Net.section_count)
-	_start_section_everywhere()
+	# The players arrive from the safe room: the level's restock.
+	_start_section_everywhere(true)
 
 
 ## Host only: a new run from its first section, on a new seed (the same one
@@ -498,9 +510,11 @@ func start_new_run() -> void:
 
 ## Host: the section in Net is the one to play. Clears the zombies and the
 ## waves everywhere, rebuilds the map here and on every ready machine, then
-## brings every player back alive at the new start. The messages share one
+## brings every player back alive at the new start, with every gun full, or
+## with the level's restock when `restock` (a section reached through the
+## safe room). The messages share one
 ## ordered channel, so a client has the new map before its player is moved.
-func _start_section_everywhere() -> void:
+func _start_section_everywhere(restock: bool = false) -> void:
 	spawner.reset()
 	waves.reset()
 	help.reset()
@@ -509,7 +523,7 @@ func _start_section_everywhere() -> void:
 	var slot: int = 0
 	for one: Player in all_players():
 		one.health.reset()
-		one.respawn(player_spawns[slot % player_spawns.size()])
+		one.respawn(player_spawns[slot % player_spawns.size()], restock)
 		slot += 1
 	_section_timer = SECTION_SETTLE
 	_refresh_round()

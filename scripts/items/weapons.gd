@@ -71,3 +71,14 @@ static func named(name: String) -> int:
 ## The numbers of gun `kind` (the pistol's for a kind that does not exist).
 static func data(kind: int) -> WeaponData:
 	return load(DATA_PATHS[valid(kind)]) as WeaponData
+
+
+## The kind whose data file `weapon_data` is (the same loaded resource), or
+## -1 for any other WeaponData (a test's copy).
+static func kind_of(weapon_data: WeaponData) -> int:
+	if weapon_data == null:
+		return -1
+	for kind: int in DATA_PATHS.size():
+		if data(kind) == weapon_data:
+			return kind
+	return -1

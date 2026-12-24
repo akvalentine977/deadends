@@ -15,7 +15,9 @@ extends Node3D
 ## ... so every machine uses the same names), counts kills, and sends those
 ## network messages. Spawn points are treated as world positions.
 ## Scope: fixed points only. When and how many is decided by whoever sets
-## `budget` (scripts/waves.gd in the game).
+## `budget` (scripts/waves.gd in the game). A zombie's hit points and blow are
+## its scene's as the difficulty level in play scales them
+## (DifficultyData.apply_to_zombie, in _create on every machine).
 
 ## Physics steps between position messages: 3 is 20 a second.
 const SEND_EVERY: int = 3
@@ -146,6 +148,10 @@ func _create(number: int, at: Vector3, puppet: bool) -> Zombie:
 	zombie.name = "Z%d" % number
 	zombie.is_puppet = puppet
 	zombie.position = at
+	# The difficulty level's health and blow, on every machine alike, so a
+	# copy matches the host's zombie from the start (a late joiner's copy then
+	# takes the host's current health: send_world_to).
+	Difficulties.current().apply_to_zombie(zombie)
 	add_child(zombie)
 	if puppet:
 		# A hit made on this machine is reported to the host through the

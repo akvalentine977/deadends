@@ -30,6 +30,14 @@
 #   4. Start: `godot --path REPO -- GAME-ARGS` (opens a window). -c stops
 #      before this step; -N prints the command instead of running it.
 #
+# DIFFICULTY
+#   The game always gets a --difficulty: the level named with -d, else
+#   --difficulty=normal, so a person always plays a named level. (The game
+#   itself, started WITHOUT --difficulty, plays the baseline: the numbers it
+#   had before levels existed, which the tests rely on. Only a bare godot
+#   command gives that.) An unknown name is refused here with the list of
+#   names (exit 2), before anything is updated or started.
+#
 # SIDE EFFECTS (the script is NOT read-only)
 #   - May fast-forward the checked-out branch and its files (step 2).
 #   - Rewrites REPO/.godot/ (Godot's import cache, git-ignored) (step 3).
@@ -98,6 +106,10 @@ Starting the game (each becomes a game argument):
                     or machete
       --primary NAME    Primary carried: rifle (default), shotgun or sniper
       --secondary NAME  Secondary carried: pistol (default) or machete
+  -d, --difficulty NAME
+                    Difficulty level: easy, normal (the default here), hard,
+                    expert or legendary, for -s or -H (a joiner plays the
+                    host's)                         (--difficulty=NAME)
   -b, --bot         Let a test bot play this copy    (--driver=res://tests/dev/wander_driver.gd)
   -f, --follow      Bot that follows the other player (the bot, plus --follow)
 
@@ -123,6 +135,7 @@ Examples:
   ./play.sh -s -S 424242                     solo game on map seed 424242
   ./play.sh -H                               two-PC test, PC one: host
   ./play.sh -H -P 4 -a Jeff                  host a game of four as Jeff; bots play the rest
+  ./play.sh -s -d legendary                  solo game on the hardest level
   ./play.sh -j ADDRESS -a Lynette            join and take Lynette over from her bot
   ./play.sh -j ADDRESS -f                    two-PC test, PC two: join and follow
   ./play.sh -c                               only update and check, no game
@@ -140,6 +153,8 @@ EOF
 
 # ---- arguments --------------------------------------------------------------
 NO_PULL=0 FORCE_IMPORT=0 CHECK_ONLY=0 DRY_RUN=0 BOT=0 FOLLOW=0
+# A person always plays a named level: normal unless -d names another.
+DIFFICULTY_DEFAULT=normal DIFFICULTY=""
 GAME_ARGS=() PASSTHRU=()
 need_value() { [[ $# -ge 2 && -n "$2" ]] || { warn "$1 needs a value. Try: play.sh --help"; exit 2; }; }
 while (( $# )); do
@@ -177,6 +192,11 @@ while (( $# )); do
                       [[ "$2" =~ ^(pistol|machete)$ ]] \
                           || { warn "--secondary needs pistol or machete, not '$2'."; exit 2; }
                       GAME_ARGS+=("--secondary=$2"); shift ;;
+        -d|--difficulty) need_value "$@"
+                      # The same list as scripts/difficulties.gd (a test checks it).
+                      [[ "${2,,}" =~ ^(easy|normal|hard|expert|legendary)$ ]] \
+                          || { warn "--difficulty needs one of: easy, normal, hard, expert, legendary; not '$2'."; exit 2; }
+                      DIFFICULTY="${2,,}"; shift ;;
         -b|--bot)     BOT=1 ;;
         -f|--follow)  BOT=1; FOLLOW=1 ;;
         -h|--help)    usage; exit 0 ;;
@@ -187,6 +207,7 @@ while (( $# )); do
 done
 (( BOT ))    && GAME_ARGS+=(--driver=res://tests/dev/wander_driver.gd)
 (( FOLLOW )) && GAME_ARGS+=(--follow)
+GAME_ARGS+=("--difficulty=${DIFFICULTY:-$DIFFICULTY_DEFAULT}")
 GAME_ARGS+=("${PASSTHRU[@]}")
 
 # ---- 1. repository and godot ------------------------------------------------

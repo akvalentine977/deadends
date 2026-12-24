@@ -1,7 +1,7 @@
 class_name Hud
 extends CanvasLayer
 ## Hud -- the in-game overlay: crosshair, health, ammo, kills, wave, section,
-## messages, the DOWN state and a help act's progress.
+## the difficulty level, messages, the DOWN state and a help act's progress.
 ##
 ## Purpose: shows the player's state. Everything is built in code inside
 ## _ready(); there is no scene file for it. Game code calls the set_* and
@@ -40,10 +40,21 @@ var help_bar: ProgressBar
 ## The scope picture (drawn in code): black all round a clear lens circle with a
 ## soft dark edge and a duplex reticle. Hidden unless set_scope(true).
 var scope_overlay: Control
+## Top-middle, under the section line, small: the difficulty level in play
+## ("Difficulty: Hard"), from the start of the run; hidden with no level named
+## (set_difficulty). The flat-screen display of it: in a headset it would be a
+## line on the wrist panel or a sign on the safe room's wall.
+var difficulty_label: Label
 
 ## Font size of every line on the HUD, and of the large centred message.
 const FONT_SIZE: int = 28
 const MESSAGE_FONT_SIZE: int = 48
+## The difficulty line: its font size, its colour, how far below the top
+## edge (under the section line), and its words.
+const DIFFICULTY_FONT_SIZE: int = 18
+const DIFFICULTY_COLOR: Color = Color(0.8, 0.8, 0.8, 0.75)
+const DIFFICULTY_DROP: float = 40.0
+const DIFFICULTY_TEXT: String = "Difficulty: %s"
 ## The DOWN state: pixels below the screen's middle, and its colour.
 const DOWN_OFFSET: float = 120.0
 const DOWN_COLOR: Color = Color(1.0, 0.45, 0.35)
@@ -116,6 +127,11 @@ func _ready() -> void:
 	wave_label = _make_label("", Control.PRESET_TOP_LEFT, FONT_SIZE)
 	section_label = _make_label("", Control.PRESET_CENTER_TOP, FONT_SIZE)
 	section_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	difficulty_label = _make_label("", Control.PRESET_CENTER_TOP, DIFFICULTY_FONT_SIZE)
+	difficulty_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	difficulty_label.position.y += DIFFICULTY_DROP
+	difficulty_label.add_theme_color_override("font_color", DIFFICULTY_COLOR)
+	difficulty_label.visible = false
 	message_label = _make_label("", Control.PRESET_CENTER, MESSAGE_FONT_SIZE)
 	message_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	message_label.visible = false
@@ -212,6 +228,13 @@ func set_wave(text: String) -> void:
 ## Shows the section line as given, for example "Section 2 of 5".
 func set_section(text: String) -> void:
 	section_label.text = text
+
+
+## Shows the difficulty level's display name ("Difficulty: Hard"), or hides
+## the line for "" (no level named).
+func set_difficulty(display_name: String) -> void:
+	difficulty_label.text = DIFFICULTY_TEXT % display_name if display_name != "" else ""
+	difficulty_label.visible = display_name != ""
 
 
 ## Shows `text` in the large centred label.

@@ -13,6 +13,10 @@ extends Node3D
 ## count (scripts/player.gd, "the host's count"): the host spends a round
 ## there with host_spend_round() and reloads it with start_reload(true), and
 ## the owner's machine is corrected with set_rounds().
+## Starting rounds: a full magazine and starting_spare(), which is the data
+## file's starting_reserve as the difficulty level in play scales it (the
+## pistol's endless on hard and below); with no level named, the file's own.
+## The data file is never changed. restock() is a safe room's partial refill.
 ## Reloading: a whole-magazine reload (the pistol) takes WeaponData.reload_time
 ## and fills the magazine at its end. With WeaponData.reload_one_at_a_time (a
 ## shotgun's tube) it loads ONE round every reload_time until the magazine is
@@ -113,8 +117,16 @@ func _ready() -> void:
 		push_error("Weapon has no WeaponData assigned")
 		return
 	in_magazine = data.magazine_size
-	in_reserve = data.starting_reserve
+	in_reserve = starting_spare()
 	ammo_changed.emit(in_magazine, in_reserve)
+
+
+## The spare rounds this weapon starts with on the difficulty level in play:
+## the data file's starting_reserve scaled by the level, or -1 (endless) for
+## the pistol on a level whose pistol never runs out (DifficultyData.starting_spare).
+## With no level named, the data file's own number.
+func starting_spare() -> int:
+	return Difficulties.current().starting_spare(data)
 
 
 ## Stops shots from hitting `body` (the shooter's own collision body).
@@ -348,8 +360,17 @@ func host_spend_round(slack: float) -> bool:
 	return true
 
 
-## Back to a full magazine and the starting reserve, for a new round.
+## Back to a full magazine and the starting spare rounds (starting_spare(): the
+## level's), for a new round.
 func refill() -> void:
+	restock(1.0)
+
+
+## A safe room's restock (and, with `fraction` 1.0, the full refill of a new
+## round): `fraction` of the rounds missing from a full magazine and the
+## level's starting spare is given back, the magazine first
+## (DifficultyData.restocked). A reload under way ends either way.
+func restock(fraction: float) -> void:
 	if data == null:
 		return
 	var was_reloading: bool = is_reloading
@@ -358,8 +379,13 @@ func refill() -> void:
 	_chamber_pending = false
 	_cooldown = 0.0
 	_hit_steps_left = 0
-	in_magazine = data.magazine_size
-	in_reserve = data.starting_reserve
+	if fraction >= 1.0:
+		in_magazine = data.magazine_size
+		in_reserve = starting_spare()
+	else:
+		var counts: Vector2i = Difficulties.current().restocked(data, in_magazine, in_reserve, fraction)
+		in_magazine = counts.x
+		in_reserve = counts.y
 	ammo_changed.emit(in_magazine, in_reserve)
 	if was_reloading:
 		reload_finished.emit()

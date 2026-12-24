@@ -22,7 +22,7 @@ extends CharacterBody3D
 ## Bots: a player no person owns has an id below zero (Net.bot_id). The host
 ## moves it, through the same intent variables, from a BotBrain child node
 ## (scripts/bot_brain.gd); every other machine has a remote copy of it. A bot's
-## spare rounds never run out.
+## spare rounds never run out, on every difficulty level.
 ## Names: `slot` is the place in the game this player holds (Net.SLOT_NAMES);
 ## the other machines show the name over its head.
 ## Weapons: a player carries two, one per Weapons.Carry place (a secondary
@@ -57,7 +57,9 @@ extends CharacterBody3D
 ## Ammunition, the host's count: each machine counts the rounds of the
 ## players it moves (its own; the host also the bots), so a shot shows at
 ## once. For a client's player the HOST's copy of its two Weapon nodes holds
-## the true count, learnt from the data files when the player is made and
+## the true count, learnt from the data files when the player is made (as the
+## difficulty level in play scales them: Weapon.starting_spare, the pistol's
+## endless on hard and below) and
 ## changed only by the host's rules: the owner's machine sends, carrying
 ## nothing, `_submit_fired` once per gun shot (hit or miss, before the shot's
 ## hit requests), `_submit_reload` when a reload begins, and `_submit_held`
@@ -70,12 +72,14 @@ extends CharacterBody3D
 ## refuses a shot or hit with nothing in the host's magazine. It sends the
 ## owner its count (`_receive_ammo`, with how many requests it had seen) after
 ## a refusal, at a reload's end, after a change of weapon, after a restock
-## (respawn: a new round or section) and when a late joiner takes a place;
+## (respawn: a new round, full; or a section's start, the level's restock
+## fraction, the same rule on the owner's machine and the host's) and when a late joiner takes a place;
 ## never once per shot. The owner takes it, less any shots still on their
 ## way (apply_host_ammo); what it shows then is the host's count, and the
 ## HUD follows. Nobody else is ever sent a player's count. Bots and the
 ## host's own player never send these: their counts are already the host's.
-## Going down (scripts/health.gd; numbers in scripts/down_rules.gd): at zero
+## Going down (scripts/health.gd; numbers in the difficulty level's file, read
+## through scripts/down_rules.gd): at zero
 ## health the player is down (is_down; still is_alive, not is_standing). Every
 ## machine then does the same on Health's went_down (_on_health_went_down):
 ## no walking or jumping, no shove, no change of weapon (only looking), the
@@ -562,10 +566,12 @@ func aim_at(target: Vector3) -> void:
 
 ## Puts the player at `at` for a new round. The host calls this for every
 ## player; each machine then moves its own copy, and the owner's machine also
-## refills the weapon and takes the mouse pointer back.
-func respawn(at: Vector3) -> void:
-	_respawn_here(at)
-	Net.send_ready(self, &"_receive_respawn", [at])
+## refills the weapon and takes the mouse pointer back. `restock` true (a
+## section's start in a safe room): the guns get the level's restock
+## (DifficultyData.restock_fraction of what they miss) instead of a full refill.
+func respawn(at: Vector3, restock: bool = false) -> void:
+	_respawn_here(at, restock)
+	Net.send_ready(self, &"_receive_respawn", [at, restock])
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -809,17 +815,23 @@ func _receive_held(carry: int) -> void:
 
 
 @rpc("authority", "call_remote", "reliable")
-func _receive_respawn(at: Vector3) -> void:
-	_respawn_here(at)
+func _receive_respawn(at: Vector3, restock: bool = false) -> void:
+	_respawn_here(at, restock)
 
 
-func _respawn_here(at: Vector3) -> void:
+## What the guns get back on a respawn: everything, or the level's restock.
+func _restock_fraction(restock: bool) -> float:
+	return Difficulties.current().restock_fraction if restock else 1.0
+
+
+func _respawn_here(at: Vector3, restock: bool = false) -> void:
 	position = at
 	velocity = Vector3.ZERO
 	_net_position = at
+	var fraction: float = _restock_fraction(restock)
 	if is_local():
 		for gun: Weapon in guns:
-			gun.refill()
+			gun.restock(fraction)
 			if is_bot():
 				gun.in_reserve = ENDLESS
 		_trigger_was_down = false
@@ -828,10 +840,10 @@ func _respawn_here(at: Vector3) -> void:
 		if reads_input and not _is_headless():
 			Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 	elif _keeps_count_for_client():
-		# The restock, on the host's count: both full, and the owner is sent
-		# the host's numbers after its own refill (see _send_ammo_corrections).
+		# The restock, on the host's count, by the same rule: and the owner is
+		# sent the host's numbers after its own (see _send_ammo_corrections).
 		for carry: int in guns.size():
-			guns[carry].refill()
+			guns[carry].restock(fraction)
 			_ammo_dirty[carry] = true
 		_shot_hits_left = 0
 

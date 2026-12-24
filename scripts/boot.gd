@@ -27,6 +27,18 @@ extends Control
 ##                            with a --driver keeps the secondary in hand,
 ##                            which the network tests are written for.
 ##     --level=room           play in the old single room, not a generated city
+##     --room-pickups         with --level=room on the host or solo: a med kit and
+##                            an ammunition box lie in front of the start (the
+##                            room has none otherwise); for tests and for looking
+##     --difficulty=NAME      the difficulty level for --solo / --host: easy,
+##                            normal, hard, expert or legendary (scripts/difficulties.gd).
+##                            Not given: the baseline, the game exactly as it was
+##                            before levels existed, which every test plays
+##                            (play.sh passes normal instead). A joiner plays the
+##                            host's level whatever it was given. An unknown
+##                            name, or none after the = sign, is refused: the
+##                            names are printed and the game quits with exit
+##                            status 2. Not on the menu.
 ##     --screenshot-overview  with --screenshot: look straight down on the map
 ##     --driver=res://x.gd    add that script as a node under the scene root;
 ##                            the headless network test uses this to play
@@ -50,6 +62,8 @@ extends Control
 ## Scope: no settings screen; the player count is not remembered.
 
 const LEVEL_SCENE_PATH: String = "res://scenes/main.tscn"
+## The exit status of a game refused for a bad launch argument (--difficulty).
+const EXIT_BAD_ARGUMENT: int = 2
 
 var menu: Menu
 
@@ -174,13 +188,16 @@ func _on_session_ended(reason: String) -> void:
 ## not a whole number, else clamped to 1..9 by Sections.parse_count),
 ## "sections_text" (what followed --sections=, for the warning), "players" (0 =
 ## none given, else clamped to 1..4), "name" (what followed --name=), "weapon"
-## (what followed --weapon=), "level" (-1 =
-## none given, else a Net.Level), "bench", "rifle", "overview", "drivers"
+## (what followed --weapon=), "difficulty" (what followed --difficulty=, "":
+## none or empty), "difficulty_given" (true when --difficulty= was given at
+## all, even with nothing after it), "level" (-1 =
+## none given, else a Net.Level), "room_pickups", "bench", "rifle", "overview", "drivers"
 ## (paths, in order), "screenshot_path" and "screenshot_seconds". A later
 ## argument wins.
 static func parse_launch_arguments(arguments: PackedStringArray) -> Dictionary:
 	var options: Dictionary = {
 		"action": "", "address": "", "port": Net.DEFAULT_PORT, "seed": 0, "sections": 0, "sections_text": "", "players": 0, "name": "", "weapon": "", "primary": "", "secondary": "", "level": -1,
+		"difficulty": "", "difficulty_given": false, "room_pickups": false,
 		"bench": false, "rifle": false, "overview": false, "drivers": [] as Array[String],
 		"screenshot_path": "", "screenshot_seconds": 4.0,
 	}
@@ -210,10 +227,15 @@ static func parse_launch_arguments(arguments: PackedStringArray) -> Dictionary:
 			options["primary"] = argument.trim_prefix("--primary=")
 		elif argument.begins_with("--secondary="):
 			options["secondary"] = argument.trim_prefix("--secondary=")
+		elif argument.begins_with("--difficulty="):
+			options["difficulty"] = argument.trim_prefix("--difficulty=")
+			options["difficulty_given"] = true
 		elif argument == "--level=room":
 			options["level"] = Net.Level.ROOM
 		elif argument == "--level=city":
 			options["level"] = Net.Level.CITY
+		elif argument == "--room-pickups":
+			options["room_pickups"] = true
 		elif argument == "--bench":
 			options["bench"] = true
 		elif argument == "--gun-model=rifle":
@@ -237,6 +259,17 @@ static func bench_wanted(options: Dictionary) -> bool:
 
 func _apply_launch_arguments() -> void:
 	var options: Dictionary = parse_launch_arguments(OS.get_cmdline_user_args())
+	# An unknown level is refused before anything starts: the game says which
+	# names there are and quits. Given with nothing after it is unknown too:
+	# only no --difficulty at all is the baseline.
+	var difficulty_text: String = options["difficulty"]
+	if options["difficulty_given"]:
+		var named: int = Difficulties.named(difficulty_text)
+		if named < 0:
+			printerr("--difficulty=%s is not a difficulty level; choose one of: %s" % [difficulty_text, Difficulties.names_text()])
+			get_tree().quit(EXIT_BAD_ARGUMENT)
+			return
+		Net.next_difficulty = named
 	var action: String = options["action"]
 	var address: String = options["address"]
 	var port: int = options["port"]
@@ -251,6 +284,8 @@ func _apply_launch_arguments() -> void:
 		push_warning("--sections=%s is not a whole number; using %d" % [sections_text, Sections.DEFAULT_COUNT])
 	if options["level"] != -1:
 		Net.next_level = options["level"]
+	if options["room_pickups"]:
+		Net.room_pickups = true
 	Net.wanted_primary = _carried(options["primary"], Weapons.Carry.PRIMARY, "--primary")
 	Net.wanted_secondary = _carried(options["secondary"], Weapons.Carry.SECONDARY, "--secondary")
 	if options["weapon"] != "":

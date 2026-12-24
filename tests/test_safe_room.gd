@@ -24,6 +24,9 @@ const RAY_HEIGHT: float = 1.0
 const REACH_MARGIN: float = 0.5
 ## Metres from the door's middle a player stands to work it with the key.
 const STAND_OFF: float = 2.0
+## A key no action has by default: the use action is rebound to it while the
+## door's offers are checked, so they must name the binding, not "E".
+const REBOUND_USE_KEY: Key = KEY_G
 ## Metres south of the finish square's middle: out of the door's reach.
 const OUT_OF_REACH: float = 4.0
 ## Metres a path may end from the middle of the room and still count.
@@ -233,9 +236,14 @@ func _check_use_key(main: Node3D, room: SafeRoom, me: Player) -> void:
 	await physics_frames(HOLD_FRAMES)
 	me.wants_use = false
 	check(not room.is_closed(), "and the use key does nothing, closed=%s" % room.is_closed())
+	# The offers name the use action's current binding (GameInput), not a
+	# fixed key: rebound here to one no action has by default.
+	check(GameInput.bind("use", GameInput.make_event(Settings.KIND_KEY, REBOUND_USE_KEY)) == "", "(setup) the use action is rebound to a free key")
+	var close_text: String = "%s  close the door" % GameInput.action_binding_name("use")
+	var open_text: String = "%s  open the door" % GameInput.action_binding_name("use")
 	_stand(me, room.door_position() + Vector3(0.0, 0.0, STAND_OFF))
 	await physics_frames(wait_out)
-	check(main.hud.prompt_label.text == "E  close the door", "in reach of the open door the HUD says 'E  close the door': '%s'" % main.hud.prompt_label.text)
+	check(main.hud.prompt_label.text == close_text, "in reach of the open door the HUD says '%s' (the use action's binding): '%s'" % [close_text, main.hud.prompt_label.text])
 	_stand(me, room.door_position())
 	await physics_frames(SETTLE_FRAMES)
 	check(main.hud.prompt_label.text == "Someone is standing in the doorway", "standing in the doorway the HUD says why the door will not close: '%s'" % main.hud.prompt_label.text)
@@ -250,7 +258,8 @@ func _check_use_key(main: Node3D, room: SafeRoom, me: Player) -> void:
 	me.wants_use = true
 	await physics_frames(wait_out * 2)
 	check(room.is_closed() and changes[0] == 1, "holding the use key closes the door once and no more, changes=%d, closed=%s" % [changes[0], room.is_closed()])
-	check(main.hud.prompt_label.text == "E  open the door", "the HUD now says 'E  open the door': '%s'" % main.hud.prompt_label.text)
+	check(main.hud.prompt_label.text == open_text, "the HUD now says '%s': '%s'" % [open_text, main.hud.prompt_label.text])
+	GameInput.reset_action("use")
 	check(main.section_state == main.SectionState.PLAYING, "a closed door with the living players outside does not end the section, state %d" % main.section_state)
 	me.wants_use = false
 	await physics_frames(TAP_FRAMES)
@@ -348,8 +357,9 @@ func _check_start_room(main: Node3D, end_room: SafeRoom, me: Player) -> void:
 	check(main.hud.prompt_label.text == "", "from its start place the door is out of reach and nothing is offered: '%s'" % main.hud.prompt_label.text)
 	_stand(me, door + Vector3(0.0, 0.0, STAND_OFF))
 	await physics_frames(SETTLE_FRAMES)
-	check(start.contains(me.position) and main.hud.prompt_label.text == "E  open the door",
-		"%.1f m inside the door the HUD says 'E  open the door': '%s'" % [STAND_OFF, main.hud.prompt_label.text])
+	var open_text: String = "%s  open the door" % GameInput.action_binding_name("use")
+	check(start.contains(me.position) and main.hud.prompt_label.text == open_text,
+		"%.1f m inside the door the HUD says '%s': '%s'" % [STAND_OFF, open_text, main.hud.prompt_label.text])
 	me.wants_use = true
 	await physics_frames(HOLD_FRAMES)
 	me.wants_use = false

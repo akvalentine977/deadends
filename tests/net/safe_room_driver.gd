@@ -253,7 +253,7 @@ func _run_host() -> void:
 	seen = await _ask("close")
 	var closed: bool = await wait_until(func() -> bool: return room.is_closed(), STEP_WAIT)
 	check(closed and _changes == 1, "the client's use key, in reach, closes the host's door once, changes=%d" % _changes)
-	check(seen.get("closed", false) and seen.get("layer", 0) == 1 and seen.get("prompt", "") == "E  open the door",
+	check(seen.get("closed", false) and seen.get("layer", 0) == 1 and seen.get("prompt", "") == "%s  open the door" % GameInput.action_binding_name("use"),
 		"the client sees it closed and solid and is offered to open it: %s" % _text(seen))
 	await wait_seconds(QUIET)
 	check(main.section_state == main.SectionState.PLAYING, "with everyone outside a closed door does not end the section, state %d" % main.section_state)
@@ -377,7 +377,7 @@ func _run_client() -> void:
 	await _wait_go("close")
 	_stand(main.player, room.door_position() + Vector3(0.0, 0.0, STAND_OFF))
 	await wait_seconds(MOVE_WAIT)
-	check(main.hud.prompt_label.text == "E  close the door", "in reach, the client is offered to close the door: '%s'" % main.hud.prompt_label.text)
+	check(main.hud.prompt_label.text == "%s  close the door" % GameInput.action_binding_name("use"), "in reach, the client is offered to close the door: '%s'" % main.hud.prompt_label.text)
 	await _press_use(main)
 	var closed: bool = await wait_until(func() -> bool: return room.is_closed(), CHANGE_WAIT)
 	check(closed, "the client's own door closes when the host says so, within %.0f s: %s" % [CHANGE_WAIT, _text(_door(main))])
@@ -427,7 +427,7 @@ func _run_client() -> void:
 		# Inside the room, the door lies along its own -Z.
 		_stand(main.player, start.to_global(Vector3(0.0, 0.0, -(start.front / 2.0 + STAND_OFF))))
 		await wait_seconds(MOVE_WAIT)
-		check(start.contains(main.player.position) and main.hud.prompt_label.text == "E  open the door",
+		check(start.contains(main.player.position) and main.hud.prompt_label.text == "%s  open the door" % GameInput.action_binding_name("use"),
 			"inside the start room, in reach, the client is offered to open the door: '%s'" % main.hud.prompt_label.text)
 		await _press_use(main)
 		var let_out: bool = await wait_until(func() -> bool: return not start.is_closed(), CHANGE_WAIT)

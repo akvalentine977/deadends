@@ -19,9 +19,10 @@ on the other:
     ./play.sh -H                   # PC one
     ./play.sh -j ADDRESS -f        # PC two (the bot follows you)
 
-`./play.sh --help` lists the rest (`-s` solo, `-p` port, `-S` seed, `-c` check
-only, `--` passes arguments straight to the game). Its log is in
-`~/.local/state/dead-ends/play.log`.
+`./play.sh --help` lists the rest (`-s` solo, `-p` port, `-S` seed, `-d`
+difficulty, `-c` check only, `--` passes arguments straight to the game). Its
+log is in `~/.local/state/dead-ends/play.log`. `play.sh` always names a
+difficulty level: `normal` unless `-d` gives another (see *Difficulty*).
 
 ### Running godot directly
 
@@ -35,14 +36,62 @@ Controls: W A S D move, mouse looks, left button fires (or swings the
 machete), right button aims (a gun with a scope), R reloads, 1 takes the
 secondary weapon in hand and 2 the primary, the mouse wheel changes between
 them, F shoves with a gun in hand, Space jumps,
-Shift sprints, E opens and closes a safe room's door, Esc frees the mouse
-pointer (click to take it back). When everyone is dead, Enter on the host's
-machine starts a new round. The pistol carries 12 rounds and 96 spare; both
-are full again at the start of every section and every restarted round, and
-nothing else gives ammunition yet. The start menu's Options page remaps every
+Shift sprints, E (the use action) opens and closes a safe room's door (held
+beside a downed teammate, it helps him up instead: see *Going down* below;
+held with a med kit, it heals: see *Med kits and ammunition boxes*), Esc frees
+the mouse pointer (click to take it back). When nobody is left standing (everyone dead
+or down), Enter on the host's machine starts a new round. The pistol carries
+12 rounds; its spare rounds never run out on easy, normal and hard, and on
+expert and legendary they are counted like every other gun's (the numbers are
+the level's: see *Difficulty*). Every gun is full again at every restarted
+round; a new section gives back what the level's restock says (all of it up
+to hard), and an ammunition box lying in the street tops the spare rounds up
+(see *Med kits and ammunition boxes*). The host keeps the true count of every
+player's rounds: a client's own screen counts at once, and if the host's
+count ever differs (a shot it refused, a reload cut short) the number shown
+changes to the host's; a shot the host counts as having no round does no
+damage. The start menu's Options page remaps every
 key and mouse button above (the wheel too); it is reachable only from the start
 menu, covers keyboard and mouse only (there is no gamepad support), and saves
 each change at once in the per-user settings file, not in the project folder.
+
+### Going down
+
+A player whose health reaches zero goes **down** instead of dying. Down, he
+cannot move, jump, shove, change weapon or open a door, but can look around,
+and the view drops to the ground. If he carries the pistol it comes out (a
+reload or a scope on the gun in hand is dropped) and fires half as often as
+standing, with its normal reload; a player who carries the machete instead
+cannot attack while down. He **bleeds out** in 45 s, and every zombie hit
+takes 5 s off that; when it runs out he is dead, as before. Zombies still go
+for a downed player, but count him 3 m further away than he is, so a standing
+player about as near is chased first. A standing teammate within 2 m who
+**holds the use action** (E) for 4 s without a break helps him up: he stands
+where he lay with 30 health and the weapon he had in hand before. Letting go,
+moving out of reach, going down or dying (either of them) stops it, and the
+next hold starts from zero; being hit does not. One helper per downed player,
+one downed player per helper; with two downed in reach, the use action means
+the nearest that nobody else is helping. While helping, a player can look, walk, reload
+and change weapon, but not fire or shove (a machete swing already under way
+when he goes down or starts helping lands nothing). Beside both a downed teammate and a
+safe room's door, the use action helps the teammate. The screen of a downed
+player says DOWN with the seconds left; everyone else sees him lying on the
+ground under a "DOWN 32 s" label that turns red under 10 s, and is offered
+"Hold E  help NAME up" in reach, with a bar while helping. A player can go down
+any number of times. A med kit does not help a downed player up: the revive
+does, and costs nothing. When nobody is left standing the run has failed: every
+downed player dies at once and the screen is the usual everyone-dead one, so
+alone with no bots going down ends the run. A restarted round, a new section
+and a beaten wave stand the downed up at full health, as they bring back the
+dead. A downed player counts as living for the safe room: one lying outside
+holds the section's end back, since he can still be saved. Bots go down too,
+fire their pistol from the ground at the nearest zombie they can see, go to a
+downed teammate within 60 m that nobody else is helping and help him up
+(opening a safe room's shut door that stands between them), and
+never make for the safe room while a teammate is down. The host decides all of
+it. The numbers above are normal's; every one of them is the difficulty
+level's (bleed-out 60 s on easy, 20 s on legendary, and so on), kept in its
+file under `data/difficulty/` and read through `scripts/down_rules.gd`.
 
 ### A run and its sections
 
@@ -50,8 +99,8 @@ A game is a **run** of **sections**, 5 by default. Each section is one city
 map: get from the start square to the **safe room**, a room behind a red door
 in the north edge wall at the finish square (the green pillar of light stands
 over it). A section is complete when every LIVING player is inside the room
-and its door is closed (at least one must be alive; the dead are not waited
-for, and a player who has left is not counted). The door starts closed. Any living player within 3 m
+and its door is closed (at least one must be alive; a downed player counts as
+living, the dead are not waited for, and a player who has left is not counted). The door starts closed. Any standing player within 3 m
 of it opens or closes it with E, from either side and facing any way;
 an open door lets zombies in, a closed one stops players and zombies, and it
 will not close while someone stands in the doorway itself (the screen says
@@ -60,14 +109,18 @@ and cannot hit anyone through it, and players can shoot them through the
 bars. When the section is complete the zombies are cleared and the next
 section loads everywhere at once, with no message and no wait but the
 loading: a new city, and every player, the dead included, back alive with
-full health and a full gun in its **start room**. Every section after the first begins in one: the same
+full health in its **start room**, each gun given back the level's restock
+(full on easy, normal and hard; three quarters of what it is missing on
+expert, half on legendary, the magazine first). Every section after the first begins in one: the same
 room turned round, beyond the south edge wall at the start square, with its
 door closed, so to the players it is the room they just shut themselves
 into. They open that door with E and walk out into the new map. Each room
 also shows a second, darker door on its back wall that never opens: in the
 room that ends a section it stands for the way on, in the room that begins
 one for the way they came in. Barricades, zombies, kills and waves start afresh in each section.
-The rooms hold nothing yet (no supplies, health packs or guns). Everyone
+The rooms hold nothing to pick up, but on the levels that say so (all
+five, as a first guess) entering the next section gives every player and
+bot who carries no med kit one. Everyone
 dying in a section restarts that same section on the host's Enter, as
 before: same map, everyone back at its start, every door closed. Completing the last section ends the run: everyone
 sees "Run complete", and Enter on the host's machine starts a new run.
@@ -78,6 +131,113 @@ worked out from the run's first seed and the section number
 same run, section after section, on every machine. The old test room
 (`--level=room`) has no finish and no sections.
 
+### Med kits and ammunition boxes
+
+Two things lie in the street, each a stand-in box with a label over it
+(MED KIT: white with a red cross; AMMO: olive), and are taken by **walking
+over them**, with no key: within 1.2 m of one, standing. The host decides
+it, from its own copy of where each player is; when two players reach one
+in the same moment exactly one gets it, and it is gone on every machine.
+
+- A **med kit**: a player carries at most one, and walks past a kit while he
+  has one. Bots take kits too.
+- An **ammunition box** (one kind for every gun): it gives each gun the
+  player carries half of that gun's starting spare rounds on the level,
+  never more than the starting number, and is gone. Spare rounds that never
+  run out (the pistol up to hard) are left alone, and a player with nothing
+  to gain (every counted gun full, or only an endless one) walks past it.
+  Bots never take one: their spare rounds never run out. A downed player
+  takes nothing.
+
+The host lays them when a section starts, from the section's seed (the same
+seed lays the same ones), on the route's streets after the start square,
+spread along it: the route is cut into as many equal stretches as there are
+pickups and one lies on each stretch, never nearer than 4 m to the side of
+its street square (clear of buildings, rubble, barricades and the safe
+room's door). How many comes from the level: kits 3 / 2 / 2 / 1 / 1 and
+boxes 4 / 3 / 3 / 3 / 2 from easy to legendary. A restarted round puts them
+all back, a new section lays new ones, and a player who joins late finds
+the ones still lying. The old test room has none unless the host is started
+with `--room-pickups` (a kit and a box in front of the start, for tests and
+for looking).
+
+Each player and bot starts a run (and a restarted round) with one med kit on
+easy, normal and hard and none on expert and legendary; a player who takes a
+bot's place carries the bot's kit, and a bot taking a leaver's place the
+leaver's. The HUD shows "Med kit" above the health line while one is carried.
+
+**Using a kit**: hold the use action (E) for 3 s. What a hold of the use
+action does, highest first:
+
+1. a downed teammate within reach: help him up (the revive, free);
+2. a safe room's door within reach: a press opens or closes it;
+3. a med kit, on the nearest standing teammate within 2 m who is hurt and
+   whom you face (within 45 degrees of where you look, judged by the host);
+4. a med kit on yourself, when you are hurt.
+
+The screen offers "Hold E to heal Jeff" or "Hold E to heal yourself" only
+when the hold would do that; while held it says "Healing Jeff" or "Healing
+yourself" with the revive's bar from the first moment, and the healed
+teammate sees "Anthony is healing you". At the end the healed one gets 60
+health (never above full) and the kit is spent. Nothing is spent before
+that: letting go, moving out of reach, turning away from the teammate,
+going down or dying (either of you), the teammate getting up to full health
+some other way, or a downed teammate or a door coming into reach (the use
+action then means that) stops it, spends nothing and heals nothing, and the
+next hold starts from zero; so does the section completing or the run
+ending, and no hold starts after that. While healing you can look and walk (keep in
+reach), not fire or shove. The host times every hold and decides who is
+healed and when a kit is spent; a modified client asking it to heal without
+a kit the host knows of, from across the map, or many times at once gets
+nothing. Bots carrying a kit heal a standing teammate below 40 health within
+20 m, and heal themselves below half health with no zombie within 8 m; a bot
+carrying none walks to a kit within 10 m of it when no teammate who has none
+is nearer to it. A bot holds the use action for a kit only while it means
+the heal the bot wants (it follows the same order as everyone): to heal
+itself it first turns away from a hurt teammate in front of it, and going to
+heal a teammate it walks on up to him while another hurt one is nearer in
+front of it.
+
+Signals for the art side: `Pickups.picked_up` (what, by whom, where),
+`HelpActs.heal_completed`, and the help act's `help_progress` for the hold.
+
+### Difficulty
+
+Five levels: **easy**, **normal**, **hard**, **expert** and **legendary**,
+chosen by the host when the game starts, with `-d NAME` in `play.sh`
+(`./play.sh -s -d hard`) or `--difficulty=NAME` on the game's command line;
+not on the menu. `play.sh` plays `normal` when none is named. Every joiner,
+a late one too, plays the host's level whatever it was started with, and the
+level stays the same for the whole game (a restart, a new section and a new
+run keep it). An unknown name is refused, by `play.sh` and by the game, with
+the list of names; so is `--difficulty=` with no name after it (only no
+`--difficulty` at all plays the baseline). The level is shown small under the section line at the top
+of the screen ("Difficulty: Hard").
+
+Each level is one file in `data/difficulty/` (the numbers in
+`scripts/difficulty_data.gd`, the list of levels in `scripts/difficulties.gd`):
+zombie health and the damage of their blow (scales on the zombie's own
+numbers), the waves (size of the first, growth, extra share per extra player,
+seconds between zombies, seconds of rest), each gun's starting spare rounds (a
+scale on its data file's number, which is never changed), whether the
+pistol's spare rounds are endless (easy, normal and hard only), the safe
+room's restock, every number of going down, and the med kits and
+ammunition boxes (kits carried at the start, the safe room's kit, how many
+of each lie in a section, a kit's heal and its hold, a box's share). Normal is the game as it was
+before levels existed except for the pistol's endless spare rounds; easy is
+gentler and hard, expert and legendary steeper in every number, a test checks
+the direction of each, and every file must set every number. All of them are
+first guesses, to be settled by playing. Bots' spare rounds never run out on
+any level.
+
+A game started **without** `--difficulty` (a bare `godot` command, every
+network test and the headless suite) plays the **baseline**,
+`data/difficulty/baseline.tres`: the game exactly as it was before levels
+existed, number for number, the pistol's spare rounds counted. It is not a
+level and cannot be chosen by name; a test pins its numbers. On the baseline
+nobody carries a med kit, no pickup is laid and the safe room gives none, so
+the use action is the door and the revive, exactly as before.
+
 ## Play together
 
 The menu's first two boxes say how many **survivors** the game has (1 to 4)
@@ -85,7 +245,9 @@ and who you are: Anthony, Jeff, Lynette or Jessica (placeholder names). Both
 apply to **Play alone** and **Host a game**. Every place no person plays is
 played by a **bot**, which follows the nearest person, shoots zombies and
 barricades, goes into the safe room and closes its door once everyone is
-in; a bot's spare rounds never run out. The names are shown over the other
+in; a bot's spare rounds never run out. A person who takes a bot's place
+keeps the bot's magazines for each weapon of the same kind, with the data
+file's spare rounds. The names are shown over the other
 players' heads. The menu remembers the name you last played and offers it
 first next time, in its own list and among the names a host offers.
 
@@ -93,7 +255,8 @@ One player presses **Host a game**. The others type that machine's address
 into the address box and press **Join a game**, and are then asked who to
 play, from the names no person is playing. A joiner **takes that bot over**:
 it appears where the bot stood, facing the same way, with the bot's health
-(dead, if the bot was dead). When a player leaves, a bot takes the place
+(dead, if the bot was dead; down, with the bot's bleed-out left, if it was
+down). When a player leaves, a bot takes the place
 back the same way. With every place played by a person, a further joiner is
 told the game is full; so a game of 1 survivor cannot be joined. The host's
 machine must accept UDP on port 24565 (the port box) from the others.
@@ -164,7 +327,8 @@ same run of cities comes back; `--sections=N` sets how many sections the run
 has, 1 to 9 (default 5; a number outside is held to the nearest limit, and
 anything else is ignored with a warning) on the host or a solo game, and
 joining players are told it by the host; `--level=room` plays in the old
-single room instead of a generated city.
+single room instead of a generated city, and `--room-pickups` lays a med kit
+and an ammunition box in that room (host or solo).
 
 `--bench` (with `--solo`) is the asset bench, for judging a model at real size:
 the old room with every wrapper scene in `scenes/models/` standing in a row
@@ -307,6 +471,71 @@ frame may move the zombie only once:
 
     godot --headless --path . -- --host --port=24731 --driver=res://tests/net/loadout_driver.gd
 
+A twelfth (about 75 s) is about the host's count of a client's rounds. Three
+clients in turn take a bot's place (the first must get the bot's
+part-empty magazines) and fire a magazine, reload and fire another with the
+pistol, the rifle, the shotgun (its reload cut short by a shot once) and the
+sniper: the client's counts and the host's must be equal and nothing
+refused. A reload dropped by a change of weapon must leave them equal, a
+magazine at the sky must cost the host every round, and two cheats must gain
+nothing: 30 hits sent with the host's magazine empty must not hurt the zombie,
+and 10 reload requests in one frame must load one magazine, no sooner than
+the reload takes:
+
+    godot --headless --path . -- --host --port=24741 --driver=res://tests/net/ammo_driver.gd
+
+Another (about 70 s) is about going down and being helped up. The host
+plays a game of three as Anthony with Jeff and Lynette as bots, both put
+down, and a client with the rifle takes Jeff's place: it must arrive down,
+with Jeff's bleed-out, the pistol in hand on both machines, and see Lynette
+down under her DOWN marker; while down it must not move, change weapon or
+shove, its pistol must fire at the slower rate, and shot messages sent at
+the standing rate must be refused beyond the bucket. The host's player
+helps Lynette up and she, walking, helps the client up (the rifle back in
+hand); the client, offered "Hold E  help Lynette up", helps her up after
+exactly the revive time on the host, and a hold let go starts again from
+zero; help requests from across the room, fifty in one frame, or for
+itself while down gain nothing; with everyone down the run fails on both
+machines, and a restart stands everyone up at full health:
+
+    godot --headless --path . -- --host --port=24751 --driver=res://tests/net/downed_driver.gd
+
+Another (about 45 s) is about the difficulty level. The host plays three
+games one after another (normal, hard, expert), each joined by clients
+started with a different `--difficulty`, which must play the host's level,
+a late joiner and a restarted round included. On normal a client's pistol
+spare rounds must stay endless through its reloads and its rifle's be counted,
+on its machine and on the host's count; on hard every zombie must have the
+hard health on the host and on both clients, the late joiner's too; on
+expert the pistol's spare rounds must be counted, a reload past them must not
+start, and a client pretending its pistol is endless must gain nothing on
+the host:
+
+    godot --headless --path . -- --host --port=24761 --driver=res://tests/net/difficulty_driver.gd
+
+Another (about 40 s) is about med kits and ammunition boxes. The host plays
+a game of three on normal in the test room with its kit and box (it sets
+`--room-pickups` itself), takes a third pickup, and a client joins as Jeff:
+it must find exactly the two still lying and carry the bot's kits (none);
+walking over the kit gives it one, walking over the box tops up the host's
+count of its rifle and its display follows; it heals the host's hurt player
+(offered "Hold E to heal Anthony", healed after the hold time counted on the
+host, the kit spent on both) and itself, and a hold let go spends nothing;
+heal requests with no kit, from across the room and fifty in one frame gain
+nothing beyond one heal; a restart puts the pickups and the starting kit back:
+
+    godot --headless --path . -- --host --port=24771 --driver=res://tests/net/pickups_driver.gd
+
+Another (about 10 s) is about a shot that crosses a restock. A client sends a
+shove and fires one pistol shot in the same frame; the host restarts the round
+the moment it judges that shove, so the shot reaches the host after its
+restock: the host's count and the client's must both be a full magazine. A
+shot after the restart must spend a round on both and land; restock answers
+sent with no restock to answer must open nothing, neither before a shot nor
+ahead of a second crossing restart:
+
+    godot --headless --path . -- --host --port=24781 --driver=res://tests/net/restock_driver.gd
+
 A picture of the running game, for checking layout without playing. Leave out
 `--solo` for a picture of the menu; add `--screenshot-overview` to look
 straight down on the whole map, north at the top:
@@ -322,7 +551,8 @@ take it off-screen instead, with nothing appearing on the desktop:
 ## Layout
 
 - `scripts/` code, `scenes/` the few hand-written `.tscn` files, `data/` item
-  files (a new gun is a new `.tres` in `data/weapons/`), `tests/` headless tests.
+  files (a new gun is a new `.tres` in `data/weapons/`) and the difficulty
+  levels (`data/difficulty/`), `tests/` headless tests.
 - `.godot/` is Godot's cache: ignored, rebuilt by `--import`.
 - `*.gd.uid` files are Godot's and ARE committed.
 
@@ -357,7 +587,9 @@ take it off-screen instead, with nothing appearing on the desktop:
   the host with `rpc_id(1, ...)` on an `any_peer` function that checks who
   sent it. Playing alone runs the same code as hosting.
 - Joining: the host answers a connection with a welcome carrying the run's
-  first seed, the section being played and the section count; the joiner
+  first seed, the section being played, the section count and the difficulty
+  level (`Net.difficulty`, never changed during a game, so it needs no other
+  message); the joiner
   works the map seed (`Net.map_seed`) out of them, and only then loads the
   level, builds it from that seed, and asks for the world (`request_world`,
   the last line of `Main._ready`). The host's answer starts with the section
@@ -381,20 +613,52 @@ take it off-screen instead, with nothing appearing on the desktop:
   never from the keyboard by game rules, like every other input.
 - Nodes that exchange messages must have the same path on every machine:
   players are `Main/Players/<network id>`, zombies `Main/ZombieSpawner/Z<n>`,
-  barricades `Main/City/Barricade<n>`.
+  barricades `Main/City/Barricade<n>`, the pickups `Main/Pickups`
+  (`scripts/pickups.gd`; its messages carry the section number).
+- Med kits (`Player.med_kits`) are the host's: given and spent only there,
+  told to the owner alone (`Player._receive_med_kits`). Using one is the
+  help act's HEAL kind (`scripts/help_acts.gd`): the request is the same
+  `_submit_help` with the target's id (the sender's own id for a self-heal),
+  and the host decides everything else from its own copies.
 - Hits on zombies and barricades (one rule set, `scripts/hit_rules.gd`): a
   client's shot sends `ZombieSpawner._request_hit(number)` or
   `Barricade._request_hit()` to the host with no figures. The host
   (`host_apply_hit` on each) requires a living player node for the sender
   (never id 0 or 1) with a weapon, a target that exists and is not dead or
   down, a shooter no further than the weapon's range plus `HitRules.RANGE_SLACK`
-  (measured to the zombie, or to the barricade's near face), and a token in
-  the sender's bucket: one token per pellet, refilled at the weapon's fire
-  rate, holding one extra shot. The bucket is ONE per sender, shared by zombies
-  and barricades (one gun). The damage is the sender's own weapon's, the kind
-  is always bullet, and the sender is the damage source. A `Health` with a
+  (measured to the zombie, or to the barricade's near face), and payment:
+  a blade's hit is a share of a shot (one over its `pellets`) from the sender's
+  bucket; a gun's hit is a pellet of the shot message that went before it, or
+  else a shot of its own. The bucket is kept in shots, not pellets, refilled
+  at the fire rate of the gun in hand, holding one and a half extra shots
+  (room for messages bunched by 50 ms of jitter either way); in shots, a
+  change of weapon neither fills it again nor leaves too little for the
+  other gun's first shot. The bucket is ONE per sender, shared by zombies
+  and barricades (one gun). The damage is the sender's own weapon's; its
+  kind is bullet for a gun and melee for a blade (a blade does not cut
+  barricades: `Barricade.host_apply_hit` refuses it); the sender is the
+  damage source. A `Health` with a
   `request_relay` (barricade, a client's zombie puppet) and the `Health` of a
   `Zombie` or `Player` take no generic `_request_damage` from clients.
+- Ammunition (`scripts/player.gd`, "the host's count"): the host's copy of a
+  client's two weapons is the true count. The client sends, with no figures,
+  `Player._submit_fired()` once per gun shot (hit or miss, ahead of its
+  hits), `_submit_reload()` when a reload begins and `_submit_held(place)`;
+  all of these and the hit requests are reliable on channel 0, so they arrive
+  in the order sent. A shot the host accepts costs a round and a shot's
+  tokens; a shot or hit with the host's magazine empty is refused. A reload
+  runs on the host's copy for the data file's time and takes nothing from the
+  client; a shot arriving up to `Player.RELOAD_SLACK_STEPS` (0.15 s) before
+  the host's reload ends completes it. The host sends the owner alone its
+  count (`_receive_ammo`) after a refusal, at a reload's end, after a change of
+  weapon, a restock or a join; never per shot. A shot refused leaves no
+  pellets for hits sent after it. A restock (a new round or section) may
+  cross shots still on their way: the owner, applying it, sends
+  `_submit_restocked()` (no figures, the same channel), and until that
+  arrives the host ignores that player's shot, hit and reload requests (they
+  were sent for the rounds the restock replaced; `Player.awaits_restock`).
+  The host's own player and the
+  bots send nothing: their counts are the host's already.
 - How zombies arrive: `scripts/waves.gd` decides when and how many by giving
   the spawner a `budget` to release for each wave;
   `scripts/zombie_spawner.gd` only makes them. `scripts/level_nav.gd` builds

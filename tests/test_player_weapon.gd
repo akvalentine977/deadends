@@ -1,6 +1,7 @@
 extends TestCase
 ## Checks the player and weapon: gravity and walking, ammunition, the
-## semi-automatic trigger, reloading, and that a shot damages what it hits.
+## semi-automatic trigger, reloading, that a shot damages what it hits, and
+## that one press on an empty gun with nothing in reserve is one click.
 
 
 ## A solid box on the zombie layer with a Health child: a stand-in target.
@@ -136,13 +137,45 @@ func run() -> void:
 	weapon.in_magazine = 0
 	check(not weapon.try_fire() and weapon.is_reloading, "an empty magazine reloads instead of firing")
 
-	# The player cannot shoot itself and dies at zero health.
+	# The player cannot shoot itself; at zero health it is down (not dead),
+	# and dies once when killed.
 	var died: Array[int] = [0]
 	player.died.connect(func() -> void: died[0] += 1)
 	player.health.apply_damage(60.0)
 	check(player.is_alive(), "player survives 60 damage")
 	player.health.apply_damage(60.0)
 	player.health.apply_damage(60.0)
-	check(not player.is_alive() and died[0] == 1, "player dies once at zero health")
+	check(player.is_alive() and player.is_down() and died[0] == 0, "player is down, not dead, at zero health: alive=%s, down=%s, died %d" % [player.is_alive(), player.is_down(), died[0]])
+	player.health.kill()
+	player.health.kill()
+	check(not player.is_alive() and died[0] == 1, "player dies once when killed, died %d" % died[0])
 
 	data.spread_degrees = saved_spread
+	await _check_one_click_per_press()
+
+
+## An empty gun with nothing in reserve: one press of the trigger is one
+## "click" (dry_fired), even though the press is remembered for
+## Player.FIRE_BUFFER while the gun cycles; a second press, after the click's
+## interval, is a second click.
+func _check_one_click_per_press() -> void:
+	var player: Player = add_player(Vector3(0.0, 0.5, 4.0))
+	await physics_frames(5)
+	var weapon: Weapon = player.weapon
+	var interval_steps: int = ceili(weapon.data.fire_interval * 60.0)
+	var wait_steps: int = ceili(maxf(Player.FIRE_BUFFER, weapon.data.fire_interval) * 60.0) * 2
+	weapon.set_rounds(0, 0)
+	var clicks: Array[int] = [0]
+	weapon.dry_fired.connect(func() -> void: clicks[0] += 1)
+	player.wants_fire = true
+	await physics_frames(1)
+	player.wants_fire = false
+	await physics_frames(wait_steps)
+	check(clicks[0] == 1,
+		"%s empty, nothing in reserve: one press (remembered %.2f s, interval %.2f s) gives one click in %d steps, got %d" % [weapon.data.display_name, Player.FIRE_BUFFER, weapon.data.fire_interval, wait_steps, clicks[0]])
+	player.wants_fire = true
+	await physics_frames(1)
+	player.wants_fire = false
+	await physics_frames(interval_steps)
+	check(clicks[0] == 2, "a second press after the click's interval is a second click: %d" % clicks[0])
+	player.queue_free()

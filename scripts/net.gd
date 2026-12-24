@@ -15,10 +15,12 @@ extends Node
 ## either. Nothing is written to disk and nothing is contacted except the
 ## address given to join().
 ## Joining: the host answers a new connection with a welcome carrying the
-## level kind, the run's first seed, the section being played and how many
-## sections the run has; the joiner works the map seed (the number every
+## level kind, the run's first seed, the section being played, how many
+## sections the run has and the difficulty level (`difficulty`); the joiner
+## works the map seed (the number every
 ## machine builds the same map from) out of the first two (Sections.section_seed),
-## and only then loads the level.
+## and only then loads the level. Every joiner is welcomed so, a late one too,
+## so the difficulty needs no other message: it never changes in a session.
 ## Slots: a game has `party_size` places (1 to 4) out of the four named ones
 ## (SLOT_NAMES): the host's own, then the others in order (`slots_in_play`). `slot_owner` says which machine plays each; 0 is nobody,
 ## which the level fills with a bot when `bots` is on. The host takes its
@@ -109,6 +111,20 @@ var section_count: int = Sections.DEFAULT_COUNT
 ## When not 0, the next solo or hosted game has this many sections instead of
 ## Sections.DEFAULT_COUNT (--sections=N, and tests). Already clamped.
 var forced_sections: int = 0
+## The difficulty level this session plays (a Difficulties.Level, or
+## Difficulties.BASELINE: none named, the game as it was), the same on every
+## machine: the host's, sent in the welcome before a joiner loads, and never
+## changed while the session lasts (a restart, a new section or run keeps
+## it). A client's own --difficulty is not used. BASELINE until a session starts.
+var difficulty: int = Difficulties.BASELINE
+## The level the next solo or hosted game plays (--difficulty=NAME, and
+## tests). BASELINE when none was named, which every network test relies on.
+var next_difficulty: int = Difficulties.BASELINE
+## Host: the test room (Level.ROOM) lays a med kit and an ammunition box in
+## front of the start (scripts/pickups.gd ROOM_PLACES) when true
+## (--room-pickups, tests and looking); false: none, as it always was. The
+## city lays the difficulty level's. Joiners are sent the pickups themselves.
+var room_pickups: bool = false
 
 ## How many places this game has, 1 to MAX_PLAYERS. The host's; a client is
 ## not told (it only ever needs its own place).
@@ -190,6 +206,7 @@ func start_solo() -> void:
 	_start_party()
 	_start_run()
 	level = next_level
+	difficulty = Difficulties.valid(next_difficulty)
 	session_started.emit()
 
 
@@ -209,6 +226,7 @@ func host(port: int = DEFAULT_PORT) -> Error:
 	_start_party()
 	_start_run()
 	level = next_level
+	difficulty = Difficulties.valid(next_difficulty)
 	session_started.emit()
 	return OK
 
@@ -373,7 +391,7 @@ func _on_peer_connected(id: int) -> void:
 	if offered.is_empty():
 		_refuse(id)
 		return
-	_receive_welcome.rpc_id(id, run_seed, section, section_count, int(level), offered)
+	_receive_welcome.rpc_id(id, run_seed, section, section_count, int(level), offered, difficulty)
 	peer_joined.emit(id)
 
 
@@ -407,14 +425,17 @@ func _on_connected_to_server() -> void:
 
 
 ## Runs on a client: the host has let it in and offers the places in
-## `offered`. The level loads once one of them is confirmed.
+## `offered`. The level loads once one of them is confirmed. `level_difficulty`
+## is the host's difficulty level, which this machine plays whatever it was
+## started with.
 @rpc("authority", "call_remote", "reliable")
-func _receive_welcome(first_seed: int, section_number: int, count: int, level_kind: int, offered: PackedInt32Array) -> void:
+func _receive_welcome(first_seed: int, section_number: int, count: int, level_kind: int, offered: PackedInt32Array, level_difficulty: int = Difficulties.BASELINE) -> void:
 	if mode != Mode.CLIENT or not is_connecting:
 		return
 	is_connecting = false
 	begin_section(first_seed, section_number, count)
 	level = Level.CITY if level_kind == Level.CITY else Level.ROOM
+	difficulty = Difficulties.valid(level_difficulty)
 	is_choosing = true
 	_offer(offered)
 

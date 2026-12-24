@@ -39,17 +39,57 @@ extends Node3D
 ## while it was loading. The test room has no finish and no sections.
 ## Side effects: adds all of those as child nodes, sends the messages above,
 ## and returns to the menu scene when the session ends. Writes no files.
+## Going down (scripts/health.gd, numbers in the difficulty level's file, read
+## through scripts/down_rules.gd): a player
+## at zero health is DOWN, not dead, and a standing teammate can help him up
+## by holding the use action beside him (the help act: scripts/help_acts.gd,
+## the HelpActs child). The run FAILS when nobody is standing: the host then
+## kills every downed player at once (_check_run_failed), so a failed run is
+## exactly today's everyone-dead state, with the same message and the same
+## Enter. Alone with no bots, going down therefore ends the run at once. A
+## restart, a new section and a beaten wave treat the downed as they treat the
+## dead: everyone stands at full health (a wave's end also brings them to a
+## start point, as it does the dead). Safe room: a downed player counts as
+## living (he can still be saved), so one outside holds the section's end
+## back; a dead one does not. A newcomer taking over a downed bot is down with
+## the bot's bleed-out left, and a bot taking over a downed leaver the same.
+## The use action (use_choice, for the own player and for bots alike): a
+## downed teammate in reach is helped up; else a door in reach is worked;
+## else a med kit is used on the nearest faced hurt teammate in reach; else
+## on oneself, when hurt. Nothing is offered or done that the hold would not
+## do: with no kit (the baseline) it is exactly the revive and the door, as
+## before.
+## Med kits and ammunition boxes (scripts/pickups.gd, the Pickups child): the
+## host lays the section's when the level or a section starts (none on the
+## baseline, none in the test room unless --room-pickups), puts them back on
+## a restart, and sends a late joiner those still lying before its player.
+## Kits carried (Player.med_kits, the host's): the level's starting_kits for
+## every player and bot when made, on a restart and on a new run; the
+## safe room gives one to whoever has none when the next section begins
+## (DifficultyData.safe_room_kit); a newcomer taking a bot's place carries
+## the bot's, and a bot taking a leaver's place the leaver's.
 ## Scope: one level scene per session; the city inside it is rebuilt for each
-## section. The safe room holds nothing yet, and there is no score or loot
-## between sections (load_section is the place for them).
+## section. The safe room holds nothing (its kit is given as the next section
+## begins), and there is no score between sections (load_section is the
+## place for one).
+## Difficulty (scripts/difficulties.gd; Net.difficulty, the same on every
+## machine for the whole session): the waves take the level's zombie numbers
+## here, the spawner scales each zombie it makes, the guns start with the
+## level's rounds, and the HUD names the level. A section reached through the
+## safe room gives the level's restock (DifficultyData.restock_fraction of
+## what each gun is missing); a restart after everyone died, a beaten wave's
+## return of the dead and a new run give everything, as before.
 ## Places and bots (Net has the places): on the host, every place of the
 ## game that no machine plays holds a bot when Net.bots is on: a Player with
 ## the id Net.bot_id(slot) and a BotBrain child, created on every machine
 ## like any player. A machine that joins has picked a place before it loads;
 ## when it asks for the world, that place's bot is removed everywhere and
 ## the newcomer's player is created where the bot stood, facing the same
-## way, with the bot's health (dead if it was dead). When a machine leaves,
-## a bot takes its player's place the same way. A bot's use intent works a
+## way, with the bot's health (dead if it was dead) and, for each carried
+## weapon of the same kind as the bot's, the bot's magazine (spare rounds are
+## the newcomer's own: a bot's never run out); the host's count of the
+## newcomer's rounds is then sent to it alone. When a machine leaves,
+## a bot takes its player's place the same way (with full, endless rounds). A bot's use intent works a
 ## door in its reach, on the host (_handle_bot_use).
 ## What a bot has in hand and what it carries besides.
 const BOT_WEAPON: int = Weapons.Kind.RIFLE
@@ -117,13 +157,37 @@ var section_pause: float = 0.0
 ## position sent before it was moved to the new start may still arrive, and
 ## must not count as standing at the new finish.
 const SECTION_SETTLE: float = 1.0
-## The use key as shown to the player, and what it is offered for at the
-## safe room's door.
-const USE_KEY_NAME: String = "E"
-const PROMPT_CLOSE_DOOR: String = USE_KEY_NAME + "  close the door"
-const PROMPT_OPEN_DOOR: String = USE_KEY_NAME + "  open the door"
+## What the use action is offered for at the safe room's door, after the use
+## action's current binding (GameInput), as the other offers are.
+const PROMPT_CLOSE_DOOR: String = "%s  close the door"
+const PROMPT_OPEN_DOOR: String = "%s  open the door"
 ## Shown in place of the offer to close while somebody stands in the doorway.
 const PROMPT_DOORWAY_BLOCKED: String = "Someone is standing in the doorway"
+## A downed teammate in reach: the offer (the use action's binding, his
+## name), and what is shown when someone else is helping him already.
+const PROMPT_HELP: String = "Hold %s  help %s up"
+const PROMPT_BEING_HELPED: String = "%s is helping %s up"
+## The owner's DOWN state (seconds of bleed-out left), and what he can still do.
+const DOWN_TEXT: String = "DOWN\nBleeding out: %d s\nWait for a teammate to help you up"
+const DOWN_PISTOL_TEXT: String = "You can fire your pistol from the ground"
+const DOWN_NO_PISTOL_TEXT: String = "You carry no pistol: you cannot fight while down"
+## The help act's progress line, on the helper's screen and on the helped one's.
+const HELPING_TEXT: String = "Helping %s up"
+const BEING_HELPED_TEXT: String = "%s is helping you up"
+## A med kit: the offers (the use action's binding, the teammate's name), the
+## line while someone else heals him, and the hold's lines on the helper's
+## screen and on the healed teammate's.
+const PROMPT_HEAL: String = "Hold %s to heal %s"
+const PROMPT_HEAL_SELF: String = "Hold %s to heal yourself"
+const PROMPT_BEING_HEALED: String = "%s is healing %s"
+const HEALING_TEXT: String = "Healing %s"
+const HEALING_SELF_TEXT: String = "Healing yourself"
+const BEING_HEALED_TEXT: String = "%s is healing you"
+
+## What the use action does for a player now, highest first (use_choice):
+## help a downed teammate up, work a safe room's door, use a med kit on a
+## faced hurt teammate, use one on oneself; or nothing.
+enum UseAct { NONE, REVIVE, DOOR, HEAL, HEAL_SELF }
 
 ## The number this level is built from, the same on every machine: the
 ## current section's map seed. The test room ignores it.
@@ -136,9 +200,7 @@ var _section_timer: float = 0.0
 var _use_was_down: bool = false
 ## Host: the same for each bot, by its id.
 var _bot_use_was_down: Dictionary = {}
-## More damage than any player has health: how a taken-over place is made dead.
-const LETHAL_DAMAGE: float = 1000000.0
-## The generated city, or null in the test room.
+## The city level, or null in the test room.
 var city: CityBuilder
 ## Where players start in this level, one per person.
 var player_spawns: Array[Vector3] = []
@@ -157,6 +219,12 @@ var spawner: ZombieSpawner
 ## Decides when the spawner releases zombies, and how many.
 var waves: Waves
 var hud: Hud
+## The timed help acts (helping a downed teammate up), the same node path on
+## every machine.
+var help: HelpActs
+## The med kits and ammunition boxes lying in the street (Main/Pickups, the
+## same path on every machine; scripts/pickups.gd).
+var pickups: Pickups
 
 
 func _ready() -> void:
@@ -191,11 +259,24 @@ func _ready() -> void:
 	waves = Waves.new()
 	waves.name = "Waves"
 	waves.spawner = spawner
+	# The difficulty level's zombie numbers (the baseline's are Waves' own).
+	Difficulties.current().apply_to_waves(waves)
 	add_child(waves)
 
 	hud = Hud.new()
 	hud.name = "Hud"
 	add_child(hud)
+	hud.set_difficulty(Difficulties.display_name(Net.difficulty))
+	help = HelpActs.new()
+	help.name = "HelpActs"
+	help.door_in_reach = func(who: Player) -> bool: return _door_in_reach(who) != null
+	# No help act runs once the section is complete or the run is over.
+	help.acts_allowed = func() -> bool: return section_state == SectionState.PLAYING
+	add_child(help)
+	pickups = Pickups.new()
+	pickups.name = "Pickups"
+	pickups.level = self
+	add_child(pickups)
 	hud.set_kills(0)
 	spawner.kills_changed.connect(hud.set_kills)
 	hud.set_wave(waves.status_text())
@@ -208,6 +289,9 @@ func _ready() -> void:
 	Net.session_ended.connect(_on_session_ended)
 
 	if multiplayer.is_server():
+		# The level's pickups (none on the baseline, none in the test room
+		# unless asked for).
+		pickups.host_place_section()
 		# The host (or a solo player) creates its own player straight away.
 		Net.ready_peers = [multiplayer.get_unique_id()]
 		_create_player_everywhere(multiplayer.get_unique_id(), Net.my_slot, Vector3.INF, INF, Weapons.valid(Net.wanted_weapon), Net.wanted_other())
@@ -236,6 +320,15 @@ func anyone_alive() -> bool:
 	return false
 
 
+## True while at least one player is standing (alive and not down): the run
+## goes on exactly while this is true.
+func anyone_standing() -> bool:
+	for one: Player in all_players():
+		if one.is_standing():
+			return true
+	return false
+
+
 ## Every barricade of the city (City/Barricade<n>), in number order; none in
 ## the test room.
 func all_barricades() -> Array[Barricade]:
@@ -250,13 +343,13 @@ func all_barricades() -> Array[Barricade]:
 	return result
 
 
-## True when the host may start again now (Enter, or a bot asking): everyone
-## is dead in a section being played, or the run is over. Never during the
-## pause between two sections.
+## True when the host may start again now (Enter, or a bot asking): nobody
+## is standing (everyone dead, or down: the run has failed) in a section
+## being played, or the run is over. Never during the pause between two sections.
 func can_restart() -> bool:
 	if all_players().is_empty() or section_state == SectionState.COMPLETE:
 		return false
-	return section_state == SectionState.RUN_OVER or not anyone_alive()
+	return section_state == SectionState.RUN_OVER or not anyone_standing()
 
 
 ## Host only: starts a new round. Removes the zombies, zeroes the kills, and
@@ -273,11 +366,15 @@ func restart_round() -> void:
 		return
 	spawner.reset()
 	waves.reset()
+	help.reset()
 	var slot: int = 0
 	for one: Player in all_players():
 		one.health.reset()
 		one.respawn(player_spawns[slot % player_spawns.size()])
+		# The round as it began: the starting kits, and every pickup back.
+		one.host_set_med_kits(Difficulties.current().starting_kits)
 		slot += 1
+	pickups.host_restore()
 	spawner.enabled = true
 	if city != null:
 		# Every door shut: the room the players are back in, and the one
@@ -289,11 +386,11 @@ func restart_round() -> void:
 	Net.send_ready(self, &"_receive_round_restarted")
 
 
-## Host only: a wave has been beaten. Anyone who died during it comes back at
-## a start point with full health and a full gun, for the next one.
+## Host only: a wave has been beaten. Anyone who died during it, or is down,
+## comes back at a start point with full health and a full gun, for the next one.
 func _on_wave_finished(_finished: int) -> void:
 	for one: Player in all_players():
-		if not one.is_alive():
+		if not one.is_standing():
 			one.health.reset()
 			one.respawn(_free_spawn_point())
 
@@ -302,9 +399,13 @@ func _on_wave_finished(_finished: int) -> void:
 
 func _physics_process(delta: float) -> void:
 	_handle_use()
-	if not multiplayer.is_server() or city == null:
+	_update_down_hud()
+	if not multiplayer.is_server():
 		return
 	_handle_bot_use()
+	_check_run_failed()
+	if city == null:
+		return
 	_section_timer -= delta
 	if section_state == SectionState.COMPLETE:
 		if _section_timer <= 0.0:
@@ -313,45 +414,162 @@ func _physics_process(delta: float) -> void:
 		_complete_section()
 
 
-## This machine's own player and the safe room's door: shows what the use
-## key would do while the door is in reach, and works the door on a fresh
-## press. Reads the player's intent, never the keyboard.
+## What the use action does for `who` now, by this machine's copies, as
+## [UseAct, the player it acts on (null for the door and for nothing)], in
+## this order: a downed teammate in reach (help him up); a safe room's door
+## in reach; a med kit on the nearest faced, hurt, standing teammate in
+## reach; a med kit on oneself when hurt. A kit is offered only to a
+## standing player who carries one. Nothing between sections.
+func use_choice(who: Player) -> Array:
+	if who == null or section_state != SectionState.PLAYING:
+		return [UseAct.NONE, null]
+	var downed: Player = help.candidate_for(who)
+	if downed != null:
+		return [UseAct.REVIVE, downed]
+	if _door_in_reach(who) != null:
+		return [UseAct.DOOR, null]
+	var hurt: Player = help.heal_candidate_for(who)
+	if hurt != null:
+		return [UseAct.HEAL, hurt]
+	if help.can_heal_self(who):
+		return [UseAct.HEAL_SELF, who]
+	return [UseAct.NONE, null]
+
+
+## This machine's own player and the use action (use_choice's order): held
+## on a downed teammate it helps him up, on a faced hurt teammate or on
+## oneself it uses a med kit (the help act, timed on the host; nothing is
+## spent until the hold completes, and letting go costs nothing); a fresh
+## press works a door in reach. The HUD offers what a hold would do, only
+## when it would. Reads the player's intent, never the keyboard.
 func _handle_use() -> void:
 	var down: bool = player != null and player.wants_use
 	var fresh: bool = down and not _use_was_down
 	_use_was_down = down
-	if city == null or player == null:
+	if player == null:
 		return
-	var room: SafeRoom = _door_in_reach(player)
-	if room == null:
-		hud.set_prompt("")
-		return
-	if room.is_closed():
-		hud.set_prompt(PROMPT_OPEN_DOOR)
-	else:
-		hud.set_prompt(PROMPT_DOORWAY_BLOCKED if room.doorway_blocked() else PROMPT_CLOSE_DOOR)
-	if fresh:
-		room.use(player)
+	var choice: Array = use_choice(player)
+	var target: Player = choice[1]
+	help.want(player, target if down else null)
+	match int(choice[0]):
+		UseAct.REVIVE:
+			hud.set_prompt(help_prompt(target))
+		UseAct.HEAL:
+			hud.set_prompt(heal_prompt(target))
+		UseAct.HEAL_SELF:
+			hud.set_prompt(PROMPT_HEAL_SELF % GameInput.action_binding_name("use"))
+		UseAct.DOOR:
+			var room: SafeRoom = _door_in_reach(player)
+			var use_name: String = GameInput.action_binding_name("use")
+			if room.is_closed():
+				hud.set_prompt(PROMPT_OPEN_DOOR % use_name)
+			else:
+				hud.set_prompt(PROMPT_DOORWAY_BLOCKED if room.doorway_blocked() else PROMPT_CLOSE_DOOR % use_name)
+			if fresh:
+				room.use(player)
+		_:
+			hud.set_prompt("")
 
 
-## Host: a bot's fresh press of its use intent works the door in its reach,
-## under the same rules as anyone's (SafeRoom.host_use).
+## What the HUD offers when this machine's player could heal `target` with a
+## med kit: "Hold E to heal Jeff", with the use action's binding; or who is
+## helping or healing him already.
+func heal_prompt(target: Player) -> String:
+	var helper: Player = help.helper_of(target)
+	if helper != null and helper != player:
+		return PROMPT_BEING_HEALED % [helper.display_name(), target.display_name()]
+	return PROMPT_HEAL % [GameInput.action_binding_name("use"), target.display_name()]
+
+
+## What the HUD offers when `target`, a downed teammate, is in reach of this
+## machine's player: "Hold E  help Jeff up", with the use action's current
+## binding; or who is helping him already.
+func help_prompt(target: Player) -> String:
+	var helper: Player = help.helper_of(target)
+	if helper != null and helper != player:
+		return PROMPT_BEING_HELPED % [helper.display_name(), target.display_name()]
+	return PROMPT_HELP % [GameInput.action_binding_name("use"), target.display_name()]
+
+
+## Host: a bot's use intent, under the same rules as anyone's (use_choice):
+## held on a downed teammate it helps him up, on a faced hurt teammate or on
+## itself it uses a med kit; a fresh press works the door in its reach
+## (SafeRoom.host_use).
 func _handle_bot_use() -> void:
 	for one: Player in all_players():
 		if not one.is_bot():
 			continue
 		var fresh: bool = one.wants_use and not bool(_bot_use_was_down.get(one.peer_id, false))
 		_bot_use_was_down[one.peer_id] = one.wants_use
-		if fresh:
-			var room: SafeRoom = _door_in_reach(one)
-			if room != null:
-				room.host_use(one)
+		var choice: Array = use_choice(one)
+		var target: Player = choice[1]
+		help.want(one, target if one.wants_use else null)
+		if fresh and int(choice[0]) == UseAct.DOOR:
+			_door_in_reach(one).host_use(one)
 
 
-## The safe room whose door living player `who` can reach while the
+## Host, each physics step: when nobody is standing in a section being
+## played, the run has failed: every downed player dies at once, so the run
+## ends as it always did when everyone was dead.
+func _check_run_failed() -> void:
+	if section_state != SectionState.PLAYING or all_players().is_empty() or anyone_standing():
+		return
+	for one: Player in all_players():
+		if one.is_down():
+			one.health.kill()
+
+
+## This machine's own player: the DOWN state with its bleed-out left while
+## down, and the help act's progress while it helps someone up or is helped.
+## The owner's display; the world marker over a downed player
+## (Player.DownMarker) is what everyone else sees.
+func _update_down_hud() -> void:
+	if player == null or not is_instance_valid(player):
+		return
+	if player.is_down():
+		var lines: String = DOWN_TEXT % ceili(player.health.bleed_seconds_left())
+		lines += "\n" + (DOWN_PISTOL_TEXT if player.pistol_place() >= 0 else DOWN_NO_PISTOL_TEXT)
+		hud.set_down(lines)
+	else:
+		hud.set_down("")
+	var helping: Player = help.target_of(player)
+	var helper: Player = help.helper_of(player)
+	if helping != null:
+		hud.set_help(_act_line(help.kind_of(player), helping), help.progress_of(player))
+	elif helper != null:
+		var healing: bool = help.kind_of(helper) == HelpActs.Kind.HEAL
+		hud.set_help((BEING_HEALED_TEXT if healing else BEING_HELPED_TEXT) % helper.display_name(), help.progress_of(helper))
+	elif _heal_held_on() != null:
+		# A med kit held on, and the act not started here yet (the host's
+		# word on its way, or this very step): say what the hold is doing
+		# from its first frame.
+		hud.set_help(_act_line(HelpActs.Kind.HEAL, _heal_held_on()), 0.0)
+	else:
+		hud.set_help("", -1.0)
+
+
+## The standing player this machine's own player holds the use action on to
+## use a med kit (himself included), or null.
+func _heal_held_on() -> Player:
+	if not player.wants_use or player.help_wanted_id == 0:
+		return null
+	var choice: Array = use_choice(player)
+	if int(choice[0]) != UseAct.HEAL and int(choice[0]) != UseAct.HEAL_SELF:
+		return null
+	return choice[1]
+
+
+## The helper's line for an act of `kind` on `target`.
+func _act_line(kind: int, target: Player) -> String:
+	if kind == HelpActs.Kind.HEAL:
+		return HEALING_SELF_TEXT if target == player else HEALING_TEXT % target.display_name()
+	return HELPING_TEXT % target.display_name()
+
+
+## The safe room whose door standing player `who` can reach while the
 ## section is being played, or null.
 func _door_in_reach(who: Player) -> SafeRoom:
-	if city == null or who == null or not who.is_alive() or section_state != SectionState.PLAYING:
+	if city == null or who == null or not who.is_standing() or section_state != SectionState.PLAYING:
 		return null
 	for room: SafeRoom in [city.safe_room, city.start_room]:
 		if room != null and room.in_use_range(who.global_position):
@@ -379,7 +597,8 @@ func load_section(section_number: int) -> void:
 	if not multiplayer.is_server() or Net.level != Net.Level.CITY:
 		return
 	Net.begin_section(Net.run_seed, section_number, Net.section_count)
-	_start_section_everywhere()
+	# The players arrive from the safe room: the level's restock.
+	_start_section_everywhere(true)
 
 
 ## Host only: a new run from its first section, on a new seed (the same one
@@ -393,17 +612,29 @@ func start_new_run() -> void:
 
 ## Host: the section in Net is the one to play. Clears the zombies and the
 ## waves everywhere, rebuilds the map here and on every ready machine, then
-## brings every player back alive at the new start. The messages share one
+## brings every player back alive at the new start, with every gun full, or
+## with the level's restock when `restock` (a section reached through the
+## safe room). The messages share one
 ## ordered channel, so a client has the new map before its player is moved.
-func _start_section_everywhere() -> void:
+func _start_section_everywhere(restock: bool = false) -> void:
 	spawner.reset()
 	waves.reset()
+	help.reset()
 	_load_section_here()
 	Net.send_ready(self, &"_receive_section", [Net.run_seed, Net.section, Net.section_count, true])
+	# The new section's pickups, after the map they lie on.
+	pickups.host_place_section()
+	var data: DifficultyData = Difficulties.current()
 	var slot: int = 0
 	for one: Player in all_players():
 		one.health.reset()
-		one.respawn(player_spawns[slot % player_spawns.size()])
+		one.respawn(player_spawns[slot % player_spawns.size()], restock)
+		# Through the safe room: a kit to whoever has none (the level's
+		# safe_room_kit). A new run: the starting kits.
+		if not restock:
+			one.host_set_med_kits(data.starting_kits)
+		elif data.safe_room_kit > 0 and one.med_kits == 0:
+			one.host_set_med_kits(1)
 		slot += 1
 	_section_timer = SECTION_SETTLE
 	_refresh_round()
@@ -428,8 +659,10 @@ func _complete_section() -> void:
 ## navigation map) and builds the one for Net.map_seed in its place. The old
 ## nodes leave the tree at once, so the new ones take their names and paths.
 func _load_section_here() -> void:
-	# The magazines dropped in reloads lie on this map; they go with it.
+	# The magazines dropped in reloads lie on this map; they go with it, and
+	# so do its pickups (the host lays the next section's).
 	DroppedMagazine.clear_all(get_tree())
+	pickups.clear_here()
 	for old_name: String in ["City", "Navigation"]:
 		var old: Node = get_node_or_null(old_name)
 		if old != null:
@@ -530,6 +763,11 @@ func request_world(weapon_kind: int = Weapons.Kind.PISTOL, other_kind: int = -1)
 	var facing: float = bot.rotation.y if taken_over else _start_facing()
 	var bot_health: float = bot.health.health if taken_over else 0.0
 	var bot_dead: bool = taken_over and not bot.is_alive()
+	var bot_down: bool = taken_over and bot.is_down()
+	var bot_bleed: int = bot.health.bleed_steps_left if taken_over else 0
+	var bot_magazines: Array = bot.magazines() if taken_over else []
+	# The newcomer carries the bot's med kits, or the level's starting ones.
+	var kits: int = bot.med_kits if taken_over else Difficulties.current().starting_kits
 	if taken_over:
 		_remove_player_everywhere(bot.peer_id)
 	# First which section is being played: the host may have moved on since
@@ -554,24 +792,39 @@ func request_world(weapon_kind: int = Weapons.Kind.PISTOL, other_kind: int = -1)
 		city.safe_room.send_state_to(id)
 		if city.start_room != null:
 			city.start_room.send_state_to(id)
+	# And every help act under way (who is down, and how much bleed-out each
+	# has left, came with the players' health above).
+	help.send_state_to(id)
+	# And the pickups still lying.
+	pickups.send_state_to(id)
 	# ...then the newcomer's own player, created on every machine.
 	Net.ready_peers.append(id)
 	var newcomer: Player = _create_player_everywhere(id, slot, at, facing, Weapons.valid(weapon_kind), other_kind)
 	if taken_over and newcomer != null:
 		if bot_dead:
-			newcomer.health.apply_damage(LETHAL_DAMAGE)
+			newcomer.health.kill()
+		elif bot_down:
+			# Down as the bot was, with the bot's bleed-out left.
+			newcomer.health.host_go_down(bot_bleed)
 		elif bot_health < newcomer.health.max_health:
 			newcomer.health.apply_damage(newcomer.health.max_health - bot_health)
+		newcomer.take_magazines(bot_magazines)
+	# The host's count of the newcomer's own rounds, after the message that
+	# creates its player, to it alone (nobody else is told anyone's count).
+	if newcomer != null:
+		newcomer.send_all_ammo_to_owner()
+		# Its med kits, to it alone, the same way.
+		newcomer.host_set_med_kits(kits)
 	_refresh_round()
 
 
-## Host only: zombies spawn exactly while somebody is alive and the section
+## Host only: zombies spawn exactly while somebody is standing and the section
 ## is being played (not during the completion message or after the run).
-## Called whenever that can have changed: a death, a join, a player leaving,
-## a section completed or started.
+## Called whenever that can have changed: a death, going down or getting up,
+## a join, a player leaving, a section completed or started.
 func _refresh_round() -> void:
 	if multiplayer.is_server():
-		spawner.enabled = anyone_alive() and section_state == SectionState.PLAYING
+		spawner.enabled = anyone_standing() and section_state == SectionState.PLAYING
 
 
 ## Host only: creates the player for `id`, holding place `slot`, here and on
@@ -638,8 +891,14 @@ func _create_player(id: int, at: Vector3, slot: int = -1, facing: float = INF, w
 	one.position = at
 	if facing != INF:
 		one.rotation.y = facing
+	if multiplayer.is_server():
+		# The host's count of med kits: the level's starting ones (a place
+		# taken over is given the old one's after: request_world, _on_peer_left).
+		one.med_kits = Difficulties.current().starting_kits
 	players_root.add_child(one)
 	one.died.connect(_on_any_player_died)
+	one.went_down.connect(_on_any_player_died)
+	one.got_up.connect(_on_any_player_died)
 	if one.is_bot() and multiplayer.is_server():
 		var brain := BotBrain.new()
 		brain.name = "BotBrain"
@@ -697,9 +956,13 @@ func _on_peer_left(id: int) -> void:
 	if bot == null:
 		return
 	if not gone.is_alive():
-		bot.health.apply_damage(LETHAL_DAMAGE)
+		bot.health.kill()
+	elif gone.is_down():
+		bot.health.host_go_down(gone.health.bleed_steps_left)
 	elif gone.health.health < bot.health.max_health:
 		bot.health.apply_damage(bot.health.max_health - gone.health.health)
+	# The leaver's med kits stay with the place.
+	bot.host_set_med_kits(gone.med_kits)
 	_refresh_round()
 
 
@@ -730,6 +993,8 @@ func _wire_hud(local: Player) -> void:
 		hud.set_reloading(gun.is_reloading)
 		hud.set_ammo(gun.in_magazine, gun.in_reserve))
 	local.scope_changed.connect(hud.set_scope)
+	local.med_kits_changed.connect(hud.set_med_kits)
+	hud.set_med_kits(local.med_kits)
 	# Brought back after a wave, or by a new round: the death message goes.
 	local.health.revived.connect(hud.hide_message)
 	# The signals above only fire on a change, so show the starting values now.
@@ -748,12 +1013,13 @@ func _on_any_player_died() -> void:
 	_update_death_message()
 
 
-## Shows the right words for a dead local player, or nothing for a live one.
+## Shows the right words for a dead local player, or nothing for a live one
+## (a downed one's state is the HUD's down line: _update_down_hud).
 func _update_death_message() -> void:
 	if player == null or player.is_alive() or section_state != SectionState.PLAYING:
 		return
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
-	if anyone_alive():
+	if anyone_standing():
 		hud.show_message("You died\nWaiting for the others to finish the wave")
 	elif multiplayer.is_server():
 		hud.show_message("You died\nWave %d   Kills: %d\nPress Enter to restart" % [waves.number, spawner.kills])

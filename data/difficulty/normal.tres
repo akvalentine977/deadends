@@ -1,0 +1,36 @@
+[gd_resource type="Resource" script_class="DifficultyData" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/difficulty_data.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+zombie_health_scale = 1.0
+zombie_damage_scale = 1.0
+wave_base_size = 10
+wave_growth = 6
+wave_per_extra_player = 0.5
+wave_spawn_gap = 0.3
+wave_break_seconds = 8.0
+pistol_spare_scale = 4.0
+shotgun_spare_scale = 1.0
+rifle_spare_scale = 1.0
+sniper_spare_scale = 1.0
+pistol_spare = 1
+restock_fraction = 1.0
+bleed_out_seconds = 45.0
+hit_slice_seconds = 5.0
+down_fire_interval_scale = 2.0
+help_reach = 2.0
+revive_seconds = 4.0
+revive_health = 30.0
+zombie_prefers_standing_by = 3.0
+bot_help_range = 60.0
+eye_drop = 1.1
+marker_low_seconds = 10.0
+starting_kits = 1
+safe_room_kit = 1
+kits_per_section = 2
+boxes_per_section = 3
+kit_heal_amount = 60.0
+kit_heal_seconds = 3.0
+box_share = 0.5

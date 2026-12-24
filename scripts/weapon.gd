@@ -8,7 +8,15 @@ extends Node3D
 ## Side effects: calls Health.request_damage() on whatever the ray hits (the
 ## host then applies it), and emits signals. It reads no input itself: the
 ## owner (player or bot) calls try_fire() and start_reload(), so the same code
-## serves both. Ammunition is counted on the shooter's own machine only.
+## serves both. Ammunition is counted on the shooter's own machine, which shows
+## it at once; for a client's player the HOST's copy of this node is the true
+## count (scripts/player.gd, "the host's count"): the host spends a round
+## there with host_spend_round() and reloads it with start_reload(true), and
+## the owner's machine is corrected with set_rounds().
+## Starting rounds: a full magazine and starting_spare(), which is the data
+## file's starting_reserve as the difficulty level in play scales it (the
+## pistol's endless on hard and below); with no level named, the file's own.
+## The data file is never changed. restock() is a safe room's partial refill.
 ## Reloading: a whole-magazine reload (the pistol) takes WeaponData.reload_time
 ## and fills the magazine at its end. With WeaponData.reload_one_at_a_time (a
 ## shotgun's tube) it loads ONE round every reload_time until the magazine is
@@ -27,11 +35,16 @@ extends Node3D
 ## Fire rate: an automatic gun carries the part of a physics step left over
 ## when its cooldown ran out into the next one, so a held trigger fires at the
 ## data file's rate on average (0.1 s is 6 steps, 0.08 s alternates 5 and 4).
-## The carry is never more than one step, and an idle gun banks nothing, so a
-## first shot after a pause is one shot. Single-shot guns and blades keep a
-## whole number of steps between shots.
+## The carry is never more than one step and lasts one step: a gun not fired
+## in the step its cooldown ran out keeps none (whatever it fired before), so
+## a first shot after a pause is one shot. Single-shot guns and blades keep a
+## whole number of steps between shots. `interval_scale` (set by the owner:
+## 2.0 for a downed player) stretches every gun shot's interval.
 ## Melee timing: WeaponData.hit_delay holds a swing's damage back, counted in
-## physics steps; swung is still emitted when the swing STARTS (see _swing).
+## physics steps from the frame after the swing's (hit_delay_steps() frames
+## after it, whichever of the owner and this node takes its step first); swung
+## is still emitted when the swing STARTS (see _swing). A Player owner who may
+## no longer attack when the delay ends (down, helping) lands nothing.
 ## Scope: no recoil here (the owner's view does that, scripts/gun_view.gd), no
 ## projectile weapons, no sound yet.
 
@@ -49,6 +62,10 @@ const COOLDOWN_EPSILON: float = 1e-6
 ## Emitted for every pellet: where it started, where it ended, and what it hit
 ## (null for a miss). Used for the shot's network message and tests.
 signal shot_fired(from: Vector3, to: Vector3, hit: Object)
+## Emitted once per shot of a gun (never for a swing), after its round is
+## spent and BEFORE its pellets: a client's player tells the host here, so
+## that message goes ahead of the shot's hit requests on the same channel.
+signal fired
 ## Emitted when the magazine or reserve count changes.
 signal ammo_changed(in_magazine: int, in_reserve: int)
 ## `duration` is the whole reload for a magazine swap, and the seconds one
@@ -75,6 +92,9 @@ signal swung(hits: int)
 
 @export var data: WeaponData
 
+## What the data file's fire_interval is multiplied by (the owner sets it:
+## Player, 2.0 while down by DownRules). 1.0: the data file's rate.
+var interval_scale: float = 1.0
 var in_magazine: int = 0
 var in_reserve: int = 0
 var is_reloading: bool = false
@@ -82,8 +102,10 @@ var is_reloading: bool = false
 ## Seconds until the next shot is allowed.
 var _cooldown: float = 0.0
 ## Physics steps left before a swing's damage is requested, 0 when none is
-## waiting (see WeaponData.hit_delay).
+## waiting (see WeaponData.hit_delay), and the physics frame the swing began
+## in, which counts for none of them.
 var _hit_steps_left: int = 0
+var _swing_frame: int = -1
 ## Seconds left in the current reload step (a whole reload, one round, or the
 ## chamber step).
 var _reload_left: float = 0.0
@@ -101,8 +123,16 @@ func _ready() -> void:
 		push_error("Weapon has no WeaponData assigned")
 		return
 	in_magazine = data.magazine_size
-	in_reserve = data.starting_reserve
+	in_reserve = starting_spare()
 	ammo_changed.emit(in_magazine, in_reserve)
+
+
+## The spare rounds this weapon starts with on the difficulty level in play:
+## the data file's starting_reserve scaled by the level, or -1 (endless) for
+## the pistol on a level whose pistol never runs out (DifficultyData.starting_spare).
+## With no level named, the data file's own number.
+func starting_spare() -> int:
+	return Difficulties.current().starting_spare(data)
 
 
 ## Stops shots from hitting `body` (the shooter's own collision body).
@@ -115,7 +145,14 @@ func _physics_process(delta: float) -> void:
 		_cooldown -= delta
 		if absf(_cooldown) < COOLDOWN_EPSILON:
 			_cooldown = 0.0
-	if _hit_steps_left > 0:
+	elif _cooldown < 0.0:
+		# The step the carried remainder was for has passed without a shot
+		# (the owner, this node's parent, tries before this node's step): it
+		# is gone.
+		_cooldown = 0.0
+	if _hit_steps_left > 0 and Engine.get_physics_frames() != _swing_frame:
+		# Counted from the frame after the swing's, whichever of the owner
+		# and this node takes its step first in that frame.
 		_hit_steps_left -= 1
 		if _hit_steps_left == 0:
 			_land_swing()
@@ -163,6 +200,7 @@ func try_fire() -> bool:
 		# The blade is still on its way: tell the view now, hurt the zombies
 		# that are in reach when the delay ends.
 		_hit_steps_left = steps
+		_swing_frame = Engine.get_physics_frames()
 		swung.emit(melee_targets().size())
 		return true
 	if is_reloading:
@@ -178,8 +216,9 @@ func try_fire() -> bool:
 			_cooldown = data.fire_interval
 		return false
 	in_magazine -= 1
-	_cooldown = data.fire_interval + _carried_step()
+	_cooldown = data.fire_interval * interval_scale + _carried_step()
 	ammo_changed.emit(in_magazine, in_reserve)
+	fired.emit()
 	for i in data.pellets:
 		_fire_pellet()
 	return true
@@ -188,12 +227,15 @@ func try_fire() -> bool:
 ## Begins a reload if there is room in the magazine and rounds in reserve. A
 ## pump gun does not start one while its action is still cycling after a shot
 ## (the cooldown): the caller may ask again, as the player's held reload key does.
-func start_reload() -> bool:
+## `ignore_action` true (the host, for a client's request) skips that one
+## wait: the host's copy is never cycled by the client's shots, and a change
+## of weapon's wait there runs late by the message's delay.
+func start_reload(ignore_action: bool = false) -> bool:
 	if data == null or is_reloading or data.melee:
 		return false
 	if in_magazine >= data.magazine_size or in_reserve == 0:
 		return false
-	if data.reload_one_at_a_time and _cooldown > 0.0:
+	if data.reload_one_at_a_time and _cooldown > 0.0 and not ignore_action:
 		return false
 	is_reloading = true
 	_reload_left = data.reload_time
@@ -279,8 +321,70 @@ func ready_in(seconds: float) -> void:
 	_cooldown = maxf(_cooldown, seconds)
 
 
-## Back to a full magazine and the starting reserve, for a new round.
+## A reload under way stops where it is: nothing more is loaded, and
+## reload_finished comes (nothing if none is under way).
+func drop_reload() -> void:
+	if is_reloading:
+		_end_reload()
+
+
+## Sets both counts at once (the host's correction on the owner's machine, a
+## place taken over from a bot on the host). Emits ammo_changed when either
+## changed. Returns whether either changed.
+func set_rounds(magazine: int, reserve: int) -> bool:
+	if magazine == in_magazine and reserve == in_reserve:
+		return false
+	in_magazine = magazine
+	in_reserve = reserve
+	ammo_changed.emit(in_magazine, in_reserve)
+	return true
+
+
+## Host, on its copy of a client's weapon: the client says it fired a shot.
+## The reload under way, if any, first has every step that is due within
+## `slack` seconds completed now (the client's reload began earlier than the
+## host's, by however much sooner its reload request arrived than this
+## message: see Player.RELOAD_SLACK_STEPS). Then the same rules as try_fire,
+## without the ray or the cooldown (the host's fire-rate bucket judges the
+## rate): a one-round-at-a-time reload with a round loaded and not in its
+## chamber step is cancelled by the shot; any other reload refuses it; an
+## empty magazine refuses it. Spends one round (a shotgun shell is one round,
+## whatever its pellets) and returns true, or changes nothing it was not
+## allowed to and returns false. A melee weapon has no rounds: false.
+func host_spend_round(slack: float) -> bool:
+	if data == null or data.melee:
+		return false
+	# Every step ends after at least one physics step, so this ends; the
+	# guard only bounds it against a reload time of zero.
+	var guard: int = data.magazine_size + 2
+	while is_reloading and _reload_left <= slack + COOLDOWN_EPSILON and guard > 0:
+		guard -= 1
+		if data.reload_one_at_a_time:
+			_finish_step()
+		else:
+			_finish_reload()
+	if is_reloading:
+		if not can_interrupt_reload():
+			return false
+		_end_reload()
+	if in_magazine <= 0:
+		return false
+	in_magazine -= 1
+	ammo_changed.emit(in_magazine, in_reserve)
+	return true
+
+
+## Back to a full magazine and the starting spare rounds (starting_spare(): the
+## level's), for a new round.
 func refill() -> void:
+	restock(1.0)
+
+
+## A safe room's restock (and, with `fraction` 1.0, the full refill of a new
+## round): `fraction` of the rounds missing from a full magazine and the
+## level's starting spare is given back, the magazine first
+## (DifficultyData.restocked). A reload under way ends either way.
+func restock(fraction: float) -> void:
 	if data == null:
 		return
 	var was_reloading: bool = is_reloading
@@ -289,8 +393,13 @@ func refill() -> void:
 	_chamber_pending = false
 	_cooldown = 0.0
 	_hit_steps_left = 0
-	in_magazine = data.magazine_size
-	in_reserve = data.starting_reserve
+	if fraction >= 1.0:
+		in_magazine = data.magazine_size
+		in_reserve = starting_spare()
+	else:
+		var counts: Vector2i = Difficulties.current().restocked(data, in_magazine, in_reserve, fraction)
+		in_magazine = counts.x
+		in_reserve = counts.y
 	ammo_changed.emit(in_magazine, in_reserve)
 	if was_reloading:
 		reload_finished.emit()
@@ -341,11 +450,16 @@ func hit_delay_steps() -> int:
 
 
 ## The delay of a swing is over: hurts whoever is in reach now, unless the
-## owner has died meanwhile. (Holstering, refill() and leaving the tree clear
+## owner has died meanwhile, or is a Player who may no longer attack
+## (Player.may_attack: he went down with the blade in hand, or started
+## helping a teammate up). (Holstering, refill() and leaving the tree clear
 ## the wait before it gets here.)
 func _land_swing() -> void:
 	var owner_health: Health = Health.find_on(owner) if owner != null else null
 	if owner_health != null and owner_health.is_dead:
+		return
+	var holder := owner as Player
+	if holder != null and not holder.may_attack():
 		return
 	_swing()
 

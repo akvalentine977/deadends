@@ -21,8 +21,9 @@ extends StaticBody3D
 ## breaks or darkens the copy as well. A client's shot reaches the host as
 ## `_request_hit` on this node, with NO figures in it: the host checks who
 ## sent it (a living player), that the barricade still stands, how fast that
-## player has been shooting (a bucket of tokens refilled at the weapon's fire
-## rate, shared with zombie hits: see hit_rules.gd) and how far away it is (the weapon's range), and then works the
+## player has been shooting (a bucket, kept in shots, refilled at the weapon's fire
+## rate, shared with zombie hits: see hit_rules.gd), whether that player had a
+## round for it (the host's own count, scripts/player.gd) and how far away it is (the weapon's range), and then works the
 ## damage out from that player's own weapon data. State for late joiners
 ## (Main.request_world) and for a new round (Main._round_restarted) goes
 ## through Health, as for everything else.
@@ -165,10 +166,10 @@ func host_apply_hit(sender: int, now_msec: int = -1) -> bool:
 		return false
 	if _distance_from(shooter.weapon.global_position) > data.max_range + HitRules.RANGE_SLACK:
 		return false
-	if not HitRules.spend_token(sender, data, Time.get_ticks_msec() if now_msec < 0 else now_msec):
+	if not HitRules.pay_for_hit(shooter, Time.get_ticks_msec() if now_msec < 0 else now_msec):
 		return false
 	# A barricade that does not take bullets refuses the hit, but the attempt
-	# has cost its token already: probing costs the same as shooting.
+	# has cost its token and its round already: probing costs the same as shooting.
 	if not health.takes(Health.KIND_BULLET):
 		return false
 	health.apply_damage(data.damage, shooter, Health.KIND_BULLET)

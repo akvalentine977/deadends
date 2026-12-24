@@ -1,7 +1,8 @@
 class_name Hud
 extends CanvasLayer
-## Hud -- the in-game overlay: crosshair, health, ammo, kills, wave, section,
-## messages.
+## Hud -- the in-game overlay: crosshair, health, the med kit carried, ammo,
+## kills, wave, section, the difficulty level, messages, the DOWN state and a
+## help act's progress (helping up, or a med kit's heal).
 ##
 ## Purpose: shows the player's state. Everything is built in code inside
 ## _ready(); there is no scene file for it. Game code calls the set_* and
@@ -29,13 +30,48 @@ var message_label: Label
 ## Bottom-middle of the screen: what the use key would do here ("E  close
 ## the door"); empty when nothing is in reach.
 var prompt_label: Label
+## Under the crosshair: the owner's DOWN state with its bleed-out left
+## (set_down); hidden while standing. The flat-screen display of it: in a
+## headset it would be a label fixed in the view or on the wrist.
+var down_label: Label
+## Above the use prompt: the help act's progress, a line and a bar
+## (set_help); hidden when no act is under way.
+var help_label: Label
+var help_bar: ProgressBar
 ## The scope picture (drawn in code): black all round a clear lens circle with a
 ## soft dark edge and a duplex reticle. Hidden unless set_scope(true).
 var scope_overlay: Control
+## Top-middle, under the section line, small: the difficulty level in play
+## ("Difficulty: Hard"), from the start of the run; hidden with no level named
+## (set_difficulty). The flat-screen display of it: in a headset it would be a
+## line on the wrist panel or a sign on the safe room's wall.
+var difficulty_label: Label
+## Bottom-left, above the health line: the med kit carried ("Med kit");
+## hidden when none (set_med_kits). The flat-screen display of it: in a
+## headset it would be a kit on the belt or a line on the wrist panel.
+var med_kit_label: Label
+## The med kit line: its words, its colour, and pixels above the health line.
+const MED_KIT_TEXT: String = "Med kit"
+const MED_KIT_COLOR: Color = Color(1.0, 0.55, 0.55)
+const MED_KIT_RAISE: float = 40.0
 
 ## Font size of every line on the HUD, and of the large centred message.
 const FONT_SIZE: int = 28
 const MESSAGE_FONT_SIZE: int = 48
+## The difficulty line: its font size, its colour, how far below the top
+## edge (under the section line), and its words.
+const DIFFICULTY_FONT_SIZE: int = 18
+const DIFFICULTY_COLOR: Color = Color(0.8, 0.8, 0.8, 0.75)
+const DIFFICULTY_DROP: float = 40.0
+const DIFFICULTY_TEXT: String = "Difficulty: %s"
+## The DOWN state: pixels below the screen's middle, and its colour.
+const DOWN_OFFSET: float = 120.0
+const DOWN_COLOR: Color = Color(1.0, 0.45, 0.35)
+## The help act's line and bar: pixels above the bottom edge (above the use
+## prompt), and the bar's size in pixels.
+const HELP_RAISE: float = 90.0
+const HELP_BAR_RAISE: float = 60.0
+const HELP_BAR_SIZE: Vector2 = Vector2(320.0, 18.0)
 ## The scope picture. The lens circle's width as a share of the screen's height,
 ## and how many straight pieces its edge is drawn with.
 const SCOPE_CIRCLE_SHARE: float = 0.9
@@ -95,16 +131,45 @@ func _ready() -> void:
 	set_process(false)
 	crosshair = _make_label("+", Control.PRESET_CENTER, FONT_SIZE)
 	health_label = _make_label("Health 0 / 0", Control.PRESET_BOTTOM_LEFT, FONT_SIZE)
+	med_kit_label = _make_label(MED_KIT_TEXT, Control.PRESET_BOTTOM_LEFT, FONT_SIZE)
+	med_kit_label.position.y -= MED_KIT_RAISE
+	med_kit_label.add_theme_color_override("font_color", MED_KIT_COLOR)
+	med_kit_label.visible = false
 	ammo_label = _make_label("0 / 0", Control.PRESET_BOTTOM_RIGHT, FONT_SIZE)
 	kills_label = _make_label("Kills 0", Control.PRESET_TOP_RIGHT, FONT_SIZE)
 	wave_label = _make_label("", Control.PRESET_TOP_LEFT, FONT_SIZE)
 	section_label = _make_label("", Control.PRESET_CENTER_TOP, FONT_SIZE)
 	section_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	difficulty_label = _make_label("", Control.PRESET_CENTER_TOP, DIFFICULTY_FONT_SIZE)
+	difficulty_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	difficulty_label.position.y += DIFFICULTY_DROP
+	difficulty_label.add_theme_color_override("font_color", DIFFICULTY_COLOR)
+	difficulty_label.visible = false
 	message_label = _make_label("", Control.PRESET_CENTER, MESSAGE_FONT_SIZE)
 	message_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	message_label.visible = false
 	prompt_label = _make_label("", Control.PRESET_CENTER_BOTTOM, FONT_SIZE)
 	prompt_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	down_label = _make_label("", Control.PRESET_CENTER, FONT_SIZE)
+	down_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	down_label.position.y += DOWN_OFFSET
+	down_label.add_theme_color_override("font_color", DOWN_COLOR)
+	down_label.visible = false
+	help_label = _make_label("", Control.PRESET_CENTER_BOTTOM, FONT_SIZE)
+	help_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	help_label.position.y -= HELP_RAISE
+	help_label.visible = false
+	help_bar = ProgressBar.new()
+	help_bar.show_percentage = false
+	help_bar.min_value = 0.0
+	help_bar.max_value = 1.0
+	help_bar.custom_minimum_size = HELP_BAR_SIZE
+	help_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(help_bar)
+	help_bar.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM, Control.PRESET_MODE_MINSIZE, 24)
+	help_bar.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	help_bar.position.y -= HELP_BAR_RAISE
+	help_bar.visible = false
 
 
 ## A Label with the given preset, font size and a 24-pixel edge margin.
@@ -176,6 +241,20 @@ func set_wave(text: String) -> void:
 ## Shows the section line as given, for example "Section 2 of 5".
 func set_section(text: String) -> void:
 	section_label.text = text
+
+
+## Shows the difficulty level's display name ("Difficulty: Hard"), or hides
+## the line for "" (no level named).
+func set_difficulty(display_name: String) -> void:
+	difficulty_label.text = DIFFICULTY_TEXT % display_name if display_name != "" else ""
+	difficulty_label.visible = display_name != ""
+
+
+## Shows the med kits carried: "Med kit" (with the count when more than one
+## can be carried and more are), or nothing for none.
+func set_med_kits(count: int) -> void:
+	med_kit_label.text = MED_KIT_TEXT if count <= 1 else "%s x%d" % [MED_KIT_TEXT, count]
+	med_kit_label.visible = count > 0
 
 
 ## Shows `text` in the large centred label.
@@ -295,6 +374,22 @@ static func scope_reticle_lines(middle: Vector2, radius: float, screen_height: f
 ## Shows what the use key would do here, or nothing for "".
 func set_prompt(text: String) -> void:
 	prompt_label.text = text
+
+
+## Shows the owner's DOWN state (the words given), or hides it for "".
+func set_down(text: String) -> void:
+	down_label.text = text
+	down_label.visible = text != ""
+
+
+## Shows the help act's progress: `text` and a bar filled to `fraction` (0 to
+## 1); hides both for a fraction below 0.
+func set_help(text: String, fraction: float) -> void:
+	var shown: bool = fraction >= 0.0
+	help_label.text = text
+	help_label.visible = shown
+	help_bar.visible = shown
+	help_bar.value = clampf(fraction, 0.0, 1.0)
 
 
 func _rewrite_ammo() -> void:

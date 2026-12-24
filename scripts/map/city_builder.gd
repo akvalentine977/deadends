@@ -97,7 +97,12 @@ func map_size() -> Vector2:
 ## World position of the middle of square `c`, at ground level. The map is
 ## centred on the world origin; north (y = 0 on the grid) is -Z.
 func cell_center(c: Vector2i) -> Vector3:
-	var size: Vector2 = map_size()
+	return center_of(plan, c)
+
+
+## The same for any plan, without a builder (scripts/pickups.gd plans with it).
+static func center_of(city_plan: CityPlan, c: Vector2i) -> Vector3:
+	var size := Vector2(city_plan.width * CELL_SIZE, city_plan.height * CELL_SIZE)
 	return Vector3((c.x + 0.5) * CELL_SIZE - size.x / 2.0, 0.0, (c.y + 0.5) * CELL_SIZE - size.y / 2.0)
 
 

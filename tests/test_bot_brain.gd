@@ -17,8 +17,6 @@ const NAV_FRAMES: int = 240
 ## Net ids of bots (negative: no person owns them).
 const BOT_A: int = -1
 const BOT_B: int = -2
-## Damage that kills anything in the game at once.
-const LETHAL: float = 100000.0
 ## Metres between the bot and the human in the follow check, and the margin
 ## beyond STOP_DISTANCE within which the bot must end.
 const FOLLOW_GAP: float = 20.0
@@ -131,7 +129,7 @@ func _room_checks() -> void:
 		return
 
 	# Alone (the only other player dead), the brain takes over and the bot stands still.
-	human.health.apply_damage(LETHAL)
+	human.health.kill()
 	await physics_frames(2)
 	var bot: Player = _make_bot(main, BOT_A, 0, ROOM_BOT_AT)
 	await physics_frames(NOTICE_FRAMES)
@@ -191,7 +189,7 @@ func _room_checks() -> void:
 	_stand(human, ROOM_HUMAN_AT)
 	await physics_frames(WATCH_FRAMES / 4)
 	var moving: Vector2 = bot.move_intent
-	bot.health.apply_damage(LETHAL)
+	bot.health.kill()
 	await physics_frames(DEAD_FRAMES)
 	check(moving != Vector2.ZERO, "before dying the bot was walking: move intent expected non-zero, measured %s" % moving)
 	check(not bot.is_alive() and _intents_clear(bot),

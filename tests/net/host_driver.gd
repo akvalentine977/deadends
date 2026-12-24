@@ -116,7 +116,7 @@ func _run() -> void:
 	# Everyone dies, then the host restarts the round.
 	await wait_seconds(1.0)
 	for one: Player in main.all_players():
-		one.health.apply_damage(1000.0)
+		one.health.kill()
 	check(not main.anyone_alive(), "host kills both players")
 	await wait_seconds(1.5)
 	main.restart_round()

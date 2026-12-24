@@ -9,6 +9,8 @@ const SEED: int = 424242
 ## A made-up client id, and the clock the rate checks run on (milliseconds).
 const CLIENT_ID: int = 77
 const T0: int = 1_000_000
+## Rounds the client's gun is given so that the host's count never refuses.
+const ENDLESS_ROUNDS: int = 100000
 
 
 func run() -> void:
@@ -40,6 +42,10 @@ func _run_in_city() -> void:
 	var client: Player = main.players_root.get_node(str(CLIENT_ID))
 	client.reads_input = false
 	client.weapon.data = client.weapon.data.duplicate()
+	# The host now counts the client's rounds; these checks are about the
+	# rate and the range, so its gun is given rounds that do not run out.
+	client.weapon.data.magazine_size = ENDLESS_ROUNDS
+	client.weapon.refill()
 	await physics_frames(2)
 	var data: WeaponData = client.weapon.data
 
@@ -123,7 +129,7 @@ func _run_in_city() -> void:
 	check(not zero_hit, "id 0 (a local call, not a message) is refused, got %s" % str(zero_hit))
 	var host_id_hit: bool = first.host_apply_hit(1, clock)
 	check(not host_id_hit, "id 1 (the host's own shots do not come this way) is refused, got %s" % str(host_id_hit))
-	client.health.apply_damage(1000.0)
+	client.health.kill()
 	var dead_player_hit: bool = first.host_apply_hit(CLIENT_ID, clock)
 	check(not dead_player_hit, "a dead player's hit is refused, got %s" % str(dead_player_hit))
 	client.health.reset()

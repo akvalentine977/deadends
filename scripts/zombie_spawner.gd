@@ -15,7 +15,9 @@ extends Node3D
 ## ... so every machine uses the same names), counts kills, and sends those
 ## network messages. Spawn points are treated as world positions.
 ## Scope: fixed points only. When and how many is decided by whoever sets
-## `budget` (scripts/waves.gd in the game).
+## `budget` (scripts/waves.gd in the game). A zombie's hit points and blow are
+## its scene's as the difficulty level in play scales them
+## (DifficultyData.apply_to_zombie, in _create on every machine).
 
 ## Physics steps between position messages: 3 is 20 a second.
 const SEND_EVERY: int = 3
@@ -146,6 +148,10 @@ func _create(number: int, at: Vector3, puppet: bool) -> Zombie:
 	zombie.name = "Z%d" % number
 	zombie.is_puppet = puppet
 	zombie.position = at
+	# The difficulty level's health and blow, on every machine alike, so a
+	# copy matches the host's zombie from the start (a late joiner's copy then
+	# takes the host's current health: send_world_to).
+	Difficulties.current().apply_to_zombie(zombie)
 	add_child(zombie)
 	if puppet:
 		# A hit made on this machine is reported to the host through the
@@ -246,7 +252,8 @@ func _request_hit(number: int) -> void:
 ## Host: checks one client hit on zombie `number` and applies it. Returns true
 ## when it was applied. Same rules as Barricade.host_apply_hit: a living
 ## player node for the sender, a living zombie, the weapon's range (measured
-## from the shooter's weapon to the zombie), the sender's shared token bucket;
+## from the shooter's weapon to the zombie), the sender's shared token bucket
+## and, for a gun, a round of the host's count (HitRules.pay_for_hit);
 ## the damage is that of the weapon the sender has in hand, as a bullet (as
 ## melee for a blade, whose range is its reach). A hit the zombie's Health
 ## does not take (Health.takes) is refused, after it has spent its token.
@@ -264,10 +271,11 @@ func host_apply_hit(sender: int, number: int, now_msec: int = -1) -> bool:
 	var data: WeaponData = shooter.weapon.data
 	if shooter.weapon.global_position.distance_to(zombie.global_position) > data.max_range + HitRules.RANGE_SLACK:
 		return false
-	if not HitRules.spend_token(sender, data, Time.get_ticks_msec() if now_msec < 0 else now_msec):
+	if not HitRules.pay_for_hit(shooter, Time.get_ticks_msec() if now_msec < 0 else now_msec):
 		return false
 	# A zombie that does not take this kind of hit refuses it, but the attempt
-	# has cost its token already: probing costs the same as shooting.
+	# has cost its token (and, for a gun, its round) already: probing costs
+	# the same as shooting.
 	var kind: StringName = Health.KIND_MELEE if data.melee else Health.KIND_BULLET
 	var health: Health = Health.find_on(zombie)
 	if not health.takes(kind):

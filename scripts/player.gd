@@ -75,9 +75,24 @@ extends CharacterBody3D
 ## way (apply_host_ammo); what it shows then is the host's count, and the
 ## HUD follows. Nobody else is ever sent a player's count. Bots and the
 ## host's own player never send these: their counts are already the host's.
+## Going down (scripts/health.gd; numbers in scripts/down_rules.gd): at zero
+## health the player is down (is_down; still is_alive, not is_standing). Every
+## machine then does the same on Health's went_down (_on_health_went_down):
+## no walking or jumping, no shove, no change of weapon (only looking), the
+## eye and the gun lowered by DownRules.eye_drop, the pistol put in hand if it
+## is carried, firing DownRules.fire_interval_scale times slower
+## (Weapon.interval_scale); with the machete carried instead nothing attacks
+## (may_attack). The host's judge of a client's shots asks may_attack and
+## slows the fire-rate bucket by the same factor (fire_interval_scale), so a
+## modified client firing at the standing rate is refused past the burst.
+## Helped up (got_up) it stands where it lay with the weapon it had before.
+## Other machines lay its capsule down and show the DownMarker label over it
+## (its bleed-out, red when low). While this player holds the use action on a
+## downed teammate (help_wanted_id, scripts/help_acts.gd) it neither fires nor
+## shoves. Signals for the art side: went_down, got_up.
 ## Scope: two carried weapons, no crouch, no picking things up yet.
 
-## Emitted once when health reaches zero.
+## Emitted once when this player is dead (bled out while down, or killed).
 signal died
 ## Emitted when this player starts or stops looking through its gun's scope.
 signal scope_changed(scoped: bool)
@@ -91,6 +106,13 @@ signal weapon_changed(weapon: Weapon)
 ## differed from the one shown, which now shows the host's (the HUD follows by
 ## the weapon's ammo_changed). For a later look on the gun itself.
 signal ammo_corrected(weapon: Weapon)
+## Emitted on every machine when this player goes down (zero health: see
+## scripts/health.gd). For the art side: the fall and the lying pose hang here
+## (the stand-ins: the lowered eye, the tipped capsule, the DownMarker label).
+signal went_down
+## Emitted on every machine when this player is up again from down (helped
+## up, or a new round or section). For the art side: getting up.
+signal got_up
 
 ## What a client's player asked the host about its ammunition, in the order
 ## asked: a shot, a reload, a change of weapon.
@@ -185,6 +207,14 @@ var wants_shove: bool = false
 ## The place (a Weapons.Carry) whose weapon the player wants in hand, or -1
 ## for no change. Acted on, then set back to -1, on the owner's machine.
 var wants_held: int = -1
+## The teammate (its peer_id) this player is holding the use action to help
+## up, or 0: set by scripts/help_acts.gd on the machine that moves this
+## player (want) and on the host (host_hold). While it is set the player
+## neither fires nor shoves, and the host refuses its shots.
+var help_wanted_id: int = 0
+## Going down: the place (a Weapons.Carry) in hand when this player went
+## down, given back when it gets up; -1 when not down.
+var held_before_down: int = -1
 
 ## The shove: how far a zombie may be (metres, feet to feet, on the flat) and
 ## how far to either side of where the player faces (degrees); how far it is
@@ -226,6 +256,14 @@ const ENDLESS: int = -1
 const NAME_HEIGHT: float = 2.1
 const NAME_FONT_SIZE: int = 48
 const NAME_PIXEL_SIZE: float = 0.005
+## The DownMarker over a downed player (other machines): how high above its
+## feet, its size and outline, and its colours, plain and with the bleed-out
+## running low (DownRules.marker_low_seconds). Looks only, a stand-in.
+const DOWN_MARKER_HEIGHT: float = 1.4
+const DOWN_MARKER_FONT_SIZE: int = 64
+const DOWN_MARKER_OUTLINE: int = 12
+const DOWN_MARKER_COLOR: Color = Color(1.0, 0.85, 0.2)
+const DOWN_MARKER_LOW_COLOR: Color = Color(1.0, 0.2, 0.15)
 ## Where, in the head's space, the brief light of another player's shot is
 ## placed: low and to the right of the eye, a little ahead.
 const REMOTE_FLASH_AT: Vector3 = Vector3(0.2, -0.15, -0.5)
@@ -258,6 +296,11 @@ var _gun_view: GunView = null
 var _gun_views: Array[GunView] = [null, null]
 ## Remote copies: the light shown when this player's shot arrives (made once).
 var _remote_flash: MuzzleFlash = null
+## The Head node's height standing (from the scene); lowered while down.
+var _standing_eye: float = 1.6
+## Remote copies: the label over a downed player (DOWN and its bleed-out), or
+## null; made the first time this player goes down.
+var _down_marker: Label3D = null
 
 ## Host, for a client's player: how many ammunition requests (AmmoAsk) the
 ## host has received from its owner, and how many of those, and of its hits,
@@ -314,6 +357,10 @@ func _ready() -> void:
 		gun.reload_finished.connect(_on_gun_reload_finished.bind(carry))
 	health.died.connect(_on_health_died)
 	health.revived.connect(_on_health_revived)
+	health.down_rules = DownRules.current()
+	health.went_down.connect(_on_health_went_down)
+	health.got_up.connect(_on_health_got_up)
+	_standing_eye = head.position.y
 	_net_position = position
 	_net_yaw = rotation.y
 	_base_fov = camera.fov
@@ -353,7 +400,7 @@ func display_name() -> String:
 ## True while this player looks through its gun's scope: alive, the aim
 ## intent held, a gun with a scope, and not in the middle of a reload.
 func is_scoped() -> bool:
-	return wants_aim and is_alive() and weapon.data != null and weapon.data.scope_zoom > 1.0 and not weapon.is_reloading
+	return wants_aim and is_standing() and weapon.data != null and weapon.data.scope_zoom > 1.0 and not weapon.is_reloading
 
 
 ## How many times closer things look right now: the gun's scope_zoom while
@@ -374,10 +421,34 @@ static func zoomed_fov(base_fov: float, zoom: float) -> float:
 	return rad_to_deg(2.0 * atan(tan(deg_to_rad(base_fov) / 2.0) / maxf(zoom, 1.0)))
 
 
-## True when a shove would go off now: alive, a gun in hand (not a blade),
-## and the wait since the last one over (`early` seconds of it forgiven).
+## True when a shove would go off now: standing, not helping a teammate up, a
+## gun in hand (not a blade), and the wait since the last one over (`early`
+## seconds of it forgiven).
 func can_shove(early: float = 0.0) -> bool:
-	return is_alive() and weapon != null and weapon.data != null and not weapon.data.melee and _shove_wait <= early
+	return is_standing() and help_wanted_id == 0 and weapon != null and weapon.data != null and not weapon.data.melee and _shove_wait <= early
+
+
+## True when the weapon in hand may attack now: standing and not helping a
+## teammate up; or down with the pistol in hand (nothing else fires from the
+## ground). The host asks it of its own copy before judging any shot or hit.
+func may_attack() -> bool:
+	if is_standing():
+		return help_wanted_id == 0
+	return is_down() and weapon_kind == Weapons.Kind.PISTOL
+
+
+## What the gun in hand's fire interval is multiplied by now: the rules'
+## fire_interval_scale while down, else 1.
+func fire_interval_scale() -> float:
+	return health.down_rules.fire_interval_scale if is_down() and health.down_rules != null else 1.0
+
+
+## The place (a Weapons.Carry) of the pistol this player carries, or -1.
+func pistol_place() -> int:
+	for carry: int in guns.size():
+		if guns[carry] != null and guns[carry].data == Weapons.data(Weapons.Kind.PISTOL):
+			return carry
+	return -1
 
 
 ## The living zombies a shove made now would push: within SHOVE_REACH on the
@@ -463,6 +534,18 @@ func is_alive() -> bool:
 	return not health.is_dead
 
 
+## True while this player is down: at zero health, not dead, bleeding out
+## (scripts/health.gd). A downed player is still alive.
+func is_down() -> bool:
+	return health.is_down
+
+
+## True for a living player who is not down: the one who can move, use doors,
+## shove and help others.
+func is_standing() -> bool:
+	return not health.is_dead and not health.is_down
+
+
 ## Turns the body left/right and the head up/down by the given angles (radians).
 func look_by(yaw: float, pitch: float) -> void:
 	rotate_y(yaw)
@@ -512,6 +595,7 @@ func _physics_process(delta: float) -> void:
 		_shove_wait -= delta
 	if _keeps_count_for_client():
 		_send_ammo_corrections()
+	_update_down_marker()
 	if not is_local():
 		_follow_network(delta)
 		return
@@ -519,8 +603,9 @@ func _physics_process(delta: float) -> void:
 		if reads_input:
 			_read_input()
 		_move(delta)
-		_change_weapon()
-		_use_shove()
+		if is_standing():
+			_change_weapon()
+			_use_shove()
 		_use_weapon()
 	wants_held = -1
 	_update_scope(delta)
@@ -565,12 +650,14 @@ func _update_scope(delta: float) -> void:
 
 
 func _move(delta: float) -> void:
+	# Down: no walking and no jump; only gravity.
+	var down: bool = is_down()
 	if not is_on_floor():
 		velocity.y -= _gravity * delta
-	elif wants_jump:
+	elif wants_jump and not down:
 		velocity.y = jump_velocity
 
-	var intent: Vector2 = move_intent.limit_length(1.0)
+	var intent: Vector2 = Vector2.ZERO if down else move_intent.limit_length(1.0)
 	# The body only ever turns about the vertical axis, so its basis is level.
 	var wish: Vector3 = (transform.basis.x * intent.x - transform.basis.z * intent.y)
 	var speed: float = sprint_speed if (wants_sprint and intent.y > 0.0) else walk_speed
@@ -578,12 +665,15 @@ func _move(delta: float) -> void:
 	var current := Vector2(velocity.x, velocity.z)
 	var rate: float = ground_acceleration if is_on_floor() else air_acceleration
 	current = current.move_toward(target, rate * delta)
+	if down:
+		current = Vector2.ZERO
 	velocity.x = current.x
 	velocity.z = current.y
 	move_and_slide()
 
 
 ## Owner's machine: acts on the wants_held intent and tells the others.
+## Only while standing (the caller checks); a helper may change weapon.
 func _change_weapon() -> void:
 	if wants_held < 0 or not hold(wants_held):
 		return
@@ -613,6 +703,12 @@ func _use_shove() -> void:
 func _use_weapon() -> void:
 	if wants_reload:
 		weapon.start_reload()
+	if not may_attack():
+		# Down without the pistol in hand, or helping a teammate up: the
+		# trigger does nothing, and no press is remembered for later.
+		_fire_buffer = 0.0
+		_trigger_was_down = wants_fire
+		return
 	var pull: bool = wants_fire
 	if weapon.data != null and not weapon.data.automatic:
 		# Semi-automatic: one shot per press, so only the moment the trigger goes down counts.
@@ -846,20 +942,22 @@ func host_reload() -> bool:
 
 ## Host, for a client's player: its owner took the weapon in `carry` in hand.
 ## The host's copy follows (a reload under way is dropped, as on the owner's
-## machine), and the owner is sent the host's count of both. Returns whether
+## machine), and the owner is sent the host's count of both. Refused while
+## down (a downed player keeps the pistol: a modified client asking gains
+## nothing), and the owner then corrected the same way. Returns whether
 ## anything changed.
 func host_held(carry: int) -> bool:
 	ammo_seen += 1
-	var changed: bool = hold(carry)
+	var changed: bool = is_standing() and hold(carry)
 	for place: int in guns.size():
 		_ammo_dirty[place] = true
 	return changed
 
 
 func _host_take_shot(now_msec: int) -> bool:
-	if not is_alive() or weapon.data == null or weapon.data.melee:
+	if not is_alive() or weapon.data == null or weapon.data.melee or not may_attack():
 		return false
-	if not HitRules.spend_shot(peer_id, weapon.data, Time.get_ticks_msec() if now_msec < 0 else now_msec):
+	if not HitRules.spend_shot(peer_id, weapon.data, Time.get_ticks_msec() if now_msec < 0 else now_msec, fire_interval_scale()):
 		return false
 	if not weapon.host_spend_round(float(RELOAD_SLACK_STEPS) / Engine.physics_ticks_per_second):
 		return false
@@ -995,21 +1093,115 @@ func _receive_shot(to: Vector3) -> void:
 		_flash_remote()
 
 
-# --- Death -----------------------------------------------------------------
+# --- Death, and going down ---------------------------------------------------
 
 func _on_health_died(_source: Node) -> void:
 	velocity = Vector3.ZERO
+	help_wanted_id = 0
+	_show_down_marker(false)
 	if _body_model != null:
 		# A remote copy lies down so the others can see who is out.
-		_body_model.rotation.x = deg_to_rad(90.0)
+		_body_model.rotation = Vector3(deg_to_rad(90.0), 0.0, 0.0)
 		_body_model.position = Vector3(0.0, 0.4, 0.5)
 	died.emit()
 
 
 func _on_health_revived() -> void:
+	_back_on_feet()
 	if _body_model != null:
-		_body_model.rotation.x = 0.0
+		_body_model.rotation = Vector3.ZERO
 		_body_model.position = Vector3(0.0, 0.9, 0.0)
+
+
+## Every machine: this player went down (the host decided; see Health). It
+## stops where it is, the eye drops to the ground (the shots come from there
+## too), the pistol, if carried, is put in hand (a reload or a scope on the
+## gun that was in hand is dropped) and fires DownRules.fire_interval_scale
+## times slower; a player who carries the machete keeps what it has in hand
+## and cannot attack (may_attack). Done the same on every machine, so no
+## message about the weapon is needed. Other machines lay the capsule down and
+## show the DownMarker label over it.
+func _on_health_went_down() -> void:
+	velocity = Vector3.ZERO
+	help_wanted_id = 0
+	held_before_down = held
+	var rules: DownRules = health.down_rules
+	var place: int = pistol_place()
+	if place >= 0 and place != held:
+		hold(place)
+	for gun: Weapon in guns:
+		gun.interval_scale = rules.fire_interval_scale
+	head.position.y = _standing_eye - rules.eye_drop
+	_fire_buffer = 0.0
+	_shove_was_down = wants_shove
+	if _body_model != null:
+		# Lying on its side, lower than a dead one's, so the two differ a little.
+		_body_model.rotation.z = deg_to_rad(90.0)
+		_body_model.position = Vector3(0.0, 0.4, 0.0)
+	_show_down_marker(true)
+	went_down.emit()
+
+
+## Every machine: this player is up again from down (helped up, or a new round
+## or section). It stands where it lay with the weapon it had in hand before.
+## The host then tells every machine what is in hand, so a machine that joined
+## while it was down (and never saw what it held before) agrees.
+func _on_health_got_up() -> void:
+	_back_on_feet()
+	if _body_model != null:
+		_body_model.rotation.z = 0.0
+		_body_model.position = Vector3(0.0, 0.9, 0.0)
+	if multiplayer.is_server():
+		Net.send_ready(self, &"_receive_held", [held])
+	got_up.emit()
+
+
+## Undoes what going down changed: the eye, the slower fire, the weapon in hand.
+func _back_on_feet() -> void:
+	head.position.y = _standing_eye
+	for gun: Weapon in guns:
+		gun.interval_scale = 1.0
+	if held_before_down >= 0 and held_before_down != held:
+		hold(held_before_down)
+	held_before_down = -1
+	_show_down_marker(false)
+
+
+## Remote copies: shows or hides the label over a downed player (made the
+## first time). A 3D label in the world, so a headset shows it the same way.
+func _show_down_marker(shown: bool) -> void:
+	if _body_model == null:
+		return
+	if _down_marker == null:
+		if not shown:
+			return
+		_down_marker = Label3D.new()
+		_down_marker.name = "DownMarker"
+		_down_marker.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+		_down_marker.no_depth_test = true
+		_down_marker.font_size = DOWN_MARKER_FONT_SIZE
+		_down_marker.pixel_size = NAME_PIXEL_SIZE
+		_down_marker.outline_size = DOWN_MARKER_OUTLINE
+		_down_marker.position = Vector3(0.0, DOWN_MARKER_HEIGHT, 0.0)
+		add_child(_down_marker)
+	_down_marker.visible = shown
+	_update_down_marker()
+
+
+## Remote copies, each physics step while down: "DOWN" and the seconds of
+## bleed-out left, in DOWN_MARKER_COLOR, turning DOWN_MARKER_LOW_COLOR when
+## fewer than DownRules.marker_low_seconds are left.
+func _update_down_marker() -> void:
+	if _down_marker == null or not _down_marker.visible:
+		return
+	var left: float = health.bleed_seconds_left()
+	_down_marker.text = "DOWN  %d s" % ceili(left)
+	_down_marker.modulate = DOWN_MARKER_LOW_COLOR if left < health.down_rules.marker_low_seconds else DOWN_MARKER_COLOR
+
+
+## The DownMarker label's text, for tests ("" when there is none or it is hidden).
+func down_marker_text() -> String:
+	return _down_marker.text if _down_marker != null and _down_marker.visible else ""
 
 
 # --- Looks -----------------------------------------------------------------

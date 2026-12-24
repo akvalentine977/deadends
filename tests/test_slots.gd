@@ -152,12 +152,12 @@ func _check_level() -> void:
 	check(apart > 1.0, "the three start apart, nearest two %.2f m" % apart)
 
 	# A round restarted: bots come back with the others, rounds endless again.
-	bot.health.apply_damage(main.LETHAL_DAMAGE)
+	bot.health.kill()
 	bot.weapon.in_reserve = 3
 	await physics_frames(SETTLE_FRAMES)
 	check(not bot.is_alive() and main.anyone_alive(), "a dead bot is dead, and the round goes on for the others")
-	me.health.apply_damage(main.LETHAL_DAMAGE)
-	other.health.apply_damage(main.LETHAL_DAMAGE)
+	me.health.kill()
+	other.health.kill()
 	await physics_frames(SETTLE_FRAMES)
 	check(main.can_restart(), "with the person and every bot dead the round can be restarted, can_restart=%s" % main.can_restart())
 	main.restart_round()
@@ -192,7 +192,7 @@ func _check_level() -> void:
 	main._remove_player_everywhere(Net.bot_id(2))
 	await physics_frames(SETTLE_FRAMES)
 	leaver = main._create_player(LEAVER_ID, Vector3(4.0, 0.0, -6.0), 2, 0.0)
-	leaver.health.apply_damage(main.LETHAL_DAMAGE)
+	leaver.health.kill()
 	main._on_peer_left(LEAVER_ID)
 	await physics_frames(1)
 	back = main.players_root.get_node_or_null(str(Net.bot_id(2))) as Player

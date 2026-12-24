@@ -1,7 +1,7 @@
 class_name Hud
 extends CanvasLayer
 ## Hud -- the in-game overlay: crosshair, health, ammo, kills, wave, section,
-## messages.
+## messages, the DOWN state and a help act's progress.
 ##
 ## Purpose: shows the player's state. Everything is built in code inside
 ## _ready(); there is no scene file for it. Game code calls the set_* and
@@ -29,6 +29,14 @@ var message_label: Label
 ## Bottom-middle of the screen: what the use key would do here ("E  close
 ## the door"); empty when nothing is in reach.
 var prompt_label: Label
+## Under the crosshair: the owner's DOWN state with its bleed-out left
+## (set_down); hidden while standing. The flat-screen display of it: in a
+## headset it would be a label fixed in the view or on the wrist.
+var down_label: Label
+## Above the use prompt: the help act's progress, a line and a bar
+## (set_help); hidden when no act is under way.
+var help_label: Label
+var help_bar: ProgressBar
 ## The scope picture (drawn in code): black all round a clear lens circle with a
 ## soft dark edge and a duplex reticle. Hidden unless set_scope(true).
 var scope_overlay: Control
@@ -36,6 +44,14 @@ var scope_overlay: Control
 ## Font size of every line on the HUD, and of the large centred message.
 const FONT_SIZE: int = 28
 const MESSAGE_FONT_SIZE: int = 48
+## The DOWN state: pixels below the screen's middle, and its colour.
+const DOWN_OFFSET: float = 120.0
+const DOWN_COLOR: Color = Color(1.0, 0.45, 0.35)
+## The help act's line and bar: pixels above the bottom edge (above the use
+## prompt), and the bar's size in pixels.
+const HELP_RAISE: float = 90.0
+const HELP_BAR_RAISE: float = 60.0
+const HELP_BAR_SIZE: Vector2 = Vector2(320.0, 18.0)
 ## The scope picture. The lens circle's width as a share of the screen's height,
 ## and how many straight pieces its edge is drawn with.
 const SCOPE_CIRCLE_SHARE: float = 0.9
@@ -105,6 +121,26 @@ func _ready() -> void:
 	message_label.visible = false
 	prompt_label = _make_label("", Control.PRESET_CENTER_BOTTOM, FONT_SIZE)
 	prompt_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	down_label = _make_label("", Control.PRESET_CENTER, FONT_SIZE)
+	down_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	down_label.position.y += DOWN_OFFSET
+	down_label.add_theme_color_override("font_color", DOWN_COLOR)
+	down_label.visible = false
+	help_label = _make_label("", Control.PRESET_CENTER_BOTTOM, FONT_SIZE)
+	help_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	help_label.position.y -= HELP_RAISE
+	help_label.visible = false
+	help_bar = ProgressBar.new()
+	help_bar.show_percentage = false
+	help_bar.min_value = 0.0
+	help_bar.max_value = 1.0
+	help_bar.custom_minimum_size = HELP_BAR_SIZE
+	help_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(help_bar)
+	help_bar.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM, Control.PRESET_MODE_MINSIZE, 24)
+	help_bar.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	help_bar.position.y -= HELP_BAR_RAISE
+	help_bar.visible = false
 
 
 ## A Label with the given preset, font size and a 24-pixel edge margin.
@@ -295,6 +331,22 @@ static func scope_reticle_lines(middle: Vector2, radius: float, screen_height: f
 ## Shows what the use key would do here, or nothing for "".
 func set_prompt(text: String) -> void:
 	prompt_label.text = text
+
+
+## Shows the owner's DOWN state (the words given), or hides it for "".
+func set_down(text: String) -> void:
+	down_label.text = text
+	down_label.visible = text != ""
+
+
+## Shows the help act's progress: `text` and a bar filled to `fraction` (0 to
+## 1); hides both for a fraction below 0.
+func set_help(text: String, fraction: float) -> void:
+	var shown: bool = fraction >= 0.0
+	help_label.text = text
+	help_label.visible = shown
+	help_bar.visible = shown
+	help_bar.value = clampf(fraction, 0.0, 1.0)
 
 
 func _rewrite_ammo() -> void:

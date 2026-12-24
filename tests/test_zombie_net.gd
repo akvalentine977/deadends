@@ -132,7 +132,7 @@ func _run_in_room() -> void:
 	check(not spawner.host_apply_hit(999, number, clock), "a sender with no player is refused, health=%.1f (unchanged)" % health.health)
 	check(not spawner.host_apply_hit(0, number, clock), "id 0 (a local call, not a message) is refused, health=%.1f (unchanged)" % health.health)
 	check(not spawner.host_apply_hit(1, number, clock), "id 1 (the host's own shots do not come this way) is refused, health=%.1f (unchanged)" % health.health)
-	client.health.apply_damage(1000.0)
+	client.health.kill()
 	check(not spawner.host_apply_hit(CLIENT_ID, number, clock), "a dead player's hit is refused, health=%.1f (unchanged)" % health.health)
 	client.health.reset()
 	check(health.health == level2, "none of those took any health, health=%.1f (was %.1f)" % [health.health, level2])

@@ -46,8 +46,6 @@ const SECTIONS: int = 2
 ## Barricades in section 2 of run SEED, written here on purpose.
 const NEXT_BARRICADES: int = 2
 const OVERALL_LIMIT: float = 70.0
-## Damage that kills a player at once.
-const LETHAL: float = 100000.0
 ## Pistol hits the host takes off Barricade0 in the first section.
 const HITS: int = 3
 ## Seconds a step is given to show up on the other machine.
@@ -182,7 +180,7 @@ func _run_host() -> void:
 	var barricade: Barricade = main.all_barricades()[0]
 	barricade.health.apply_damage(hit * HITS)
 	var remote: Player = main.all_players()[1]
-	remote.health.apply_damage(LETHAL)
+	remote.health.kill()
 	check(not remote.is_alive() and main.player.is_alive(), "the host killed the client's player and its own lives, expected false/true, got %s/%s" % [remote.is_alive(), main.player.is_alive()])
 	go.rpc_id(client_id, "hurt")
 	var hurt: bool = await wait_until(func() -> bool: return _reports.has("hurt"), STEP_WAIT)

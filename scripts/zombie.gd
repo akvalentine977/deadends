@@ -5,7 +5,9 @@ extends CharacterBody3D
 ## Purpose: walks to its target round obstacles, following a path from the
 ## level's navmesh (scripts/level_nav.gd) and walking straight when there is
 ## none; stops at `attack_range` and damages the target on a timer; dies when
-## its Health node dies.
+## its Health node dies. A downed player (scripts/health.gd) is still a target,
+## counted a little further away than he is, so a standing one about as near
+## is chased first (_find_nearest_player).
 ## Networking: the host runs the real zombie. Other machines hold a "puppet"
 ## copy (`is_puppet`) that only glides toward the positions the host sends; its
 ## death arrives through its Health node like any other health change.
@@ -255,7 +257,11 @@ func _door_between(at: Vector3) -> bool:
 	return false
 
 
-## Nearest living node in group "players" by straight-line distance, or null.
+## The living player to chase, or null: the nearest by straight-line
+## distance, a downed player counted DownRules.zombie_prefers_standing_by
+## metres further away than he is. So a standing player about as near (or
+## beside the downed one) is chosen, and a downed one is still chased when
+## nobody standing is near: being down is never safe.
 func _find_nearest_player() -> Node3D:
 	var best: Node3D = null
 	var best_distance: float = INF
@@ -264,6 +270,9 @@ func _find_nearest_player() -> Node3D:
 		if player == null or not player.has_method("is_alive") or not player.call("is_alive"):
 			continue
 		var distance: float = global_position.distance_to(player.global_position)
+		var one := player as Player
+		if one != null and one.is_down():
+			distance += DownRules.current().zombie_prefers_standing_by
 		if distance < best_distance:
 			best_distance = distance
 			best = player

@@ -129,7 +129,7 @@ func _run_in_city() -> void:
 	check(not zero_hit, "id 0 (a local call, not a message) is refused, got %s" % str(zero_hit))
 	var host_id_hit: bool = first.host_apply_hit(1, clock)
 	check(not host_id_hit, "id 1 (the host's own shots do not come this way) is refused, got %s" % str(host_id_hit))
-	client.health.apply_damage(1000.0)
+	client.health.kill()
 	var dead_player_hit: bool = first.host_apply_hit(CLIENT_ID, clock)
 	check(not dead_player_hit, "a dead player's hit is refused, got %s" % str(dead_player_hit))
 	client.health.reset()

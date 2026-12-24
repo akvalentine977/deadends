@@ -39,7 +39,7 @@ func _run() -> void:
 		return
 	var main: Node = level()
 	var spawner: ZombieSpawner = main.spawner
-	main.player.health.apply_damage(1000.0)
+	main.player.health.kill()
 	check(not main.anyone_alive() and not spawner.enabled, "host's player is dead: round over, spawning stopped")
 	check(_restart_allowed(main), "restart is allowed while everyone is dead")
 
@@ -72,7 +72,7 @@ func _run() -> void:
 		"the dead host comes back when the wave is beaten, health=%.0f" % main.player.health.health)
 	check(not main.hud.message_label.visible, "and its death message is gone")
 	check(main.hud.wave_label.text.begins_with("Wave 2 in "), "the HUD counts down to wave 2: '%s'" % main.hud.wave_label.text)
-	main.player.health.apply_damage(1000.0)
+	main.player.health.kill()
 
 	# The client vanishes without saying goodbye.
 	OS.kill(_client_pid)

@@ -33,7 +33,8 @@ extends Node3D
 ## data file's rate on average (0.1 s is 6 steps, 0.08 s alternates 5 and 4).
 ## The carry is never more than one step, and an idle gun banks nothing, so a
 ## first shot after a pause is one shot. Single-shot guns and blades keep a
-## whole number of steps between shots.
+## whole number of steps between shots. `interval_scale` (set by the owner:
+## 2.0 for a downed player) stretches every gun shot's interval.
 ## Melee timing: WeaponData.hit_delay holds a swing's damage back, counted in
 ## physics steps; swung is still emitted when the swing STARTS (see _swing).
 ## Scope: no recoil here (the owner's view does that, scripts/gun_view.gd), no
@@ -83,6 +84,9 @@ signal swung(hits: int)
 
 @export var data: WeaponData
 
+## What the data file's fire_interval is multiplied by (the owner sets it:
+## Player, 2.0 while down by DownRules). 1.0: the data file's rate.
+var interval_scale: float = 1.0
 var in_magazine: int = 0
 var in_reserve: int = 0
 var is_reloading: bool = false
@@ -186,7 +190,7 @@ func try_fire() -> bool:
 			_cooldown = data.fire_interval
 		return false
 	in_magazine -= 1
-	_cooldown = data.fire_interval + _carried_step()
+	_cooldown = data.fire_interval * interval_scale + _carried_step()
 	ammo_changed.emit(in_magazine, in_reserve)
 	fired.emit()
 	for i in data.pellets:

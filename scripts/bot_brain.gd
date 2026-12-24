@@ -21,6 +21,15 @@ extends Node
 ## SAFE_ROOM_FIGHT; outside a closed door in reach it opens it with a use
 ## press; standing at its place it closes the door with a use press only when
 ## every OTHER living player is inside and nobody is in the doorway.
+## Going down (scripts/health.gd): a standing bot with a downed teammate
+## within DownRules.bot_help_range that nobody else is helping goes to him
+## before anything else (it still shoots zombies on the way, as always) and,
+## within reach, stands and holds the use intent until he is up (the level
+## turns that hold into the help act: scripts/help_acts.gd); being hit does not
+## stop it. It never makes for the safe room while any teammate is down, and
+## follows only a standing leader. A downed bot cannot move: it turns to the
+## nearest zombie it can see and fires its pistol (the player allows only the
+## pistol, at the slower rate), reloading when empty.
 ## Networking: runs only where player.is_local() is true (on the host, for a
 ## bot). It sets the player's intent variables and calls look_by(); the player
 ## and the level do the rest. It never calls SafeRoom.use itself: the level
@@ -108,6 +117,15 @@ const AIM_TOLERANCE: float = 4.0
 const WALK_ANGLE: float = 60.0
 ## The pitch limit of the player (look_by clamps to it), degrees.
 const PITCH_LIMIT: float = 89.0
+## Physics layer bit of the world (walls, closed doors): what blocks a downed
+## bot's view of a zombie.
+const WORLD_MASK: int = 1
+## Helping a downed teammate up: the bot walks until it is this many metres
+## inside the reach (DownRules.help_reach) before it holds the use intent,
+## and keeps holding while it is at least this much inside (so it never
+## flickers at the edge).
+const HELP_START_MARGIN: float = 0.6
+const HELP_KEEP_MARGIN: float = 0.15
 
 var _player: Player = null
 ## The wanted direction (radians): body yaw and head pitch.
@@ -142,6 +160,12 @@ var _to_safe_room: bool = false
 var _use_frames: int = 0
 ## True while the player is dead (to start fresh when it comes back).
 var _was_dead: bool = false
+## True while the player is down (the same, when it gets up).
+var _was_down: bool = false
+## The downed teammate this bot is going to, or helping up, or null.
+var _helping: Player = null
+## True while the use intent is held on `_helping` (within reach).
+var _holding_help: bool = false
 
 
 func _ready() -> void:
@@ -179,13 +203,21 @@ func _physics_process(delta: float) -> void:
 			_was_dead = true
 			release()
 		return
-	if _was_dead:
+	if _player.is_down():
+		if not _was_down:
+			_was_down = true
+			release()
+		_tick_downed(delta)
+		return
+	if _was_dead or _was_down:
 		_was_dead = false
+		_was_down = false
 		_reset()
 	_leader = _choose_leader()
 	_tick_combat(delta)
 	_tick_fire_hold()
-	_tick_follow(delta)
+	if not _tick_help(delta):
+		_tick_follow(delta)
 	_tick_stuck(delta)
 	_hold_walk()
 	_turn_toward_wanted(delta)
@@ -207,6 +239,8 @@ func _reset() -> void:
 	_unstick_left = 0.0
 	_to_safe_room = false
 	_use_frames = 0
+	_helping = null
+	_holding_help = false
 	_combat_left = 0.0
 	_mode = "stand"
 	_stuck_left = STUCK_WINDOW
@@ -218,8 +252,9 @@ func _reset() -> void:
 
 # --- Choosing -----------------------------------------------------------------
 
-## The nearest other living player that is not a bot, else the nearest other
-## living player of any kind, else null.
+## The nearest other standing player that is not a bot, else the nearest other
+## standing player of any kind, else null. A downed one is not followed (he
+## is helped up: _tick_help).
 func _choose_leader() -> Player:
 	if level == null or not level.has_method("all_players"):
 		return null
@@ -228,7 +263,7 @@ func _choose_leader() -> Player:
 	var best_any: Player = null
 	var best_any_distance: float = INF
 	for one: Player in level.call("all_players"):
-		if one == _player or not is_instance_valid(one) or not one.is_alive():
+		if one == _player or not is_instance_valid(one) or not one.is_standing():
 			continue
 		var distance: float = one.global_position.distance_to(_player.global_position)
 		if distance < best_any_distance:
@@ -255,7 +290,8 @@ func _tick_combat(delta: float) -> void:
 	if _combat_left > 0.0:
 		return
 	_combat_left += COMBAT_INTERVAL
-	_target = _nearest_zombie()
+	# Down, it shoots only what it can see: it cannot move to get a line.
+	_target = _nearest_zombie(_player.is_down())
 	if _target == null and _leader != null:
 		_target = _barricade_ahead()
 	_player.wants_fire = false
@@ -276,8 +312,9 @@ func _tick_fire_hold() -> void:
 		_player.wants_fire = _target != null and is_instance_valid(_target) and _on_target()
 
 
-## The nearest living node of group "zombies" within range, else null.
-func _nearest_zombie() -> Node3D:
+## The nearest living node of group "zombies" within range, else null. With
+## `in_view`, only one with nothing of the world between the bot's eye and it.
+func _nearest_zombie(in_view: bool = false) -> Node3D:
 	var best: Node3D = null
 	var best_distance: float = SAFE_ROOM_FIGHT if _to_safe_room else FIGHT_RANGE
 	for node: Node in get_tree().get_nodes_in_group("zombies"):
@@ -287,10 +324,17 @@ func _nearest_zombie() -> Node3D:
 		if not zombie.has_method("is_alive") or not bool(zombie.call("is_alive")):
 			continue
 		var distance: float = zombie.global_position.distance_to(_player.global_position)
-		if distance < best_distance:
+		if distance < best_distance and (not in_view or _sees(zombie)):
 			best_distance = distance
 			best = zombie
 	return best
+
+
+## True when nothing of the world (layer 1) is between the bot's eye and the
+## point it would aim at on `node`.
+func _sees(node: Node3D) -> bool:
+	var query := PhysicsRayQueryParameters3D.create(_player.head.global_position, _aim_point(node), WORLD_MASK)
+	return _player.get_world_3d().direct_space_state.intersect_ray(query).is_empty()
 
 
 ## The point to shoot at: a barricade's middle, else a zombie 1 m up.
@@ -466,6 +510,100 @@ func _walk_world(heading: Vector3, sprint: bool) -> void:
 	_player.wants_sprint = sprint
 
 
+# --- Going down and helping up --------------------------------------------------
+
+## One physics step while this bot is down: it cannot move; it turns to the
+## nearest zombie in view and fires its pistol at it (the player fires only
+## the pistol, at the slower rate, and nothing at all with no pistol), and
+## reloads when empty.
+func _tick_downed(delta: float) -> void:
+	_leader = null
+	_to_safe_room = false
+	_player.move_intent = Vector2.ZERO
+	_player.wants_sprint = false
+	_player.wants_jump = false
+	_player.wants_use = false
+	_player.wants_shove = false
+	_tick_combat(delta)
+	_tick_fire_hold()
+	_turn_toward_wanted(delta)
+	_player.wants_reload = _player.weapon != null and _player.weapon.in_magazine <= 0
+
+
+## The downed teammate this bot should help: the nearest within
+## DownRules.bot_help_range that nobody else is helping up, or null.
+func _downed_teammate() -> Player:
+	if level == null or not level.has_method("all_players"):
+		return null
+	var acts: HelpActs = level.get("help") as HelpActs
+	var best: Player = null
+	var best_distance: float = DownRules.current().bot_help_range
+	for one: Player in level.call("all_players"):
+		if one == _player or not is_instance_valid(one) or not one.is_down():
+			continue
+		var helper: Player = acts.helper_of(one) if acts != null else null
+		if helper != null and helper != _player:
+			continue
+		var distance: float = one.global_position.distance_to(_player.global_position)
+		if distance < best_distance:
+			best_distance = distance
+			best = one
+	return best
+
+
+## True while any other player is down: the bot then never makes for the
+## safe room (_tick_safe_room).
+func _anyone_down() -> bool:
+	if level == null or not level.has_method("all_players"):
+		return false
+	for one: Player in level.call("all_players"):
+		if one != _player and is_instance_valid(one) and one.is_down():
+			return true
+	return false
+
+
+## One physics step of helping a downed teammate up, before anything else the
+## bot would do: it goes to him (shooting zombies on the way, as always) and,
+## within reach, stands and holds the use intent until he is up; it keeps on
+## even while being hit. Returns false when there is nobody to help.
+func _tick_help(delta: float) -> bool:
+	var target: Player = _downed_teammate()
+	if target != _helping:
+		_helping = target
+		_holding_help = false
+		_path_left = 0.0
+		_player.wants_use = false
+		_use_frames = 0
+	if target == null:
+		return false
+	var reach: float = DownRules.current().help_reach
+	var distance: float = HelpActs.flat_distance(_player, target)
+	if distance <= reach - HELP_START_MARGIN or (_holding_help and distance <= reach - HELP_KEEP_MARGIN):
+		_holding_help = true
+		_mode = "stand"
+		_player.move_intent = Vector2.ZERO
+		_player.wants_sprint = false
+		_player.wants_use = true
+		# It cannot fire while helping: it watches him.
+		_want_point(target.global_position)
+		return true
+	_holding_help = false
+	_player.wants_use = false
+	_path_left -= delta
+	if _path_left <= 0.0:
+		_path_left = REPATH_INTERVAL
+		_path = LevelNav.path(_player, _player.global_position, target.global_position)
+	_next_point = _next_corner(target.global_position)
+	_mode = "sprint" if distance > SPRINT_DISTANCE else "walk"
+	var aim_target: bool = _target != null and is_instance_valid(_target) and _target_is_live(_target)
+	if aim_target:
+		_want_point(_aim_point(_target))
+	else:
+		_want_point(Vector3(_next_point.x, _player.head.global_position.y, _next_point.z))
+	_walk_world(_next_point - _player.global_position, _mode == "sprint")
+	return true
+
+
 # --- The safe room ------------------------------------------------------------
 
 ## The room that ends this section, or null (the test room has none).
@@ -498,7 +636,8 @@ func _safe_place(room: SafeRoom) -> Vector3:
 ## apply, and the caller follows its leader as usual.
 func _tick_safe_room(delta: float) -> bool:
 	var room: SafeRoom = _safe_room()
-	var wanted: bool = room != null and (room.contains(_leader.global_position) or room.contains(_player.global_position)
+	# Never while a teammate is down: he may still be saved.
+	var wanted: bool = room != null and not _anyone_down() and (room.contains(_leader.global_position) or room.contains(_player.global_position)
 			or _flat_distance(room.door_position()) < SAFE_ROOM_PULL)
 	if wanted != _to_safe_room:
 		_to_safe_room = wanted

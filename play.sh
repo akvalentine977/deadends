@@ -91,6 +91,10 @@ Starting the game (each becomes a game argument):
   -j, --join ADDR   Join the game hosted at ADDR     (--join=ADDR)
   -p, --port N      Network port, 1-65535            (--port=N)
   -S, --seed N      Fix the map seed (whole number)  (--seed=N)
+  -P, --players N   Survivors in the game, 1-4, with -s or -H; bots play the
+                    places no person does          (--players=N)
+  -a, --as NAME     Who to play: Anthony, Jeff, Lynette or Jessica (--name=NAME)
+  -w, --weapon NAME Gun to start with: pistol, shotgun, rifle or sniper (--weapon=NAME)
   -b, --bot         Let a test bot play this copy    (--driver=res://tests/dev/wander_driver.gd)
   -f, --follow      Bot that follows the other player (the bot, plus --follow)
 
@@ -115,6 +119,8 @@ Examples:
   ./play.sh                                  update, then play (opens the menu)
   ./play.sh -s -S 424242                     solo game on map seed 424242
   ./play.sh -H                               two-PC test, PC one: host
+  ./play.sh -H -P 4 -a Jeff                  host a game of four as Jeff; bots play the rest
+  ./play.sh -j ADDRESS -a Lynette            join and take Lynette over from her bot
   ./play.sh -j ADDRESS -f                    two-PC test, PC two: join and follow
   ./play.sh -c                               only update and check, no game
   ./play.sh -- --host --seed=424242          pass game arguments directly
@@ -151,6 +157,15 @@ while (( $# )); do
                       [[ "$2" =~ ^-?[0-9]+$ ]] \
                           || { warn "--seed needs a whole number, not '$2'."; exit 2; }
                       GAME_ARGS+=("--seed=$2"); shift ;;
+        -P|--players) need_value "$@"
+                      [[ "$2" =~ ^[1-4]$ ]] \
+                          || { warn "--players needs a number from 1 to 4, not '$2'."; exit 2; }
+                      GAME_ARGS+=("--players=$2"); shift ;;
+        -a|--as)      need_value "$@"; GAME_ARGS+=("--name=$2"); shift ;;
+        -w|--weapon)  need_value "$@"
+                      [[ "$2" =~ ^(pistol|shotgun|rifle|sniper)$ ]] \
+                          || { warn "--weapon needs pistol, shotgun, rifle or sniper, not '$2'."; exit 2; }
+                      GAME_ARGS+=("--weapon=$2"); shift ;;
         -b|--bot)     BOT=1 ;;
         -f|--follow)  BOT=1; FOLLOW=1 ;;
         -h|--help)    usage; exit 0 ;;

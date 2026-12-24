@@ -1,0 +1,17 @@
+[gd_resource type="Resource" script_class="WeaponData" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/items/weapon_data.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+display_name = "Assault rifle"
+damage = 26.0
+fire_interval = 0.1
+automatic = true
+magazine_size = 30
+starting_reserve = 150
+reload_time = 2.0
+max_range = 120.0
+pellets = 1
+spread_degrees = 1.2
+model_path = "res://scenes/models/rifle_model.tscn"

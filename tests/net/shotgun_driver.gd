@@ -6,11 +6,11 @@ extends NetDriver
 ## Run from the project directory (real time, about 25 s; exit status 0 = pass):
 ##     godot --headless --path . -- --host --port=24721 --driver=res://tests/net/shotgun_driver.gd
 ## What it does: this one file plays both halves. Started with --host it hosts
-## a game on UDP port 24721 whose weapon it sets to the shotgun in code (the same
-## variable `--weapon=shotgun` sets) and starts a second headless copy of the game,
-## with this same file and NO weapon argument, that joins over 127.0.0.1. In order:
-##   1. Both machines' players carry the shotgun's data (the client was told in
-##      the welcome), and the host's copy of the client's player too.
+## a game on UDP port 24721 with the shotgun as its own gun, set in code (the same
+## variable `--weapon=shotgun` sets), and starts a second headless copy of the game,
+## with this same file and `--weapon=shotgun`, that joins over 127.0.0.1. In order:
+##   1. Both machines' players carry the shotgun's data, and the host's copy of
+##      the client's player too (the client's gun reaches the host with its player).
 ##   2. The host puts a zombie (with 5000 hit points, standing still) in front of
 ##      the client. The client fires once with no spread: its 8 pellets all hit
 ##      and the host accepts all 8, each taking the shotgun's 13 (104 in all).
@@ -59,7 +59,7 @@ func _ready() -> void:
 		# This runs before boot.gd acts on --host, so the game is hosted with these.
 		Net.forced_seed = SEED
 		Net.next_level = Net.Level.ROOM
-		Net.next_weapon_kind = Net.WeaponKind.SHOTGUN
+		Net.wanted_weapon = Weapons.Kind.SHOTGUN
 	_watchdog()
 	if is_host:
 		await _run_host()
@@ -121,13 +121,13 @@ func _run_host() -> void:
 	var main: Node = level()
 	var spawner: ZombieSpawner = main.spawner
 	spawner.max_alive = 0
-	check(Net.weapon_kind == Net.WeaponKind.SHOTGUN and main.player.weapon.data.display_name == "Shotgun" and main.player.weapon.data.pellets == PELLETS,
+	check(main.player.weapon_kind == Weapons.Kind.SHOTGUN and main.player.weapon.data.display_name == "Shotgun" and main.player.weapon.data.pellets == PELLETS,
 		"the host's own player has the shotgun: %s, %d pellets" % [main.player.weapon.data.display_name, main.player.weapon.data.pellets])
 
 	_client_pid = OS.create_process(OS.get_executable_path(), PackedStringArray([
 		"--headless", "--path", ProjectSettings.globalize_path("res://"), "--",
-		"--join=127.0.0.1", "--port=%d" % PORT, "--driver=res://tests/net/shotgun_driver.gd"]))
-	check(_client_pid > 0, "client process started (no weapon argument), pid %d" % _client_pid)
+		"--join=127.0.0.1", "--port=%d" % PORT, "--weapon=shotgun", "--driver=res://tests/net/shotgun_driver.gd"]))
+	check(_client_pid > 0, "client process started (with --weapon=shotgun), pid %d" % _client_pid)
 	if _client_pid <= 0:
 		return
 	var joined: bool = await wait_until(func() -> bool: return main.all_players().size() == 2, 20.0)
@@ -147,7 +147,7 @@ func _run_host() -> void:
 		_stop_client()
 		return
 	var theirs: Dictionary = _reports["data"]
-	check(theirs["kind"] == Net.WeaponKind.SHOTGUN and theirs["name"] == "Shotgun" and theirs["pellets"] == PELLETS and theirs["magazine"] == 6,
+	check(theirs["kind"] == Weapons.Kind.SHOTGUN and theirs["name"] == "Shotgun" and theirs["pellets"] == PELLETS and theirs["magazine"] == 6,
 		"the client, given no weapon argument, holds the shotgun from the welcome: %s, %d pellets, %d in the tube, kind %d" \
 			% [theirs["name"], theirs["pellets"], theirs["magazine"], theirs["kind"]])
 
@@ -245,10 +245,10 @@ func _run_client() -> void:
 	var me: Player = main.player
 	var spawner: ZombieSpawner = main.spawner
 	check(Net.mode == Net.Mode.CLIENT and not Net.is_host(), "this machine is a client")
-	check(Net.weapon_kind == Net.WeaponKind.SHOTGUN, "the host's welcome said shotgun, though this machine was started without a weapon argument")
+	check(me.weapon_kind == Weapons.Kind.SHOTGUN, "started with --weapon=shotgun, this machine's own player is of the shotgun kind: kind %d" % me.weapon_kind)
 	check(me.weapon.data.display_name == "Shotgun" and me.weapon.in_magazine == 6 and me.weapon.in_reserve == 36,
 		"the client's player has the shotgun and a full tube: %s %d/%d" % [me.weapon.data.display_name, me.weapon.in_magazine, me.weapon.in_reserve])
-	report.rpc_id(1, "data", {"kind": int(Net.weapon_kind), "name": me.weapon.data.display_name,
+	report.rpc_id(1, "data", {"kind": me.weapon_kind, "name": me.weapon.data.display_name,
 			"pellets": me.weapon.data.pellets, "magazine": me.weapon.in_magazine})
 
 	# Its own copy of the data, with no spread, so every pellet of a shot meets the zombie.

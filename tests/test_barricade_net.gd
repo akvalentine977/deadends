@@ -9,6 +9,8 @@ const SEED: int = 424242
 ## A made-up client id, and the clock the rate checks run on (milliseconds).
 const CLIENT_ID: int = 77
 const T0: int = 1_000_000
+## Rounds the client's gun is given so that the host's count never refuses.
+const ENDLESS_ROUNDS: int = 100000
 
 
 func run() -> void:
@@ -40,6 +42,10 @@ func _run_in_city() -> void:
 	var client: Player = main.players_root.get_node(str(CLIENT_ID))
 	client.reads_input = false
 	client.weapon.data = client.weapon.data.duplicate()
+	# The host now counts the client's rounds; these checks are about the
+	# rate and the range, so its gun is given rounds that do not run out.
+	client.weapon.data.magazine_size = ENDLESS_ROUNDS
+	client.weapon.refill()
 	await physics_frames(2)
 	var data: WeaponData = client.weapon.data
 

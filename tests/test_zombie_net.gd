@@ -7,6 +7,8 @@ extends TestCase
 
 const CLIENT_ID: int = 78
 const T0: int = 5_000_000
+## Rounds the client's gun is given so that the host's count never refuses.
+const ENDLESS_ROUNDS: int = 100000
 
 
 func run() -> void:
@@ -26,6 +28,10 @@ func _run_in_room() -> void:
 	var client: Player = main.players_root.get_node(str(CLIENT_ID))
 	client.reads_input = false
 	client.weapon.data = client.weapon.data.duplicate()
+	# The host now counts the client's rounds; these checks are about the
+	# rate and the range, so its gun is given rounds that do not run out.
+	client.weapon.data.magazine_size = ENDLESS_ROUNDS
+	client.weapon.refill()
 	var data: WeaponData = client.weapon.data
 	# The weapon's fire interval in ms, and half of it: the waits below are the
 	# fire interval and twice the rate.

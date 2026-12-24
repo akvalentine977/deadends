@@ -39,7 +39,11 @@ Shift sprints, E opens and closes a safe room's door, Esc frees the mouse
 pointer (click to take it back). When everyone is dead, Enter on the host's
 machine starts a new round. The pistol carries 12 rounds and 96 spare; both
 are full again at the start of every section and every restarted round, and
-nothing else gives ammunition yet. The start menu's Options page remaps every
+nothing else gives ammunition yet. The host keeps the true count of every
+player's rounds: a client's own screen counts at once, and if the host's
+count ever differs (a shot it refused, a reload cut short) the number shown
+changes to the host's; a shot the host counts as having no round does no
+damage. The start menu's Options page remaps every
 key and mouse button above (the wheel too); it is reachable only from the start
 menu, covers keyboard and mouse only (there is no gamepad support), and saves
 each change at once in the per-user settings file, not in the project folder.
@@ -85,7 +89,9 @@ and who you are: Anthony, Jeff, Lynette or Jessica (placeholder names). Both
 apply to **Play alone** and **Host a game**. Every place no person plays is
 played by a **bot**, which follows the nearest person, shoots zombies and
 barricades, goes into the safe room and closes its door once everyone is
-in; a bot's spare rounds never run out. The names are shown over the other
+in; a bot's spare rounds never run out. A person who takes a bot's place
+keeps the bot's magazines for each weapon of the same kind, with the data
+file's spare rounds. The names are shown over the other
 players' heads. The menu remembers the name you last played and offers it
 first next time, in its own list and among the names a host offers.
 
@@ -307,6 +313,19 @@ frame may move the zombie only once:
 
     godot --headless --path . -- --host --port=24731 --driver=res://tests/net/loadout_driver.gd
 
+A twelfth (about 75 s) is about the host's count of a client's rounds. Three
+clients in turn take a bot's place (the first must get the bot's
+part-empty magazines) and fire a magazine, reload and fire another with the
+pistol, the rifle, the shotgun (its reload cut short by a shot once) and the
+sniper: the client's counts and the host's must be equal and nothing
+refused. A reload dropped by a change of weapon must leave them equal, a
+magazine at the sky must cost the host every round, and two cheats must gain
+nothing: 30 hits sent with the host's magazine empty must not hurt the zombie,
+and 10 reload requests in one frame must load one magazine, no sooner than
+the reload takes:
+
+    godot --headless --path . -- --host --port=24741 --driver=res://tests/net/ammo_driver.gd
+
 A picture of the running game, for checking layout without playing. Leave out
 `--solo` for a picture of the menu; add `--screenshot-overview` to look
 straight down on the whole map, north at the top:
@@ -388,13 +407,29 @@ take it off-screen instead, with nothing appearing on the desktop:
   (`host_apply_hit` on each) requires a living player node for the sender
   (never id 0 or 1) with a weapon, a target that exists and is not dead or
   down, a shooter no further than the weapon's range plus `HitRules.RANGE_SLACK`
-  (measured to the zombie, or to the barricade's near face), and a token in
-  the sender's bucket: one token per pellet, refilled at the weapon's fire
-  rate, holding one extra shot. The bucket is ONE per sender, shared by zombies
+  (measured to the zombie, or to the barricade's near face), and payment:
+  a blade's hit is one token in the sender's bucket; a gun's hit is a pellet
+  of the shot message that went before it, or else a shot of its own. The
+  bucket holds tokens, one per pellet, refilled at the weapon's fire rate,
+  holding one and a half extra shots (room for messages bunched by 50 ms of
+  jitter either way). The bucket is ONE per sender, shared by zombies
   and barricades (one gun). The damage is the sender's own weapon's, the kind
   is always bullet, and the sender is the damage source. A `Health` with a
   `request_relay` (barricade, a client's zombie puppet) and the `Health` of a
   `Zombie` or `Player` take no generic `_request_damage` from clients.
+- Ammunition (`scripts/player.gd`, "the host's count"): the host's copy of a
+  client's two weapons is the true count. The client sends, with no figures,
+  `Player._submit_fired()` once per gun shot (hit or miss, ahead of its
+  hits), `_submit_reload()` when a reload begins and `_submit_held(place)`;
+  all of these and the hit requests are reliable on channel 0, so they arrive
+  in the order sent. A shot the host accepts costs a round and a shot's
+  tokens; a shot or hit with the host's magazine empty is refused. A reload
+  runs on the host's copy for the data file's time and takes nothing from the
+  client; a shot arriving up to `Player.RELOAD_SLACK_STEPS` (0.15 s) before
+  the host's reload ends completes it. The host sends the owner alone its
+  count (`_receive_ammo`) after a refusal, at a reload's end, after a change of
+  weapon, a restock or a join; never per shot. The host's own player and the
+  bots send nothing: their counts are the host's already.
 - How zombies arrive: `scripts/waves.gd` decides when and how many by giving
   the spawner a `budget` to release for each wave;
   `scripts/zombie_spawner.gd` only makes them. `scripts/level_nav.gd` builds

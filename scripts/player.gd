@@ -54,6 +54,27 @@ extends CharacterBody3D
 ## carries nothing, and the host judges from its own copy of that player and
 ## its own count of the wait between shoves. `shoved` is emitted on every
 ## machine, for the look.
+## Ammunition, the host's count: each machine counts the rounds of the
+## players it moves (its own; the host also the bots), so a shot shows at
+## once. For a client's player the HOST's copy of its two Weapon nodes holds
+## the true count, learnt from the data files when the player is made and
+## changed only by the host's rules: the owner's machine sends, carrying
+## nothing, `_submit_fired` once per gun shot (hit or miss, before the shot's
+## hit requests), `_submit_reload` when a reload begins, and `_submit_held`
+## when the weapon in hand changes, all reliable on channel 0, so they and
+## the hit requests arrive in the order sent. The host spends a round for a
+## shot it accepts (host_fired; one per shot, whatever its pellets; a blade
+## has none), pays the shot's hits from it (host_pay_hit), runs the reload
+## on its own copy for the data file's time (host_reload; a shot arriving
+## up to RELOAD_SLACK_STEPS before the host's reload ends completes it), and
+## refuses a shot or hit with nothing in the host's magazine. It sends the
+## owner its count (`_receive_ammo`, with how many requests it had seen) after
+## a refusal, at a reload's end, after a change of weapon, after a restock
+## (respawn: a new round or section) and when a late joiner takes a place;
+## never once per shot. The owner takes it, less any shots still on their
+## way (apply_host_ammo); what it shows then is the host's count, and the
+## HUD follows. Nobody else is ever sent a player's count. Bots and the
+## host's own player never send these: their counts are already the host's.
 ## Scope: two carried weapons, no crouch, no picking things up yet.
 
 ## Emitted once when health reaches zero.
@@ -66,6 +87,14 @@ signal scope_changed(scoped: bool)
 signal shoved(pushed: int)
 ## Emitted on every machine when this player takes its other weapon in hand.
 signal weapon_changed(weapon: Weapon)
+## Owner's machine of a client only: the host's count of `weapon` arrived and
+## differed from the one shown, which now shows the host's (the HUD follows by
+## the weapon's ammo_changed). For a later look on the gun itself.
+signal ammo_corrected(weapon: Weapon)
+
+## What a client's player asked the host about its ammunition, in the order
+## asked: a shot, a reload, a change of weapon.
+enum AmmoAsk { FIRED, RELOAD, HELD }
 
 ## The pistol the owner sees: replace this scene to change the model. Grip at
 ## the scene's origin, barrel along -Z.
@@ -173,6 +202,22 @@ const SHOVE_JITTER: float = 0.15
 const SHOVE_HEIGHT: float = 1.5
 ## Seconds a weapon just taken in hand cannot fire.
 const SWITCH_TIME: float = 0.4
+## The host's count of a client's ammunition (see the header): a shot that
+## arrives while the host's own copy of that client's reload is still
+## running is let complete the steps due within this many physics steps
+## (0.15 s): the reload request and the shot travel at different speeds, so
+## the host's reload may end that much after the client's. First guess,
+## cheap to change; it is also how much sooner than the data file allows a
+## modified client can have its rounds.
+const RELOAD_SLACK_STEPS: int = 9
+## Physics steps after a shot message during which its pellets' hits are paid
+## from that shot (1 s). The hits follow it in the same frame on the same
+## ordered channel, so they arrive with it; this only stops a shot's unused
+## pellets being kept for later. First guess, cheap to change.
+const SHOT_HITS_STEPS: int = 60
+## Most requests the owner's machine remembers as not yet answered: beyond
+## that the oldest are forgotten (the host has long seen them).
+const MAX_PENDING_ASKS: int = 512
 ## Seconds the view takes to zoom in or out when the scope goes up or down.
 const SCOPE_TIME: float = 0.12
 ## A weapon reserve that never runs out (see WeaponData.starting_reserve).
@@ -214,6 +259,24 @@ var _gun_views: Array[GunView] = [null, null]
 ## Remote copies: the light shown when this player's shot arrives (made once).
 var _remote_flash: MuzzleFlash = null
 
+## Host, for a client's player: how many ammunition requests (AmmoAsk) the
+## host has received from its owner, and how many of those, and of its hits,
+## it refused. Tests read them.
+var ammo_seen: int = 0
+var ammo_refusals: int = 0
+## Host, for a client's player: per carried place, whether the owner is to
+## be sent the host's count (at the end of the physics step, and only while
+## that weapon is not reloading).
+var _ammo_dirty: Array[bool] = [false, false]
+## Host, for a client's player: hits still to be paid from the last shot
+## message, and the physics frame after which they lapse.
+var _shot_hits_left: int = 0
+var _shot_hits_until: int = 0
+## Owner's machine of a client: requests sent so far, and those the host has
+## not yet said it has seen: [number, AmmoAsk, carried place].
+var _ammo_sent: int = 0
+var _ammo_pending: Array = []
+
 @onready var head: Node3D = $Head
 @onready var camera: Camera3D = $Head/Camera3D
 @onready var health: Health = $Health
@@ -242,9 +305,13 @@ func _enter_tree() -> void:
 
 func _ready() -> void:
 	add_to_group("players")
-	for gun: Weapon in guns:
+	for carry: int in guns.size():
+		var gun: Weapon = guns[carry]
 		gun.exclude_body(self)
 		gun.shot_fired.connect(_on_shot_fired)
+		gun.fired.connect(_on_gun_fired.bind(carry))
+		gun.reload_started.connect(_on_gun_reload_started.bind(carry))
+		gun.reload_finished.connect(_on_gun_reload_finished.bind(carry))
 	health.died.connect(_on_health_died)
 	health.revived.connect(_on_health_revived)
 	_net_position = position
@@ -372,6 +439,8 @@ func hold(carry: int) -> bool:
 	_show_gun_view(held, false)
 	held = carry
 	weapon = guns[held]
+	# The host's credit for a shot's pellets belongs to the weapon put away.
+	_shot_hits_left = 0
 	# Two places: what was in hand is now the one carried besides.
 	var put_away: int = weapon_kind
 	weapon_kind = other_kind
@@ -441,6 +510,8 @@ func _unhandled_input(event: InputEvent) -> void:
 func _physics_process(delta: float) -> void:
 	if _shove_wait > 0.0:
 		_shove_wait -= delta
+	if _keeps_count_for_client():
+		_send_ammo_corrections()
 	if not is_local():
 		_follow_network(delta)
 		return
@@ -519,6 +590,7 @@ func _change_weapon() -> void:
 	if multiplayer.is_server():
 		Net.send_ready(self, &"_receive_held", [held])
 	else:
+		note_ammo_request(AmmoAsk.HELD, held)
 		_submit_held.rpc_id(1, held)
 
 
@@ -623,13 +695,13 @@ func _receive_shove() -> void:
 # --- Network: the weapon in hand -----------------------------------------
 
 ## Runs on the host: a client's player took its other weapon in hand. The
-## host's copy follows (it judges that client's hits by the weapon in hand)
-## and the others are told.
+## host's copy follows (it judges that client's hits by the weapon in hand,
+## and keeps its count: host_held) and the others are told.
 @rpc("any_peer", "call_remote", "reliable")
 func _submit_held(carry: int) -> void:
 	if not multiplayer.is_server() or multiplayer.get_remote_sender_id() != peer_id:
 		return
-	if hold(carry):
+	if host_held(carry):
 		Net.send_ready(self, &"_receive_held", [held], [peer_id])
 
 
@@ -659,6 +731,243 @@ func _respawn_here(at: Vector3) -> void:
 			_gun_view.equip()
 		if reads_input and not _is_headless():
 			Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+	elif _keeps_count_for_client():
+		# The restock, on the host's count: both full, and the owner is sent
+		# the host's numbers after its own refill (see _send_ammo_corrections).
+		for carry: int in guns.size():
+			guns[carry].refill()
+			_ammo_dirty[carry] = true
+		_shot_hits_left = 0
+
+
+# --- Ammunition: the host's count of a client's rounds ---------------------
+
+## True on the host for a player a client owns: the host's copy of its
+## weapons is then the true count. False for the host's own player and the
+## bots (their weapons are counted where they fire, which is the host) and on
+## every other machine.
+func _keeps_count_for_client() -> bool:
+	return multiplayer.is_server() and not is_local()
+
+
+## A gun in this player's hand fired a shot. A client's own player tells the
+## host, before the shot's hits (Weapon.fired comes first).
+func _on_gun_fired(carry: int) -> void:
+	if multiplayer.is_server():
+		# The host's own player and the bots: the weapon's own count is the host's.
+		return
+	if not is_own():
+		return
+	note_ammo_request(AmmoAsk.FIRED, carry)
+	_submit_fired.rpc_id(1)
+
+
+## A reload began. A client's own player asks the host for the same one.
+func _on_gun_reload_started(_duration: float, carry: int) -> void:
+	if multiplayer.is_server() or not is_own():
+		return
+	note_ammo_request(AmmoAsk.RELOAD, carry)
+	_submit_reload.rpc_id(1)
+
+
+## A reload ended (loaded, cancelled by a shot, dropped by a change of weapon
+## or a restock). On the host, for a client's player: its owner is sent the
+## host's count.
+func _on_gun_reload_finished(carry: int) -> void:
+	if _keeps_count_for_client():
+		_ammo_dirty[carry] = true
+
+
+## Owner's machine of a client: remembers one request sent to the host, so a
+## correction can tell which of them the host had seen when it sent it.
+func note_ammo_request(ask: AmmoAsk, carry: int) -> void:
+	_ammo_sent += 1
+	_ammo_pending.append([_ammo_sent, ask, carry])
+	if _ammo_pending.size() > MAX_PENDING_ASKS:
+		_ammo_pending.pop_front()
+
+
+## Owner's machine: requests the host has not yet said it has seen.
+func pending_ammo_requests() -> int:
+	return _ammo_pending.size()
+
+
+## Host, for a client's player: its owner says a shot went off. Refused (and
+## the owner corrected) when the player is dead, holds a blade, has shot
+## faster than its gun allows (HitRules.spend_shot) or had no round on the
+## host's count (Weapon.host_spend_round, which first completes a reload
+## due within RELOAD_SLACK_STEPS). Accepted: one round spent, and the next
+## hits, up to the gun's pellets, are paid from this shot. `now_msec` is the
+## bucket's clock (-1: now). Returns whether it was accepted.
+func host_fired(now_msec: int = -1) -> bool:
+	if not multiplayer.is_server():
+		return false
+	ammo_seen += 1
+	if _host_take_shot(now_msec):
+		return true
+	_host_refused()
+	return false
+
+
+## Host, for a client's player: pays for one hit of the gun in hand (see
+## HitRules.pay_for_hit): a pellet of the last shot message while it lasts,
+## or else a shot of its own (a round and a shot's tokens), in which case the
+## owner is sent the host's count. False, and the hit refused, when neither
+## can be paid.
+func host_pay_hit(now_msec: int = -1) -> bool:
+	if _shot_hits_left > 0 and Engine.get_physics_frames() <= _shot_hits_until:
+		_shot_hits_left -= 1
+		return true
+	# No shot message paid for this hit: a modified client, or one whose hit
+	# lapsed. Either way the owner is told the count the host now has.
+	_ammo_dirty[held] = true
+	if not _host_take_shot(now_msec):
+		ammo_refusals += 1
+		return false
+	_shot_hits_left -= 1
+	return true
+
+
+## Host, for a client's player: its owner asks for a reload of the weapon in
+## hand. Started on the host's copy by the data file's rules (room in the
+## magazine, spare rounds, none already under way; the pump's wait after a
+## shot is not asked for: start_reload(true)), taking no numbers from the
+## client; the rounds come only when the host's own reload has run its
+## time. Refused (and the owner corrected) otherwise. Returns whether it began.
+func host_reload() -> bool:
+	if not multiplayer.is_server():
+		return false
+	ammo_seen += 1
+	var began: bool = is_alive() and weapon.data != null and not weapon.data.melee and weapon.start_reload(true)
+	if not began:
+		_host_refused()
+	return began
+
+
+## Host, for a client's player: its owner took the weapon in `carry` in hand.
+## The host's copy follows (a reload under way is dropped, as on the owner's
+## machine), and the owner is sent the host's count of both. Returns whether
+## anything changed.
+func host_held(carry: int) -> bool:
+	ammo_seen += 1
+	var changed: bool = hold(carry)
+	for place: int in guns.size():
+		_ammo_dirty[place] = true
+	return changed
+
+
+func _host_take_shot(now_msec: int) -> bool:
+	if not is_alive() or weapon.data == null or weapon.data.melee:
+		return false
+	if not HitRules.spend_shot(peer_id, weapon.data, Time.get_ticks_msec() if now_msec < 0 else now_msec):
+		return false
+	if not weapon.host_spend_round(float(RELOAD_SLACK_STEPS) / Engine.physics_ticks_per_second):
+		return false
+	_shot_hits_left = maxi(weapon.data.pellets, 1)
+	_shot_hits_until = Engine.get_physics_frames() + SHOT_HITS_STEPS
+	return true
+
+
+func _host_refused() -> void:
+	ammo_refusals += 1
+	_ammo_dirty[held] = true
+
+
+## Host: the magazine count of each carried place, with its weapon's data
+## ([data, rounds] in Weapons.Carry order), for a place being taken over.
+func magazines() -> Array:
+	var result: Array = []
+	for gun: Weapon in guns:
+		result.append([gun.data, gun.in_magazine])
+	return result
+
+
+## Host: this player takes over a place: each carried weapon of the same
+## kind as the one the place had (`from`, see magazines()) keeps that one's
+## magazine. Spare rounds stay this player's own (a bot's never run out).
+func take_magazines(from: Array) -> void:
+	for carry: int in mini(guns.size(), from.size()):
+		var was: Array = from[carry]
+		if guns[carry].data == was[0]:
+			guns[carry].set_rounds(int(was[1]), guns[carry].in_reserve)
+
+
+## Host: sends the owner of this client's player the host's count of every
+## carried weapon now (a late joiner, after the message that creates it).
+func send_all_ammo_to_owner() -> void:
+	for carry: int in guns.size():
+		_send_ammo(carry)
+
+
+## Host, each physics step: sends the owner the count of each weapon that
+## changed by the host's own rules (a refusal, a reload's end, a change of
+## weapon, a restock) and is not reloading now; a reload's count is sent
+## when it ends. Never once per shot.
+func _send_ammo_corrections() -> void:
+	for carry: int in guns.size():
+		if _ammo_dirty[carry] and not guns[carry].is_reloading:
+			_ammo_dirty[carry] = false
+			_send_ammo(carry)
+
+
+func _send_ammo(carry: int) -> void:
+	if not _keeps_count_for_client() or not multiplayer.get_peers().has(peer_id):
+		return
+	_receive_ammo.rpc_id(peer_id, carry, guns[carry].in_magazine, guns[carry].in_reserve, ammo_seen)
+
+
+## Runs on a client's own player: the host's count of the weapon in `carry`
+## as it was after the host had seen `seen` of this machine's requests.
+@rpc("authority", "call_remote", "reliable")
+func _receive_ammo(carry: int, magazine: int, reserve: int, seen: int) -> void:
+	apply_host_ammo(carry, magazine, reserve, seen)
+
+
+## Owner's machine: takes the host's count (see _receive_ammo). Requests sent
+## after the host's count was taken are still on their way: shots among them
+## are taken off it (the host will spend them); while a reload or a change of
+## weapon is on its way, the count is left for the host's next one (which
+## that request always brings). With nothing on its way, a reload still
+## running here is dropped (the host's has ended). ammo_corrected when the
+## numbers shown change.
+func apply_host_ammo(carry: int, magazine: int, reserve: int, seen: int) -> void:
+	if not is_own() or carry < 0 or carry >= guns.size() or guns[carry] == null:
+		return
+	while not _ammo_pending.is_empty() and int(_ammo_pending[0][0]) <= seen:
+		_ammo_pending.pop_front()
+	var shots: int = 0
+	for entry: Array in _ammo_pending:
+		var ask: int = entry[1]
+		if ask == AmmoAsk.HELD or (ask == AmmoAsk.RELOAD and int(entry[2]) == carry):
+			return
+		if ask == AmmoAsk.FIRED and int(entry[2]) == carry:
+			shots += 1
+	var gun: Weapon = guns[carry]
+	if shots == 0:
+		gun.drop_reload()
+	if gun.set_rounds(maxi(magazine - shots, 0), reserve):
+		ammo_corrected.emit(gun)
+
+
+# --- Network: ammunition requests, run on the host --------------------------
+
+## A client's player fired a shot (hit or miss). Carries nothing: the host
+## judges it from its own copy (host_fired). Reliable on channel 0, the same
+## ordered channel as the reload request before it and the hits after it.
+@rpc("any_peer", "call_remote", "reliable")
+func _submit_fired() -> void:
+	if not multiplayer.is_server() or multiplayer.get_remote_sender_id() != peer_id:
+		return
+	host_fired()
+
+
+## A client's player began a reload of the weapon in hand. Carries nothing
+## (host_reload).
+@rpc("any_peer", "call_remote", "reliable")
+func _submit_reload() -> void:
+	if not multiplayer.is_server() or multiplayer.get_remote_sender_id() != peer_id:
+		return
+	host_reload()
 
 
 # --- Network: shots, so others see the flash ------------------------------

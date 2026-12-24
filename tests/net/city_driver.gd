@@ -156,10 +156,15 @@ func _stand_before(player: Player, barricade: Barricade) -> void:
 
 
 ## One shot through the player's own trigger, with a full magazine, then the
-## wait the pistol needs.
+## wait the pistol needs. An empty magazine is reloaded first, through the
+## reload intent and for the data file's time: the host counts the rounds.
 func _fire(player: Player) -> void:
 	if player.weapon.in_magazine == 0:
-		player.weapon.refill()
+		player.wants_reload = true
+		await get_tree().physics_frame
+		await get_tree().physics_frame
+		player.wants_reload = false
+		await wait_until(func() -> bool: return not player.weapon.is_reloading, player.weapon.data.reload_time + 2.0)
 	player.wants_fire = true
 	await get_tree().physics_frame
 	await get_tree().physics_frame

@@ -36,15 +36,17 @@ Controls: W A S D move, mouse looks, left button fires (or swings the
 machete), right button aims (a gun with a scope), R reloads, 1 takes the
 secondary weapon in hand and 2 the primary, the mouse wheel changes between
 them, F shoves with a gun in hand, Space jumps,
-Shift sprints, E opens and closes a safe room's door (held beside a downed
-teammate, it helps him up instead: see *Going down* below), Esc frees the mouse
-pointer (click to take it back). When nobody is left standing (everyone dead
+Shift sprints, E (the use action) opens and closes a safe room's door (held
+beside a downed teammate, it helps him up instead: see *Going down* below;
+held with a med kit, it heals: see *Med kits and ammunition boxes*), Esc frees
+the mouse pointer (click to take it back). When nobody is left standing (everyone dead
 or down), Enter on the host's machine starts a new round. The pistol carries
 12 rounds; its spare rounds never run out on easy, normal and hard, and on
 expert and legendary they are counted like every other gun's (the numbers are
 the level's: see *Difficulty*). Every gun is full again at every restarted
 round; a new section gives back what the level's restock says (all of it up
-to hard), and nothing else gives ammunition yet. The host keeps the true count of every
+to hard), and an ammunition box lying in the street tops the spare rounds up
+(see *Med kits and ammunition boxes*). The host keeps the true count of every
 player's rounds: a client's own screen counts at once, and if the host's
 count ever differs (a shot it refused, a reload cut short) the number shown
 changes to the host's; a shot the host counts as having no round does no
@@ -74,7 +76,8 @@ safe room's door, the use action helps the teammate. The screen of a downed
 player says DOWN with the seconds left; everyone else sees him lying on the
 ground under a "DOWN 32 s" label that turns red under 10 s, and is offered
 "Hold E  help NAME up" in reach, with a bar while helping. A player can go down
-any number of times. When nobody is left standing the run has failed: every
+any number of times. A med kit does not help a downed player up: the revive
+does, and costs nothing. When nobody is left standing the run has failed: every
 downed player dies at once and the screen is the usual everyone-dead one, so
 alone with no bots going down ends the run. A restarted round, a new section
 and a beaten wave stand the downed up at full health, as they bring back the
@@ -112,7 +115,9 @@ into. They open that door with E and walk out into the new map. Each room
 also shows a second, darker door on its back wall that never opens: in the
 room that ends a section it stands for the way on, in the room that begins
 one for the way they came in. Barricades, zombies, kills and waves start afresh in each section.
-The rooms hold nothing yet (no supplies, health packs or guns). Everyone
+The rooms hold nothing to pick up, but on the levels that say so (all
+five, as a first guess) entering the next section gives every player and
+bot who carries no med kit one. Everyone
 dying in a section restarts that same section on the host's Enter, as
 before: same map, everyone back at its start, every door closed. Completing the last section ends the run: everyone
 sees "Run complete", and Enter on the host's machine starts a new run.
@@ -122,6 +127,71 @@ worked out from the run's first seed and the section number
 (`Sections.section_seed` in `scripts/sections.gd`), so `--seed=N` gives the
 same run, section after section, on every machine. The old test room
 (`--level=room`) has no finish and no sections.
+
+### Med kits and ammunition boxes
+
+Two things lie in the street, each a stand-in box with a label over it
+(MED KIT: white with a red cross; AMMO: olive), and are taken by **walking
+over them**, with no key: within 1.2 m of one, standing. The host decides
+it, from its own copy of where each player is; when two players reach one
+in the same moment exactly one gets it, and it is gone on every machine.
+
+- A **med kit**: a player carries at most one, and walks past a kit while he
+  has one. Bots take kits too.
+- An **ammunition box** (one kind for every gun): it gives each gun the
+  player carries half of that gun's starting spare rounds on the level,
+  never more than the starting number, and is gone. Spare rounds that never
+  run out (the pistol up to hard) are left alone, and a player with nothing
+  to gain (every counted gun full, or only an endless one) walks past it.
+  Bots never take one: their spare rounds never run out. A downed player
+  takes nothing.
+
+The host lays them when a section starts, from the section's seed (the same
+seed lays the same ones), on the route's streets after the start square,
+spread along it: the route is cut into as many equal stretches as there are
+pickups and one lies on each stretch, never nearer than 4 m to the side of
+its street square (clear of buildings, rubble, barricades and the safe
+room's door). How many comes from the level: kits 3 / 2 / 2 / 1 / 1 and
+boxes 4 / 3 / 3 / 3 / 2 from easy to legendary. A restarted round puts them
+all back, a new section lays new ones, and a player who joins late finds
+the ones still lying. The old test room has none unless the host is started
+with `--room-pickups` (a kit and a box in front of the start, for tests and
+for looking).
+
+Each player and bot starts a run (and a restarted round) with one med kit on
+easy, normal and hard and none on expert and legendary; a player who takes a
+bot's place carries the bot's kit, and a bot taking a leaver's place the
+leaver's. The HUD shows "Med kit" above the health line while one is carried.
+
+**Using a kit**: hold the use action (E) for 3 s. What a hold of the use
+action does, highest first:
+
+1. a downed teammate within reach: help him up (the revive, free);
+2. a safe room's door within reach: a press opens or closes it;
+3. a med kit, on the nearest standing teammate within 2 m who is hurt and
+   whom you face (within 45 degrees of where you look, judged by the host);
+4. a med kit on yourself, when you are hurt.
+
+The screen offers "Hold E to heal Jeff" or "Hold E to heal yourself" only
+when the hold would do that; while held it says "Healing Jeff" or "Healing
+yourself" with the revive's bar from the first moment, and the healed
+teammate sees "Anthony is healing you". At the end the healed one gets 60
+health (never above full) and the kit is spent. Nothing is spent before
+that: letting go, moving out of reach, turning away from the teammate,
+going down or dying (either of you), the teammate getting up to full health
+some other way, or a downed teammate or a door coming into reach (the use
+action then means that) stops it, spends nothing and heals nothing, and the
+next hold starts from zero. While healing you can look and walk (keep in
+reach), not fire or shove. The host times every hold and decides who is
+healed and when a kit is spent; a modified client asking it to heal without
+a kit the host knows of, from across the map, or many times at once gets
+nothing. Bots carrying a kit heal a standing teammate below 40 health within
+20 m, and heal themselves below half health with no zombie within 8 m; a bot
+carrying none walks to a kit within 10 m of it when no teammate who has none
+is nearer to it.
+
+Signals for the art side: `Pickups.picked_up` (what, by whom, where),
+`HelpActs.heal_completed`, and the help act's `help_progress` for the hold.
 
 ### Difficulty
 
@@ -142,7 +212,9 @@ numbers), the waves (size of the first, growth, extra share per extra player,
 seconds between zombies, seconds of rest), each gun's starting spare rounds (a
 scale on its data file's number, which is never changed), whether the
 pistol's spare rounds are endless (easy, normal and hard only), the safe
-room's restock, and every number of going down. Normal is the game as it was
+room's restock, every number of going down, and the med kits and
+ammunition boxes (kits carried at the start, the safe room's kit, how many
+of each lie in a section, a kit's heal and its hold, a box's share). Normal is the game as it was
 before levels existed except for the pistol's endless spare rounds; easy is
 gentler and hard, expert and legendary steeper in every number, a test checks
 the direction of each, and every file must set every number. All of them are
@@ -153,7 +225,9 @@ A game started **without** `--difficulty` (a bare `godot` command, every
 network test and the headless suite) plays the **baseline**,
 `data/difficulty/baseline.tres`: the game exactly as it was before levels
 existed, number for number, the pistol's spare rounds counted. It is not a
-level and cannot be chosen by name; a test pins its numbers.
+level and cannot be chosen by name; a test pins its numbers. On the baseline
+nobody carries a med kit, no pickup is laid and the safe room gives none, so
+the use action is the door and the revive, exactly as before.
 
 ## Play together
 
@@ -244,7 +318,8 @@ same run of cities comes back; `--sections=N` sets how many sections the run
 has, 1 to 9 (default 5; a number outside is held to the nearest limit, and
 anything else is ignored with a warning) on the host or a solo game, and
 joining players are told it by the host; `--level=room` plays in the old
-single room instead of a generated city.
+single room instead of a generated city, and `--room-pickups` lays a med kit
+and an ammunition box in that room (host or solo).
 
 `--bench` (with `--solo`) is the asset bench, for judging a model at real size:
 the old room with every wrapper scene in `scenes/models/` standing in a row
@@ -413,6 +488,19 @@ the host:
 
     godot --headless --path . -- --host --port=24761 --driver=res://tests/net/difficulty_driver.gd
 
+Another (about 40 s) is about med kits and ammunition boxes. The host plays
+a game of three on normal in the test room with its kit and box (it sets
+`--room-pickups` itself), takes a third pickup, and a client joins as Jeff:
+it must find exactly the two still lying and carry the bot's kits (none);
+walking over the kit gives it one, walking over the box tops up the host's
+count of its rifle and its display follows; it heals the host's hurt player
+(offered "Hold E to heal Anthony", healed after the hold time counted on the
+host, the kit spent on both) and itself, and a hold let go spends nothing;
+heal requests with no kit, from across the room and fifty in one frame gain
+nothing beyond one heal; a restart puts the pickups and the starting kit back:
+
+    godot --headless --path . -- --host --port=24771 --driver=res://tests/net/pickups_driver.gd
+
 A picture of the running game, for checking layout without playing. Leave out
 `--solo` for a picture of the menu; add `--screenshot-overview` to look
 straight down on the whole map, north at the top:
@@ -490,7 +578,13 @@ take it off-screen instead, with nothing appearing on the desktop:
   never from the keyboard by game rules, like every other input.
 - Nodes that exchange messages must have the same path on every machine:
   players are `Main/Players/<network id>`, zombies `Main/ZombieSpawner/Z<n>`,
-  barricades `Main/City/Barricade<n>`.
+  barricades `Main/City/Barricade<n>`, the pickups `Main/Pickups`
+  (`scripts/pickups.gd`; its messages carry the section number).
+- Med kits (`Player.med_kits`) are the host's: given and spent only there,
+  told to the owner alone (`Player._receive_med_kits`). Using one is the
+  help act's HEAL kind (`scripts/help_acts.gd`): the request is the same
+  `_submit_help` with the target's id (the sender's own id for a self-heal),
+  and the host decides everything else from its own copies.
 - Hits on zombies and barricades (one rule set, `scripts/hit_rules.gd`): a
   client's shot sends `ZombieSpawner._request_hit(number)` or
   `Barricade._request_hit()` to the host with no figures. The host

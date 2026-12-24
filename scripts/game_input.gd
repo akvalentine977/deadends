@@ -63,7 +63,7 @@ const LABELS: Dictionary = {
 	"fire": "Fire",
 	"aim": "Aim (scope)",
 	"reload": "Reload",
-	"use": "Open or close a door; hold to help a downed teammate up",
+	"use": "Open or close a door; hold to help a downed teammate up or to use a med kit",
 	"shove": "Shove",
 	"weapon_secondary": "Secondary weapon (pistol or machete)",
 	"weapon_primary": "Primary weapon (rifle, shotgun or sniper)",

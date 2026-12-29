@@ -38,3 +38,5 @@ boxes_per_section = 3
 kit_heal_amount = 60.0
 kit_heal_seconds = 3.0
 box_share = 0.5
+pickup_seconds = 2.0
+pile_uses_per_player = 1

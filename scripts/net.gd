@@ -120,7 +120,7 @@ var difficulty: int = Difficulties.BASELINE
 ## The level the next solo or hosted game plays (--difficulty=NAME, and
 ## tests). BASELINE when none was named, which every network test relies on.
 var next_difficulty: int = Difficulties.BASELINE
-## Host: the test room (Level.ROOM) lays a med kit and an ammunition box in
+## Host: the test room (Level.ROOM) lays a med kit and an ammunition pile in
 ## front of the start (scripts/pickups.gd ROOM_PLACES) when true
 ## (--room-pickups, tests and looking); false: none, as it always was. The
 ## city lays the difficulty level's. Joiners are sent the pickups themselves.

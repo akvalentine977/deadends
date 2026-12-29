@@ -1,28 +1,31 @@
 extends NetDriver
-## Network test of med kits and ammunition boxes (scripts/pickups.gd,
-## scripts/help_acts.gd's HEAL kind, the host's kit and ammunition counts in
-## scripts/player.gd).
+## Network test of med kits and ammunition piles (scripts/pickups.gd,
+## scripts/help_acts.gd's HEAL and PICKUP kinds, the host's kit and ammunition
+## counts in scripts/player.gd). Taking by holding is covered in more depth by
+## tests/net/pickup_hold_driver.gd.
 ##
-## Run from the project directory (real time, about 40 s; exit status 0 = pass):
+## Run from the project directory (real time, about 45 s; exit status 0 = pass):
 ##     godot --headless --path . -- --host --port=24771 --driver=res://tests/net/pickups_driver.gd
 ## What it does: this one file plays both halves. Started with --host it hosts
 ## a game of three on normal (a kit to start with; the pistol's spare rounds
 ## endless, the rifle's counted) in the test room with its two pickups
-## (--room-pickups, set here: a med kit and an ammunition box) on UDP port
+## (--room-pickups, set here: a med kit and an ammunition pile) on UDP port
 ## 24771 as Anthony, so Jeff and Lynette are bots. It stops both brains, takes
 ## Jeff's kit away, lays a third pickup (a kit) and has its own player take
-## it, then starts one headless copy of the game that joins over 127.0.0.1 as
-## Jeff. Then, step by step (`go` host to client, `report` client to host):
+## it by holding the use action, then starts one headless copy of the game
+## that joins over 127.0.0.1 as Jeff. Then, step by step (`go` host to
+## client, `report` client to host):
 ##   h. join: from the moment its own player exists the client has exactly
 ##      the pickups still lying (the two, not the one taken before); it
 ##      carries Jeff's bot's kits (none); it is not told Lynette's (the host
 ##      says she carries one; the client's copy says 0).
-##   e. it walks over the kit: the host gives it to the client, the client is
-##      told (its HUD shows it) and sees the kit gone, taken by itself.
+##   e. it walks to the kit and holds the use action: the host gives it to
+##      the client, the client is told (its HUD shows it) and sees the kit
+##      gone, taken by itself. (Moved from walking over it.)
 ##   f. its rifle's spare rounds are cut on the host's count (sent the game's
-##      own way); it walks over the box: the host's count rises by the
-##      level's share and the client's display follows; the endless pistol
-##      is untouched on both; the box is gone on both.
+##      own way); it walks to the pile and holds the use action: the host's
+##      count rises by the level's share and the client's display follows;
+##      the endless pistol is untouched on both; the pile stays on both.
 ##   b. it faces the host's hurt player within reach: it is offered "Hold E
 ##      to heal Anthony", holds the use action, its HUD says "Healing
 ##      Anthony" from the first frame, the host's HUD says "Jeff is healing
@@ -36,8 +39,8 @@ extends NetDriver
 ##      host (for a teammate, for itself); with a kit, for a teammate across
 ##      the room; fifty requests in one frame heal once, with the kit's
 ##      amount, after the full time, and the hold kept after that does not
-##      heal again (one kit, one heal). Not tested, and stated: walking over
-##      a pickup is judged from the position the client reports for its own
+##      heal again (one kit, one heal). Not tested, and stated: reaching a
+##      pickup is judged from the position the client reports for its own
 ##      player, so a client that lies about its position can take a pickup it
 ##      is not at, exactly as it can stand anywhere: the same trust the game
 ##      already places in movement. No message names a pickup.
@@ -82,6 +85,8 @@ const SETTLE: float = 0.5
 const ARRIVED: float = 0.3
 ## Physics steps a hold's time measured on the host may differ by.
 const STEP_SLACK: int = 2
+## Seconds beyond the level's pickup time a hold to take one is given.
+const HOLD_SLACK: float = 2.0
 
 var _is_host: bool = false
 var _pids: Dictionary = {}
@@ -206,8 +211,11 @@ func _run_host() -> void:
 	me.host_set_med_kits(0)
 	var extra: int = pickups.host_place_at(Pickups.Kind.MED_KIT, EXTRA_KIT)
 	_place(me, EXTRA_KIT + Vector3(0.0, 0.05, 0.0))
+	me.wants_use = true
+	await wait_until(func() -> bool: return me.med_kits == 1, data.pickup_seconds + HOLD_SLACK)
+	me.wants_use = false
 	await wait_seconds(SETTLE)
-	check(me.med_kits == 1 and pickups.count() == Pickups.ROOM_PLACES.size(), "(setup) the host's player took the extra kit (%d): kits %d, %d lying" % [extra, me.med_kits, pickups.count()])
+	check(me.med_kits == 1 and pickups.count() == Pickups.ROOM_PLACES.size(), "(setup) the host's player took the extra kit (%d) by holding the use action: kits %d, %d lying" % [extra, me.med_kits, pickups.count()])
 	_place(me, HOST_START)
 	var host_takes: Array[Array] = []
 	pickups.picked_up.connect(func(kind: int, by: Player, _at: Vector3) -> void: host_takes.append([kind, by]))
@@ -234,15 +242,15 @@ func _run_host() -> void:
 	check(int(seen["lynette_kits"]) == 0 and lynette.med_kits == 1,
 		"h: who carries a kit is the host's and the owner's only: the client's copy of Lynette says %d, the host %d" % [int(seen["lynette_kits"]), lynette.med_kits])
 
-	# e. Walking over the kit.
+	# e. Taking the kit by holding the use action.
 	host_takes.clear()
 	seen = await _step(main, "walk_kit")
 	check(remote.med_kits == 1 and pickups.count() == 1 and host_takes.size() == 1 and host_takes[0][1] == remote and int(host_takes[0][0]) == Pickups.Kind.MED_KIT,
-		"e: walking over the kit the client takes it, on the host: kits %d, %d lying, takes %s" % [remote.med_kits, pickups.count(), host_takes])
+		"e: holding the use action at the kit the client takes it, on the host: kits %d, %d lying, takes %s" % [remote.med_kits, pickups.count(), host_takes])
 	check(int(seen.get("kits", -1)) == 1 and bool(seen.get("hud", false)) and int(seen.get("left", -1)) == 1 and bool(seen.get("taken_by_me", false)),
 		"e: and on its own machine: kits %d, HUD shows it %s, %d lying, seen taken by itself %s" % [int(seen.get("kits", -1)), seen.get("hud", false), int(seen.get("left", -1)), seen.get("taken_by_me", false)])
 
-	# f. The box.
+	# f. The pile.
 	var rifle: WeaponData = Weapons.data(Weapons.Kind.RIFLE)
 	var rifle_full: int = data.starting_spare(rifle)
 	var rifle_gun: Weapon = remote.guns[Weapons.Carry.PRIMARY]
@@ -250,10 +258,10 @@ func _run_host() -> void:
 	remote._ammo_dirty[Weapons.Carry.PRIMARY] = true
 	var wanted: int = mini(LOW_SPARE + roundi(data.box_share * rifle_full), rifle_full)
 	seen = await _step(main, "box")
-	check(rifle_gun.in_reserve == wanted and remote.guns[Weapons.Carry.SECONDARY].in_reserve == Player.ENDLESS and pickups.count() == 0,
-		"f: the box tops up the host's count of the rifle by %.2f of %d, the endless pistol untouched: rifle %d (expected %d), pistol %d, %d lying" % [
+	check(rifle_gun.in_reserve == wanted and remote.guns[Weapons.Carry.SECONDARY].in_reserve == Player.ENDLESS and pickups.count() == 1,
+		"f: a use of the pile tops up the host's count of the rifle by %.2f of %d, the endless pistol untouched, and the pile stays: rifle %d (expected %d), pistol %d, %d lying" % [
 			data.box_share, rifle_full, rifle_gun.in_reserve, wanted, remote.guns[Weapons.Carry.SECONDARY].in_reserve, pickups.count()])
-	check(int(seen.get("low_seen", -1)) == LOW_SPARE and int(seen.get("rifle", -1)) == wanted and int(seen.get("pistol", 0)) == Player.ENDLESS and int(seen.get("left", -1)) == 0,
+	check(int(seen.get("low_seen", -1)) == LOW_SPARE and int(seen.get("rifle", -1)) == wanted and int(seen.get("pistol", 0)) == Player.ENDLESS and int(seen.get("left", -1)) == 1,
 		"f: and the client's display follows the host's count: saw %d, then rifle %d, pistol %d, %d lying" % [int(seen.get("low_seen", -1)), int(seen.get("rifle", -1)), int(seen.get("pistol", 0)), int(seen.get("left", -1))])
 
 	# b. The client heals the host's player.
@@ -386,6 +394,18 @@ func _hold(main: Node, me: Player, done: Callable) -> String:
 	return line
 
 
+## Turns to the pickup at `at` (once the walk has settled) and holds the use
+## action to take it until `done` is true (at most the level's pickup time
+## and HOLD_SLACK).
+func _hold_take(me: Player, at: Vector3, done: Callable) -> void:
+	await wait_seconds(SETTLE)
+	var to: Vector3 = at - me.global_position
+	me.rotation.y = atan2(-to.x, -to.z)
+	me.wants_use = true
+	await wait_until(done, data.pickup_seconds + HOLD_SLACK)
+	me.wants_use = false
+
+
 func _run_client() -> void:
 	var loaded: bool = await wait_until(func() -> bool: return level() != null and level().player != null, JOIN_WAIT)
 	check(loaded, "client joins, loads the level and is given its own player")
@@ -414,10 +434,11 @@ func _run_client() -> void:
 		if int(item[1]) == Pickups.Kind.MED_KIT:
 			kit_at = item[2]
 	await _walk(me, kit_at, func() -> bool: return me.med_kits == 1)
+	await _hold_take(me, kit_at, func() -> bool: return me.med_kits == 1)
 	await wait_seconds(SETTLE)
 	report.rpc_id(1, "walk_kit", {"kits": me.med_kits, "hud": main.hud.med_kit_label.visible, "left": pickups.count(), "taken_by_me": taken_by_me[0]})
 
-	# f. The box.
+	# f. The pile.
 	if not await _wait_go("box"):
 		return
 	var rifle_gun: Weapon = me.guns[Weapons.Carry.PRIMARY]
@@ -425,9 +446,10 @@ func _run_client() -> void:
 	var low_seen: int = rifle_gun.in_reserve
 	var box_at: Vector3 = Vector3.INF
 	for item: Array in pickups.items():
-		if int(item[1]) == Pickups.Kind.AMMO_BOX:
+		if int(item[1]) == Pickups.Kind.AMMO_PILE:
 			box_at = item[2]
 	await _walk(me, box_at, func() -> bool: return rifle_gun.in_reserve != LOW_SPARE)
+	await _hold_take(me, box_at, func() -> bool: return rifle_gun.in_reserve != LOW_SPARE)
 	await wait_until(func() -> bool: return rifle_gun.in_reserve != LOW_SPARE, STEP_WAIT)
 	await wait_seconds(SETTLE)
 	report.rpc_id(1, "box", {"low_seen": low_seen, "rifle": rifle_gun.in_reserve, "pistol": me.guns[Weapons.Carry.SECONDARY].in_reserve, "left": pickups.count()})

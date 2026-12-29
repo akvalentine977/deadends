@@ -27,8 +27,11 @@ extends Resource
 ##   med kits and  the starting and safe-room kits (scripts/main.gd), the
 ##   ammunition    pickups laid in each section (scripts/pickups.gd), a kit's
 ##   boxes         heal and its hold (scripts/help_acts.gd), and what a box
-##                 gives (box_topped_up, scripts/player.gd). The baseline
-##                 lays none, gives none and starts everyone with none.
+##                 gives (box_topped_up, scripts/player.gd); the hold that
+##                 takes a pickup and each place's uses of a pile
+##                 (pickup_seconds, pile_uses_per_player). The baseline
+##                 lays none, gives none and starts everyone with none; it
+##                 sets the taking rules too, since they are everyone's.
 ## Adding a number: add the @export var with UNSET as its default, add it to
 ## FIELDS with the direction it moves in from easy to legendary, and set it
 ## in all six files. tests/test_difficulty.gd fails until every file sets it
@@ -87,6 +90,8 @@ const FIELDS: Array[Array] = [
 	["kit_heal_amount", SAME],
 	["kit_heal_seconds", SAME],
 	["box_share", SAME],
+	["pickup_seconds", SAME],
+	["pile_uses_per_player", SAME],
 ]
 ## The spare-round scale field of each Weapons.Kind, in Kind order ("" for a
 ## weapon with no rounds). A test checks it has one entry per kind.
@@ -171,7 +176,7 @@ const SPARE_FIELDS: Array[String] = ["pistol_spare_scale", "shotgun_spare_scale"
 ## physics steps on the host). 0: none (the baseline).
 @export var protect_seconds: float = UNSET
 
-## --- Med kits and ammunition boxes (scripts/pickups.gd lays them in the
+## --- Med kits and ammunition piles (scripts/pickups.gd lays them in the
 ## --- street; scripts/help_acts.gd times the heal; scripts/player.gd holds
 ## --- what a player carries). The baseline sets the counts to 0: nothing. ---
 
@@ -181,17 +186,27 @@ const SPARE_FIELDS: Array[String] = ["pistol_spare_scale", "shotgun_spare_scale"
 ## 1: entering the next section through the safe room gives each player and
 ## bot who carries no med kit one. 0: it gives nothing.
 @export var safe_room_kit: int = -1
-## Med kits, and ammunition boxes, the host lays in the street of each
-## section (Pickups.plan_places spreads them along the route).
+## Med kits, and ammunition piles, the host lays in the street of each
+## section (Pickups.plan_places spreads them along the route). The piles'
+## field keeps its old name, boxes_per_section.
 @export var kits_per_section: int = -1
 @export var boxes_per_section: int = -1
 ## Hit points a med kit gives back (capped at full), and the seconds the use
 ## action is held to use one, on a teammate or on oneself.
 @export var kit_heal_amount: float = UNSET
 @export var kit_heal_seconds: float = UNSET
-## An ammunition box gives each carried counted gun this share of the
+## One use of an ammunition pile (as a box once did) gives each carried counted gun this share of the
 ## level's starting spare rounds of that gun, capped at that number.
 @export var box_share: float = UNSET
+## Seconds the use action is held, without a break, within reach of a
+## pickup and facing it, to take it (scripts/help_acts.gd's PICKUP act). One
+## number for every kind. The rule is everyone's: the baseline sets it too.
+@export var pickup_seconds: float = UNSET
+## Times each place in the game (a person's or a bot's: Player.slot) may use
+## one ammunition pile before it is spent for that place (scripts/pickups.gd).
+## 0: no limit (negative is UNSET, never a real value). The baseline sets it
+## too: the rule is everyone's.
+@export var pile_uses_per_player: int = -1
 
 var _down_rules: DownRules = null
 
@@ -264,6 +279,11 @@ func box_topped_up(data: WeaponData, spare: int) -> int:
 		return spare
 	var full_spare: int = starting_spare(data)
 	return mini(spare + roundi(box_share * full_spare), full_spare)
+
+
+## Physics steps of an unbroken hold that take a pickup (pickup_seconds).
+func pickup_steps() -> int:
+	return DownRules.steps(pickup_seconds)
 
 
 ## Physics steps of an unbroken hold that use a med kit (kit_heal_seconds).

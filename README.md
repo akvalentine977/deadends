@@ -38,15 +38,15 @@ secondary weapon in hand and 2 the primary, the mouse wheel changes between
 them, F shoves with a gun in hand, Space jumps,
 Shift sprints, E (the use action) opens and closes a safe room's door (held
 beside a downed teammate, it helps him up instead: see *Going down* below;
-held with a med kit, it heals: see *Med kits and ammunition boxes*), Esc frees
+held with a med kit, it heals; held beside a pickup, it takes it: see *Med kits and ammunition piles*), Esc frees
 the mouse pointer (click to take it back). When nobody is left standing (everyone dead
 or down), Enter on the host's machine starts a new round. The pistol carries
 12 rounds; its spare rounds never run out on easy, normal and hard, and on
 expert and legendary they are counted like every other gun's (the numbers are
 the level's: see *Difficulty*). Every gun is full again at every restarted
 round; a new section gives back what the level's restock says (all of it up
-to hard), and an ammunition box lying in the street tops the spare rounds up
-(see *Med kits and ammunition boxes*). The host keeps the true count of every
+to hard), and an ammunition pile lying in the street tops the spare rounds up
+(see *Med kits and ammunition piles*). The host keeps the true count of every
 player's rounds: a client's own screen counts at once, and if the host's
 count ever differs (a shot it refused, a reload cut short) the number shown
 changes to the host's; a shot the host counts as having no round does no
@@ -131,23 +131,41 @@ worked out from the run's first seed and the section number
 same run, section after section, on every machine. The old test room
 (`--level=room`) has no finish and no sections.
 
-### Med kits and ammunition boxes
+### Med kits and ammunition piles
 
-Two things lie in the street, each a stand-in box with a label over it
-(MED KIT: white with a red cross; AMMO: olive), and are taken by **walking
-over them**, with no key: within 1.2 m of one, standing. The host decides
-it, from its own copy of where each player is; when two players reach one
-in the same moment exactly one gets it, and it is gone on every machine.
+Two things lie in the street, each a stand-in built of plain boxes with no
+words on it (a med kit: white with a red cross; an ammunition pile: a heap
+of olive boxes). Walking over one does nothing: a player takes one by
+**holding the use action (E) for 2 s** while standing within 1.5 m of it and
+facing it roughly (within 60 degrees either side of where he looks; no aim
+is needed). Letting go, walking out of reach, turning away or going down
+stops it, takes nothing, and the next hold starts from zero. The host times
+the hold and decides it, from its own copy of where each player is and how
+he faces; the screen says "Hold E: med kit" (or "Hold E: ammunition") while
+one may be taken, shows "Taking the med kit" with the revive's bar during
+the hold, and says why not when it may not be: "Med kit: Carrying one",
+"Ammunition: Already used", "Ammunition: Nothing to gain".
 
-- A **med kit**: a player carries at most one, and walks past a kit while he
-  has one. Bots take kits too.
-- An **ammunition box** (one kind for every gun): it gives each gun the
-  player carries half of that gun's starting spare rounds on the level,
-  never more than the starting number, and is gone. Spare rounds that never
-  run out (the pistol up to hard) are left alone, and a player with nothing
-  to gain (every counted gun full, or only an endless one) walks past it.
-  Bots never take one: their spare rounds never run out. A downed player
-  takes nothing.
+Within 4 m of the player your screen shows, a pickup glows: warm and bright
+when he may take it, a faint cold grey when he may not (carrying a kit, his
+use of that pile spent, nothing to gain, down). It is a look on your own
+screen only; others see their own.
+
+- A **med kit** is a single item: a player carries at most one, takes it,
+  and it is gone on every machine. When two hold on one, the first keeps it.
+  Bots take kits too, the same way (they hold the use action beside it, and
+  never while a living zombie is within 8 m of them).
+- An **ammunition pile** (one kind for every gun) stays where it lies. Each
+  use gives each gun the player carries half of that gun's starting spare
+  rounds on the level, never more than the starting number. Each **place in
+  the game** (Anthony, Jeff, Lynette, Jessica) may use a given pile once
+  (`pile_uses_per_player` in the level's file; 0 means no limit), counted by
+  place, so taking over a bot's place, or leaving and rejoining, gives no
+  second use; a bot's place counts like anyone's. A use that would give
+  nothing (every counted gun full, or only an endless one) is refused and
+  does not spend it. Bots never use one: their spare rounds never run out.
+  The uses are forgotten when a round restarts and with each new section's
+  piles.
 
 The host lays them when a section starts, from the section's seed (the same
 seed lays the same ones), on the route's streets after the start square,
@@ -155,11 +173,11 @@ spread along it: the route is cut into as many equal stretches as there are
 pickups and one lies on each stretch, never nearer than 4 m to the side of
 its street square (clear of buildings, rubble, barricades and the safe
 room's door). How many comes from the level: kits 3 / 2 / 2 / 1 / 1 and
-boxes 4 / 3 / 3 / 3 / 2 from easy to legendary. A restarted round puts them
+piles 4 / 3 / 3 / 3 / 2 from easy to legendary. A restarted round puts them
 all back, a new section lays new ones, and a player who joins late finds
-the ones still lying. The old test room has none unless the host is started
-with `--room-pickups` (a kit and a box in front of the start, for tests and
-for looking).
+the ones still lying and knows which piles his place has used. The old test
+room has none unless the host is started with `--room-pickups` (a kit and a
+pile in front of the start, for tests and for looking).
 
 Each player and bot starts a run (and a restarted round) with one med kit on
 easy, normal and hard and none on expert and legendary; a player who takes a
@@ -170,10 +188,14 @@ leaver's. The HUD shows "Med kit" above the health line while one is carried.
 action does, highest first:
 
 1. a downed teammate within reach: help him up (the revive, free);
-2. a safe room's door within reach: a press opens or closes it;
-3. a med kit, on the nearest standing teammate within 2 m who is hurt and
+2. a pickup within reach that you face and may take: take it;
+3. a safe room's door within reach: a press opens or closes it;
+4. a med kit, on the nearest standing teammate within 2 m who is hurt and
    whom you face (within 45 degrees of where you look, judged by the host);
-4. a med kit on yourself, when you are hurt.
+5. a med kit on yourself, when you are hurt.
+
+(The door stays above the kit: otherwise a hurt player carrying a kit could
+never work a door, his own heal claiming every press.)
 
 The screen offers "Hold E to heal Jeff" or "Hold E to heal yourself" only
 when the hold would do that; while held it says "Healing Jeff" or "Healing
@@ -191,15 +213,17 @@ healed and when a kit is spent; a modified client asking it to heal without
 a kit the host knows of, from across the map, or many times at once gets
 nothing. Bots carrying a kit heal a standing teammate below 40 health within
 20 m, and heal themselves below half health with no zombie within 8 m; a bot
-carrying none walks to a kit within 10 m of it when no teammate who has none
-is nearer to it. A bot holds the use action for a kit only while it means
+carrying none goes to a kit within 10 m of it when no teammate who has none
+is nearer to it, and holds the use action beside it to take it. A bot holds the use action for a kit only while it means
 the heal the bot wants (it follows the same order as everyone): to heal
 itself it first turns away from a hurt teammate in front of it, and going to
 heal a teammate it walks on up to him while another hurt one is nearer in
 front of it.
 
-Signals for the art side: `Pickups.picked_up` (what, by whom, where),
-`HelpActs.heal_completed`, and the help act's `help_progress` for the hold.
+Signals for the art side: `Pickups.picked_up` (what, by whom, where; for a
+pile, each use), `Pickups.highlight_changed` (a pickup's glow on this
+screen), `HelpActs.heal_completed`, and the help act's `help_progress` for
+the hold (a pickup's hold too, its target empty).
 
 ### Difficulty
 
@@ -222,8 +246,10 @@ seconds between zombies, seconds of rest), each gun's starting spare rounds (a
 scale on its data file's number, which is never changed), whether the
 pistol's spare rounds are endless (easy, normal and hard only), the safe
 room's restock, every number of going down, and the med kits and
-ammunition boxes (kits carried at the start, the safe room's kit, how many
-of each lie in a section, a kit's heal and its hold, a box's share). Normal is the game as it was
+ammunition piles (kits carried at the start, the safe room's kit, how many
+of each lie in a section, a kit's heal and its hold, a pile's share; the
+2 s hold that takes a pickup and the one use of a pile per place are the
+same on every level and the baseline). Normal is the game as it was
 before levels existed except for the pistol's endless spare rounds; easy is
 gentler and hard, expert and legendary steeper in every number, a test checks
 the direction of each, and every file must set every number. All of them are
@@ -328,7 +354,7 @@ has, 1 to 9 (default 5; a number outside is held to the nearest limit, and
 anything else is ignored with a warning) on the host or a solo game, and
 joining players are told it by the host; `--level=room` plays in the old
 single room instead of a generated city, and `--room-pickups` lays a med kit
-and an ammunition box in that room (host or solo).
+and an ammunition pile in that room (host or solo).
 
 `--bench` (with `--solo`) is the asset bench, for judging a model at real size:
 the old room with every wrapper scene in `scenes/models/` standing in a row
@@ -513,12 +539,12 @@ the host:
 
     godot --headless --path . -- --host --port=24761 --driver=res://tests/net/difficulty_driver.gd
 
-Another (about 40 s) is about med kits and ammunition boxes. The host plays
-a game of three on normal in the test room with its kit and box (it sets
+Another (about 45 s) is about med kits and ammunition piles. The host plays
+a game of three on normal in the test room with its kit and pile (it sets
 `--room-pickups` itself), takes a third pickup, and a client joins as Jeff:
 it must find exactly the two still lying and carry the bot's kits (none);
-walking over the kit gives it one, walking over the box tops up the host's
-count of its rifle and its display follows; it heals the host's hurt player
+holding the use action at the kit gives it one, holding it at the pile tops
+up the host's count of its rifle (the pile stays) and its display follows; it heals the host's hurt player
 (offered "Hold E to heal Anthony", healed after the hold time counted on the
 host, the kit spent on both) and itself, and a hold let go spends nothing;
 heal requests with no kit, from across the room and fifty in one frame gain
@@ -546,6 +572,23 @@ second client joining late, during a lengthened protection, already knows of
 it in the call that adds its own player and sees it end:
 
     godot --headless --path . -- --host --port=24791 --driver=res://tests/net/protect_driver.gd
+
+Another (about 30 s) is about taking pickups by holding the use action, on
+the baseline in the test room with its kit and pile. A client joins as Jeff
+and holds the use action at the kit: the host gives it after exactly the
+2 s hold, counted on the host, and it is gone on both machines; it holds at
+the pile with its rifle cut short: the host's count rises, the pile stays on
+both, and a second hold gives nothing and the client's screen says
+"Ammunition: Already used". Its take message sent ten times in one frame
+takes nothing early and at most one kit, and every message of the host's
+forged back to the host changes nothing. Then the client leaves, the bot in
+Jeff's place is refused the pile too, and a second client takes the place
+back from the bot: it finds the pile still there and the kit gone from the
+moment its player exists, knows its place has used the pile, and its hold
+gives nothing (the ERROR lines "not allowed" on the host are the forged
+messages being refused):
+
+    godot --headless --path . -- --host --port=24801 --driver=res://tests/net/pickup_hold_driver.gd
 
 A measurement, not a test: how often a player helped up by the bots goes down
 again within 5 s, with clear-first and the protection off or on, on a real

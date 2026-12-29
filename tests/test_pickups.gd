@@ -21,13 +21,16 @@ extends TestCase
 ##      does not stand a downed player up (the revive does, and the kit stays).
 ##   d. no kit, no heal (a teammate or oneself); one kit cannot heal twice
 ##      (fifty holds in one step, a second hold during a heal under way).
-##   e. walking over a kit takes it once (two players on it in the same
-##      physics step: exactly one has it); a player carrying one, and a
-##      downed one, leave it; the HUD shows the kit carried.
-##   f. a box tops up each counted gun by the level's share, capped, on the
-##      host's count (and marks the owner to be told); left alone by a player
-##      with nothing to gain, a bot, a downed player; an endless pistol is
-##      untouched and a player whose only gun short is endless takes none.
+##   e. holding the use action takes a kit (two players holding on one kit in
+##      the same physics steps: exactly one has it); a player carrying one,
+##      and a downed one, are refused and it stays; the HUD shows the kit
+##      carried. (Moved from walking over it: tests/test_pickup_hold.gd
+##      shows walking over takes nothing.)
+##   f. a pile's use tops up each counted gun by the level's share, capped, on
+##      the host's count (and marks the owner to be told), and the pile
+##      stays; refused (nothing given, nothing spent) for a player with
+##      nothing to gain, a bot, a downed player; an endless pistol is
+##      untouched and a player whose only gun short is endless is refused.
 ##   g. the same seed lays the same pickups; each on a street square of the
 ##      route (never the start), clear of its edges; counts match the level;
 ##      spread along the route by the stated rule; on a built map none is
@@ -36,8 +39,9 @@ extends TestCase
 ##      through the safe room lays new pickups and gives a kit to whoever has
 ##      none (and no second one).
 ##   j. bots: a hurt bot heals itself; a bot heals a badly hurt teammate; a
-##      bot walks to a kit near it when nobody nearer needs it, and not when
-##      somebody does; a bot's kit goes where it means it to (itself, not a
+##      bot goes to a kit near it and takes it by holding the use intent when
+##      nobody nearer needs it, and not when somebody does; a bot's kit goes
+##      where it means it to (itself, not a
 ##      mildly hurt teammate in front of it; the badly hurt teammate it went
 ##      to, not a mildly hurt one nearer in front of it).
 ##   k. a heal under way when the section completes ends without spending
@@ -76,7 +80,7 @@ const SOLID_PROBE: float = 0.3
 ## Where the room checks stand: clear of the room's crates.
 const SPOT := Vector3(0.0, 0.05, 3.0)
 ## Seconds given to a bot to heal itself, to walk to and heal a teammate,
-## to walk to a kit.
+## to walk to a kit (the hold that takes it is added: _bot_kit_frames).
 const BOT_SELF_SECONDS: float = 6.0
 const BOT_OTHER_SECONDS: float = 12.0
 const BOT_KIT_SECONDS: float = 8.0
@@ -499,44 +503,66 @@ func _check_e_walk_over() -> void:
 	_place(a, kit_at + Vector3(-0.4, 0.05, 0.0))
 	_place(b, kit_at + Vector3(0.4, 0.05, 0.0))
 	pickups.host_place_at(Pickups.Kind.MED_KIT, kit_at)
+	_face(a, kit_at)
+	_face(b, kit_at)
 	await physics_frames(SETTLE_FRAMES)
+	main.help.host_hold_take(a)
+	main.help.host_hold_take(b)
+	await physics_frames(_take_steps() + MARGIN_FRAMES)
+	main.help.host_hold(a, 0)
+	main.help.host_hold(b, 0)
+	await physics_frames(1)
 	check(pickups.count() == 0 and a.med_kits + b.med_kits == 1 and takes.size() == 1,
-		"e: two players on a kit in the same step: exactly one has it: %d and %d, %d left, %d taken" % [a.med_kits, b.med_kits, pickups.count(), takes.size()])
-	# A player already carrying one leaves it.
+		"e: two players holding the use action on a kit in the same steps: exactly one has it: %d and %d, %d left, %d taken" % [a.med_kits, b.med_kits, pickups.count(), takes.size()])
+	# A player already carrying one is refused.
 	var full: Player = a if a.med_kits == 1 else b
 	var empty: Player = b if full == a else a
 	_place(empty, Vector3(10.0, 0.05, 10.0))
 	pickups.host_place_at(Pickups.Kind.MED_KIT, full.global_position - Vector3(0.0, 0.05, 0.0))
-	await physics_frames(SETTLE_FRAMES)
-	check(pickups.count() == 1 and full.med_kits == Player.MAX_MED_KITS, "e: a player already carrying %d leaves it: %d left, he has %d" % [Player.MAX_MED_KITS, pickups.count(), full.med_kits])
+	await _hold_take(main, full)
+	check(pickups.count() == 1 and full.med_kits == Player.MAX_MED_KITS, "e: a player already carrying %d is refused: %d left, he has %d" % [Player.MAX_MED_KITS, pickups.count(), full.med_kits])
 	# A downed player takes nothing.
 	_place(full, Vector3(10.0, 0.05, -2.0))
 	_place(empty, pickups.items()[0][2] + Vector3(0.0, 0.05, 0.0))
 	_down(empty)
-	await physics_frames(SETTLE_FRAMES)
-	check(pickups.count() == 1 and empty.med_kits == 0, "e: a downed player lying on it takes nothing: %d left, he has %d" % [pickups.count(), empty.med_kits])
+	await _hold_take(main, empty)
+	check(pickups.count() == 1 and empty.med_kits == 0, "e: a downed player lying on it and holding takes nothing: %d left, he has %d" % [pickups.count(), empty.med_kits])
 	empty.health.host_get_up(DownRules.current().revive_health)
 	_place(empty, Vector3(10.0, 0.05, 2.0))
-	# Walking over it: the host's own player, by its move intent.
+	# The host's own player, by its use intent, in reach and facing it.
 	me.host_set_med_kits(0)
 	var target: Vector3 = pickups.items()[0][2]
-	_place(me, target + Vector3(0.0, 0.05, 3.0))
+	_place(me, target + Vector3(0.0, 0.05, Pickups.REACH * 0.5))
 	_face(me, target + Vector3(0.0, 0.05, 0.0))
 	await physics_frames(SETTLE_FRAMES)
 	check(not main.hud.med_kit_label.visible, "e: (setup) carrying none, the HUD shows no kit")
 	takes.clear()
-	me.move_intent = Vector2(0.0, 1.0)
-	await _steps_until(func() -> bool: return me.med_kits == 1, PHYSICS_FPS * 2)
-	me.move_intent = Vector2.ZERO
-	var reach_at_take: float = Vector2(takes[0][3].x - target.x, takes[0][3].z - target.z).length() if takes.size() == 1 else -1.0
-	check(me.med_kits == 1 and pickups.count() == 0 and takes.size() == 1 and takes[0][0] == Pickups.Kind.MED_KIT and takes[0][1] == me and reach_at_take <= Pickups.REACH + 0.01,
-		"e: walking over it takes it, within %.1f m: kits %d, %d left, taken at %.2f m" % [Pickups.REACH, me.med_kits, pickups.count(), reach_at_take])
+	me.wants_use = true
+	await _steps_until(func() -> bool: return me.med_kits == 1, _take_steps() + PHYSICS_FPS)
+	me.wants_use = false
+	check(me.med_kits == 1 and pickups.count() == 0 and takes.size() == 1 and takes[0][0] == Pickups.Kind.MED_KIT and takes[0][1] == me,
+		"e: holding the use action %.1f m from it takes it: kits %d, %d left, %d taken" % [Pickups.REACH * 0.5, me.med_kits, pickups.count(), takes.size()])
 	check(main.hud.med_kit_label.visible and main.hud.med_kit_label.text == main.hud.MED_KIT_TEXT,
 		"e: the HUD shows the kit carried: %s '%s'" % [main.hud.med_kit_label.visible, main.hud.med_kit_label.text])
 	await _free_level(main)
 
 
-# --- f. Ammunition boxes -----------------------------------------------------------
+## Physics steps of the hold that takes a pickup on the level in play.
+func _take_steps() -> int:
+	return Difficulties.current().pickup_steps()
+
+
+## `one` (a player the host keeps) holds the use action to take a pickup for
+## the full time and a margin, then lets go.
+func _hold_take(main: Node3D, one: Player) -> void:
+	await physics_frames(SETTLE_FRAMES)
+	main.help.host_hold_take(one)
+	await physics_frames(_take_steps() + MARGIN_FRAMES)
+	main.help.host_hold(one, 0)
+	await physics_frames(1)
+
+
+# --- f. Ammunition piles -----------------------------------------------------------
 
 func _spares(one: Player) -> Array[int]:
 	return [one.guns[Weapons.Carry.SECONDARY].in_reserve, one.guns[Weapons.Carry.PRIMARY].in_reserve]
@@ -567,45 +593,50 @@ func _check_f_box() -> void:
 		if by == client:
 			dirty_at_take.append(client._ammo_dirty.duplicate())
 	pickups.picked_up.connect(on_take)
-	pickups.host_place_at(Pickups.Kind.AMMO_BOX, SPOT - Vector3(0.0, 0.05, 0.0))
-	await physics_frames(SETTLE_FRAMES)
+	var first: int = pickups.host_place_at(Pickups.Kind.AMMO_PILE, SPOT - Vector3(0.0, 0.05, 0.0))
+	await _hold_take(main, client)
 	pickups.picked_up.disconnect(on_take)
 	var wanted: Array[int] = [mini(low_pistol + roundi(data.box_share * pistol_full), pistol_full), mini(low_rifle + roundi(data.box_share * rifle_full), rifle_full)]
-	check(_spares(client) == wanted and wanted[1] == rifle_full and pickups.count() == 0,
-		"f: expert: a box gives each counted gun %.2f of its starting spare, capped: %s, expected %s (rifle capped at %d), %d left" % [data.box_share, _spares(client), wanted, rifle_full, pickups.count()])
+	check(_spares(client) == wanted and wanted[1] == rifle_full and pickups.count() == 1,
+		"f: expert: a pile's use gives each counted gun %.2f of its starting spare, capped, and the pile stays: %s, expected %s (rifle capped at %d), %d lying" % [data.box_share, _spares(client), wanted, rifle_full, pickups.count()])
 	check(dirty_at_take.size() == 1 and dirty_at_take[0] == [true, true], "f: and the owner is to be sent the host's count of both (the correction path): %s" % [dirty_at_take])
 	check(client.guns[Weapons.Carry.SECONDARY].in_magazine == pistol.magazine_size and client.guns[Weapons.Carry.PRIMARY].in_magazine == rifle.magazine_size,
 		"f: the magazines are untouched")
-	# Full: nothing to gain, the box stays.
+	# Full: nothing to gain, refused, and nothing spent.
 	client.guns[Weapons.Carry.SECONDARY].set_rounds(pistol.magazine_size, pistol_full)
 	client.guns[Weapons.Carry.PRIMARY].set_rounds(rifle.magazine_size, rifle_full)
-	pickups.host_place_at(Pickups.Kind.AMMO_BOX, SPOT - Vector3(0.0, 0.05, 0.0))
-	await physics_frames(SETTLE_FRAMES)
-	check(pickups.count() == 1 and _spares(client) == [pistol_full, rifle_full], "f: a player with nothing to gain leaves it: %d left, %s" % [pickups.count(), _spares(client)])
-	# A bot (endless spare rounds) leaves it.
+	var second: int = pickups.host_place_at(Pickups.Kind.AMMO_PILE, SPOT - Vector3(0.0, 0.05, 0.0))
+	await _hold_take(main, client)
+	check(pickups.count() == 2 and _spares(client) == [pistol_full, rifle_full] and pickups.uses_of(client.slot, second) == 0,
+		"f: a player with nothing to gain is refused and spends no use: %d lying, %s, uses %d" % [pickups.count(), _spares(client), pickups.uses_of(client.slot, second)])
+	# A bot (endless spare rounds) is refused.
 	_place(client, Vector3(-4.0, 0.05, 10.0))
 	_place(bot, SPOT)
-	await physics_frames(SETTLE_FRAMES)
-	check(pickups.count() == 1 and _spares(bot) == [Player.ENDLESS, Player.ENDLESS], "f: a bot leaves it: %d left, %s" % [pickups.count(), _spares(bot)])
+	await _hold_take(main, bot)
+	check(pickups.uses_of(bot.slot, first) + pickups.uses_of(bot.slot, second) == 0 and _spares(bot) == [Player.ENDLESS, Player.ENDLESS],
+		"f: a bot is refused (nothing to gain): uses %d, %s" % [pickups.uses_of(bot.slot, first) + pickups.uses_of(bot.slot, second), _spares(bot)])
 	_place(bot, Vector3(10.0, 0.05, 10.0))
-	# A downed player leaves it.
+	# A downed player is refused.
 	client.guns[Weapons.Carry.PRIMARY].set_rounds(rifle.magazine_size, 0)
 	_place(client, SPOT)
 	_down(client)
-	await physics_frames(SETTLE_FRAMES)
-	check(pickups.count() == 1 and _spares(client)[1] == 0, "f: a downed player lying on it leaves it: %d left, rifle spare %d" % [pickups.count(), _spares(client)[1]])
+	await _hold_take(main, client)
+	check(_spares(client)[1] == 0 and pickups.uses_of(client.slot, second) == 0, "f: a downed player lying on it and holding is refused: rifle spare %d" % _spares(client)[1])
 	client.health.host_get_up(DownRules.current().revive_health)
-	await physics_frames(SETTLE_FRAMES)
-	check(pickups.count() == 0 and _spares(client)[1] == roundi(data.box_share * rifle_full),
-		"f: standing up on it he takes it: %d left, rifle spare %d" % [pickups.count(), _spares(client)[1]])
+	await _hold_take(main, client)
+	check(pickups.count() == 2 and _spares(client)[1] == roundi(data.box_share * rifle_full) and pickups.uses_of(client.slot, second) == 1,
+		"f: standing up and holding he uses the pile he had not used: %d lying, rifle spare %d, uses %d" % [pickups.count(), _spares(client)[1], pickups.uses_of(client.slot, second)])
 	# The host's own player's count is its own.
 	var me: Player = main.player
 	me.guns[Weapons.Carry.PRIMARY].set_rounds(rifle.magazine_size, 0)
 	_place(me, SPOT + Vector3(0.0, 0.0, 3.0))
-	pickups.host_place_at(Pickups.Kind.AMMO_BOX, me.global_position - Vector3(0.0, 0.05, 0.0))
-	await physics_frames(SETTLE_FRAMES)
-	check(_spares(me)[1] == roundi(data.box_share * rifle_full) and pickups.count() == 0,
-		"f: the host's own player takes one onto its own count: rifle spare %d" % _spares(me)[1])
+	pickups.host_place_at(Pickups.Kind.AMMO_PILE, me.global_position - Vector3(0.0, 0.05, 0.0))
+	# The host's own player holds by its use intent (the level turns it into the hold).
+	me.wants_use = true
+	await physics_frames(_take_steps() + MARGIN_FRAMES)
+	me.wants_use = false
+	check(_spares(me)[1] == roundi(data.box_share * rifle_full) and pickups.count() == 3,
+		"f: the host's own player uses one onto its own count: rifle spare %d, %d lying" % [_spares(me)[1], pickups.count()])
 	await _free_level(main)
 	# Normal: the pistol's spare rounds are endless, the rifle's counted.
 	main = await _new_level(Difficulties.Level.NORMAL)
@@ -616,14 +647,14 @@ func _check_f_box() -> void:
 	await physics_frames(SETTLE_FRAMES)
 	_place(main.player, Vector3(-10.0, 0.05, 10.0))
 	_place(client, SPOT)
-	pickups.host_place_at(Pickups.Kind.AMMO_BOX, SPOT - Vector3(0.0, 0.05, 0.0))
-	await physics_frames(SETTLE_FRAMES)
-	check(pickups.count() == 1 and _spares(client) == [Player.ENDLESS, rifle_full],
-		"f: normal: a player whose only gun short of nothing is the endless pistol leaves it: %d left, %s" % [pickups.count(), _spares(client)])
+	var pile: int = pickups.host_place_at(Pickups.Kind.AMMO_PILE, SPOT - Vector3(0.0, 0.05, 0.0))
+	await _hold_take(main, client)
+	check(pickups.uses_of(client.slot, pile) == 0 and _spares(client) == [Player.ENDLESS, rifle_full],
+		"f: normal: a player whose only gun short of nothing is the endless pistol is refused: uses %d, %s" % [pickups.uses_of(client.slot, pile), _spares(client)])
 	client.guns[Weapons.Carry.PRIMARY].set_rounds(rifle.magazine_size, 0)
-	await physics_frames(SETTLE_FRAMES)
-	check(pickups.count() == 0 and _spares(client) == [Player.ENDLESS, roundi(data.box_share * rifle_full)],
-		"f: normal: with the rifle short he takes it: the rifle gets its share, the endless pistol is untouched: %s" % [_spares(client)])
+	await _hold_take(main, client)
+	check(pickups.count() == 1 and _spares(client) == [Player.ENDLESS, roundi(data.box_share * rifle_full)],
+		"f: normal: with the rifle short he uses it: the rifle gets its share, the endless pistol is untouched: %s" % [_spares(client)])
 	await _free_level(main)
 
 
@@ -658,7 +689,7 @@ func _check_g_plans() -> void:
 				var kind: int = first[index][0]
 				var at: Vector3 = first[index][1]
 				kits += 1 if kind == Pickups.Kind.MED_KIT else 0
-				boxes += 1 if kind == Pickups.Kind.AMMO_BOX else 0
+				boxes += 1 if kind == Pickups.Kind.AMMO_PILE else 0
 				var cell: Vector2i = _cell_of(plan, at)
 				var middle: Vector3 = CityBuilder.center_of(plan, cell)
 				var off := Vector2(absf(at.x - middle.x), absf(at.z - middle.z))
@@ -729,6 +760,9 @@ func _check_i_restart_and_safe_room() -> void:
 			kit_at = item[2]
 			break
 	_place(me, kit_at + Vector3(0.0, 0.05, 0.0))
+	me.wants_use = true
+	await physics_frames(_take_steps() + MARGIN_FRAMES)
+	me.wants_use = false
 	await physics_frames(SETTLE_FRAMES)
 	check(main.pickups.count() == all - 1 and me.med_kits == 1, "i: (setup) one kit taken: %d left, kits %d" % [main.pickups.count(), me.med_kits])
 	me.host_set_med_kits(0)
@@ -803,18 +837,23 @@ func _check_j_bots() -> void:
 	await physics_frames(SETTLE_FRAMES)
 	var kit_at: Vector3 = SPOT + Vector3(-BOT_KIT_GAP, -0.05, 0.0)
 	main.pickups.host_place_at(Pickups.Kind.MED_KIT, kit_at)
-	var took: bool = await _steps_until(func() -> bool: return bot.med_kits == 1, int(BOT_KIT_SECONDS * PHYSICS_FPS)) >= 0
-	check(took and main.pickups.count() == 0, "j: a bot with no kit walks to one %.0f m off and takes it: kits %d, %d left" % [BOT_KIT_GAP, bot.med_kits, main.pickups.count()])
+	var took: bool = await _steps_until(func() -> bool: return bot.med_kits == 1, _bot_kit_frames()) >= 0
+	check(took and main.pickups.count() == 0, "j: a bot with no kit goes to one %.0f m off and takes it by holding the use intent: kits %d, %d left" % [BOT_KIT_GAP, bot.med_kits, main.pickups.count()])
 	# Not when a teammate with none is nearer to it.
 	bot.host_set_med_kits(0)
 	mate.host_set_med_kits(0)
 	_place(bot, SPOT)
 	_place(mate, kit_at + Vector3(0.0, 0.05, NEEDY_GAP))
 	main.pickups.host_place_at(Pickups.Kind.MED_KIT, kit_at)
-	await physics_frames(int(BOT_KIT_SECONDS * PHYSICS_FPS))
+	await physics_frames(_bot_kit_frames())
 	check(bot.med_kits == 0 and main.pickups.count() == 1, "j: but not when a teammate without one is nearer to it: kits %d, %d left" % [bot.med_kits, main.pickups.count()])
 	await _free_level(main)
 	await _check_j_bots_kit_goes_where_meant()
+
+
+## Physics steps a bot is given to walk to a kit and hold to take it.
+func _bot_kit_frames() -> int:
+	return int(BOT_KIT_SECONDS * PHYSICS_FPS) + _take_steps()
 
 
 ## j. A bot's kit goes where the bot means it to, under the use action's

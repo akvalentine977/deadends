@@ -67,6 +67,10 @@ const TODAY: Dictionary = {
 	# Added with clear-first and the protection after getting up: 0 is off,
 	# which is how the game played before them.
 	"bot_clear_range": 0.0, "bot_break_range": 0.0, "bot_rush_seconds": 0.0, "protect_seconds": 0.0,
+	# Added with taking pickups by holding the use action: these REPLACE the
+	# old rule for everyone, the baseline included (first guesses: a 2 s
+	# hold, one use of each ammunition pile per place).
+	"pickup_seconds": 2.0, "pile_uses_per_player": 1,
 }
 const TODAY_ZOMBIE_HEALTH: float = 100.0
 const TODAY_ZOMBIE_DAMAGE: float = 10.0

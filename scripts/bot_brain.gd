@@ -52,11 +52,15 @@ extends Node
 ## kit only while the level's use_choice (the same order as anyone's) means
 ## the heal it wants: to heal itself it first turns away from a hurt
 ## teammate in front of it; going to a teammate, it walks on up to him while
-## another hurt one is nearer in front of it. A bot carrying none walks to
+## another hurt one is nearer in front of it. A bot carrying none goes to
 ## a med kit lying within KIT_RANGE of it when no teammate who carries none
-## is nearer to that kit, and takes it by walking over it (giving one up
-## after KIT_GIVE_UP_SECONDS, for the rest of that life). Bots never take
-## ammunition boxes (their spare rounds never run out: Pickups refuses).
+## is nearer to that kit and, in reach, stands, turns to it and holds the
+## use intent until it has it (_fetch: the PICKUP help act; walking over it
+## does nothing), letting go while a living zombie is within
+## SELF_HEAL_SAFE_RANGE (it fights instead); it gives a kit up after
+## KIT_GIVE_UP_SECONDS and the level's pickup_seconds, for the rest of that
+## life. Bots never use ammunition piles (their spare rounds never run out:
+## Pickups refuses, with nothing to gain).
 ## Networking: runs only where player.is_local() is true (on the host, for a
 ## bot). It sets the player's intent variables and calls look_by(); the player
 ## and the level do the rest. It never calls SafeRoom.use itself: the level
@@ -215,6 +219,8 @@ var _holding_help: bool = false
 var _clearing: bool = false
 ## True while the use intent is held to use a med kit (_tick_kit).
 var _kit_holding: bool = false
+## True while the use intent is held to take a med kit lying in the street.
+var _taking: bool = false
 ## The kit being walked to (Vector3.INF: none), the seconds left before it
 ## is given up, and the places of kits given up.
 var _kit_goal: Vector3 = Vector3.INF
@@ -297,6 +303,7 @@ func _reset() -> void:
 	_holding_help = false
 	_clearing = false
 	_kit_holding = false
+	_taking = false
 	_kit_goal = Vector3.INF
 	_kits_given_up.clear()
 	_combat_left = 0.0
@@ -782,17 +789,58 @@ func _tick_kit(delta: float) -> bool:
 		var kit_at: Vector3 = _kit_to_fetch()
 		if kit_at != _kit_goal:
 			_kit_goal = kit_at
-			_kit_left = KIT_GIVE_UP_SECONDS
+			# The walk, and the hold that takes it.
+			_kit_left = KIT_GIVE_UP_SECONDS + Difficulties.current().pickup_seconds
 			_path_left = 0.0
 		if kit_at != Vector3.INF:
 			_kit_left -= delta
 			if _kit_left <= 0.0:
 				_kits_given_up.append(kit_at)
 				_kit_goal = Vector3.INF
+				_let_go_of_take()
 				return false
-			_walk_to(kit_at, delta)
-			return true
+			return _fetch(kit_at, delta)
+	_let_go_of_take()
 	return false
+
+
+## Goes to the kit lying at `at` and, in reach (Pickups.REACH less
+## HELP_START_MARGIN; kept to HELP_KEEP_MARGIN once holding), stands, turns
+## to it and holds the use intent while the level's use_choice means taking
+## a pickup (the hold is the PICKUP help act: walking over it does nothing),
+## but never while a living zombie is within SELF_HEAL_SAFE_RANGE: then it
+## lets go and stands fighting (the combat tick aims). Returns true.
+func _fetch(at: Vector3, delta: float) -> bool:
+	var distance: float = _flat_distance(at)
+	if distance <= Pickups.REACH - HELP_START_MARGIN or (_taking and distance <= Pickups.REACH - HELP_KEEP_MARGIN):
+		_mode = "stand"
+		_player.move_intent = Vector2.ZERO
+		_player.wants_sprint = false
+		var aim_target: bool = _target != null and is_instance_valid(_target) and _target_is_live(_target)
+		if _zombie_within(SELF_HEAL_SAFE_RANGE):
+			_let_go_of_take()
+			if aim_target:
+				_want_point(_aim_point(_target))
+			return true
+		_want_point(at)
+		var acts: HelpActs = level.get("help") as HelpActs
+		# Only while the use action means taking it (pickup_for: no downed
+		# teammate first, standing, and a pickup it may take in reach and
+		# faced): turning toward it, it holds nothing yet.
+		var meant: bool = acts != null and acts.pickup_for(_player) >= 0
+		_taking = meant
+		_player.wants_use = meant
+		return true
+	_let_go_of_take()
+	_walk_to(at, delta)
+	return true
+
+
+## Lets go of a use intent held to take a pickup, if one is.
+func _let_go_of_take() -> void:
+	if _taking:
+		_taking = false
+		_player.wants_use = false
 
 
 ## Lets go of a use intent held for a kit, if one is. Returns false.

@@ -28,7 +28,7 @@ extends Control
 ##                            which the network tests are written for.
 ##     --level=room           play in the old single room, not a generated city
 ##     --room-pickups         with --level=room on the host or solo: a med kit and
-##                            an ammunition box lie in front of the start (the
+##                            an ammunition pile lie in front of the start (the
 ##                            room has none otherwise); for tests and for looking
 ##     --difficulty=NAME      the difficulty level for --solo / --host: easy,
 ##                            normal, hard, expert or legendary (scripts/difficulties.gd).

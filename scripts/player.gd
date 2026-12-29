@@ -103,17 +103,18 @@ extends CharacterBody3D
 ## Helped up, it takes no damage for a short while (Health, decided on the
 ## host, known on every machine): is_protected(), and protection_changed for
 ## the art side; with a window a ProtectionRing round its feet is the stand-in.
-## Med kits and ammunition boxes (scripts/pickups.gd lays them, the host's
-## Pickups node judges walking over them): `med_kits` is how many this player
+## Med kits and ammunition piles (scripts/pickups.gd lays them; a player
+## takes one by holding the use action, a help act: scripts/help_acts.gd):
+## `med_kits` is how many this player
 ## carries (at most MAX_MED_KITS), the host's number the true one, set only
 ## there (host_set_med_kits: the start of a run or round, a kit taken, the
 ## safe room, a heal spent: scripts/help_acts.gd) and sent to the owner alone
-## (_receive_med_kits); med_kits_changed on both. A box (host_take_box) adds
+## (_receive_med_kits); med_kits_changed on both. A pile's use (host_take_box) adds
 ## the level's share of each counted gun's starting spare rounds to the
 ## host's count, capped (DifficultyData.box_topped_up); the owner is sent the
-## count by the usual correction. A bot takes no box (box_would_help).
+## count by the usual correction. A bot gains nothing from one (box_would_help).
 ## Scope: two carried weapons, no crouch; a med kit is carried, nothing else
-## is picked up (a box is used at once).
+## is picked up (a pile's rounds are given at once).
 
 ## Emitted once when this player is dead (bled out while down, or killed).
 signal died

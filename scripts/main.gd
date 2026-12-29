@@ -56,15 +56,22 @@ extends Node3D
 ## either way a place taken over while protected after getting up
 ## (Health.host_protect) keeps the protection left.
 ## The use action (use_choice, for the own player and for bots alike): a
-## downed teammate in reach is helped up; else a door in reach is worked;
-## else a med kit is used on the nearest faced hurt teammate in reach; else
-## on oneself, when hurt. Nothing is offered or done that the hold would not
-## do: with no kit (the baseline) it is exactly the revive and the door, as
-## before.
-## Med kits and ammunition boxes (scripts/pickups.gd, the Pickups child): the
+## downed teammate in reach is helped up; else a pickup he may take in reach
+## and faced is taken (held for the level's pickup_seconds: a help act of
+## kind PICKUP); else a door in reach is worked; else a med kit is used on
+## the nearest faced hurt teammate in reach; else on oneself, when hurt.
+## (The door stays above the kit: a hurt player carrying a kit could
+## otherwise never work a door, his self-heal claiming every press.) Nothing
+## is offered or done that the hold would not do: with no kit and no pickup
+## (the baseline) it is exactly the revive and the door, as before. A pickup
+## in reach he may not take is offered nothing, and the HUD says why
+## (PROMPT_TAKE_REFUSED) when nothing else claims the use action.
+## Med kits and ammunition piles (scripts/pickups.gd, the Pickups child): the
 ## host lays the section's when the level or a section starts (none on the
 ## baseline, none in the test room unless --room-pickups), puts them back on
-## a restart, and sends a late joiner those still lying before its player.
+## a restart (and forgets who used which pile), and sends a late joiner
+## those still lying (and which piles its place has used up) before its
+## player.
 ## Kits carried (Player.med_kits, the host's): the level's starting_kits for
 ## every player and bot when made, on a restart and on a new run; the
 ## safe room gives one to whoever has none when the next section begins
@@ -185,11 +192,18 @@ const PROMPT_BEING_HEALED: String = "%s is healing %s"
 const HEALING_TEXT: String = "Healing %s"
 const HEALING_SELF_TEXT: String = "Healing yourself"
 const BEING_HEALED_TEXT: String = "%s is healing you"
+## A pickup in reach: the offer ("Hold F: med kit", the use action's binding
+## and Pickups.KIND_NAMES), why it may not be taken ("Med kit: Carrying one",
+## Pickups.REFUSAL_TEXTS), and the hold's line.
+const PROMPT_TAKE: String = "Hold %s: %s"
+const PROMPT_TAKE_REFUSED: String = "%s: %s"
+const TAKING_TEXT: String = "Taking the %s"
 
 ## What the use action does for a player now, highest first (use_choice):
-## help a downed teammate up, work a safe room's door, use a med kit on a
-## faced hurt teammate, use one on oneself; or nothing.
-enum UseAct { NONE, REVIVE, DOOR, HEAL, HEAL_SELF }
+## help a downed teammate up, take a pickup, work a safe room's door, use a
+## med kit on a faced hurt teammate, use one on oneself; or nothing. (PICKUP
+## is last in the list only so the other values keep their numbers.)
+enum UseAct { NONE, REVIVE, DOOR, HEAL, HEAL_SELF, PICKUP }
 
 ## The number this level is built from, the same on every machine: the
 ## current section's map seed. The test room ignores it.
@@ -224,7 +238,7 @@ var hud: Hud
 ## The timed help acts (helping a downed teammate up), the same node path on
 ## every machine.
 var help: HelpActs
-## The med kits and ammunition boxes lying in the street (Main/Pickups, the
+## The med kits and ammunition piles lying in the street (Main/Pickups, the
 ## same path on every machine; scripts/pickups.gd).
 var pickups: Pickups
 
@@ -279,6 +293,7 @@ func _ready() -> void:
 	pickups.name = "Pickups"
 	pickups.level = self
 	add_child(pickups)
+	help.pickups = pickups
 	hud.set_kills(0)
 	spawner.kills_changed.connect(hud.set_kills)
 	hud.set_wave(waves.status_text())
@@ -417,8 +432,9 @@ func _physics_process(delta: float) -> void:
 
 
 ## What the use action does for `who` now, by this machine's copies, as
-## [UseAct, the player it acts on (null for the door and for nothing)], in
-## this order: a downed teammate in reach (help him up); a safe room's door
+## [UseAct, the player it acts on (null for a pickup, the door and nothing)],
+## in this order: a downed teammate in reach (help him up); a pickup in
+## reach, faced, that he may take (HelpActs.pickup_for); a safe room's door
 ## in reach; a med kit on the nearest faced, hurt, standing teammate in
 ## reach; a med kit on oneself when hurt. A kit is offered only to a
 ## standing player who carries one. Nothing between sections.
@@ -428,6 +444,8 @@ func use_choice(who: Player) -> Array:
 	var downed: Player = help.candidate_for(who)
 	if downed != null:
 		return [UseAct.REVIVE, downed]
+	if help.pickup_for(who) >= 0:
+		return [UseAct.PICKUP, null]
 	if _door_in_reach(who) != null:
 		return [UseAct.DOOR, null]
 	var hurt: Player = help.heal_candidate_for(who)
@@ -452,10 +470,15 @@ func _handle_use() -> void:
 		return
 	var choice: Array = use_choice(player)
 	var target: Player = choice[1]
-	help.want(player, target if down else null)
+	if int(choice[0]) == UseAct.PICKUP and down:
+		help.want_take(player)
+	else:
+		help.want(player, target if down else null)
 	match int(choice[0]):
 		UseAct.REVIVE:
 			hud.set_prompt(help_prompt(target))
+		UseAct.PICKUP:
+			hud.set_prompt(take_prompt(help.pickup_for(player)))
 		UseAct.HEAL:
 			hud.set_prompt(heal_prompt(target))
 		UseAct.HEAL_SELF:
@@ -470,7 +493,23 @@ func _handle_use() -> void:
 			if fresh:
 				room.use(player)
 		_:
-			hud.set_prompt("")
+			# A pickup in reach he may not take: why not.
+			var refused: int = pickups.in_reach_of(player)
+			hud.set_prompt(take_prompt(refused) if refused >= 0 and player.is_standing() else "")
+
+
+## What the HUD says for pickup `id` in reach of this machine's player: the
+## offer, "Hold F: med kit" with the use action's binding, or (when he may
+## not take it) why not, "Ammunition: Already used". "" for none.
+func take_prompt(id: int) -> String:
+	var kind: int = pickups.kind_of(id)
+	if kind < 0:
+		return ""
+	var refusal: int = pickups.refusal_for(player, id)
+	if refusal == Pickups.Refusal.NONE:
+		return PROMPT_TAKE % [GameInput.action_binding_name("use"), Pickups.KIND_NAMES[kind]]
+	var named: String = Pickups.KIND_NAMES[kind]
+	return PROMPT_TAKE_REFUSED % [named.left(1).to_upper() + named.substr(1), Pickups.REFUSAL_TEXTS[refusal]]
 
 
 ## What the HUD offers when this machine's player could heal `target` with a
@@ -505,7 +544,10 @@ func _handle_bot_use() -> void:
 		_bot_use_was_down[one.peer_id] = one.wants_use
 		var choice: Array = use_choice(one)
 		var target: Player = choice[1]
-		help.want(one, target if one.wants_use else null)
+		if int(choice[0]) == UseAct.PICKUP and one.wants_use:
+			help.want_take(one)
+		else:
+			help.want(one, target if one.wants_use else null)
 		if fresh and int(choice[0]) == UseAct.DOOR:
 			_door_in_reach(one).host_use(one)
 
@@ -536,7 +578,14 @@ func _update_down_hud() -> void:
 		hud.set_down("")
 	var helping: Player = help.target_of(player)
 	var helper: Player = help.helper_of(player)
-	if helping != null:
+	var taking: int = help.pickup_of(player)
+	if taking >= 0:
+		hud.set_help(TAKING_TEXT % Pickups.KIND_NAMES[maxi(pickups.kind_of(taking), 0)], help.progress_of(player))
+	elif player.wants_use and int(use_choice(player)[0]) == UseAct.PICKUP:
+		# A pickup held on, and the act not started here yet (the host's
+		# word on its way, or this very step): say so from its first frame.
+		hud.set_help(TAKING_TEXT % Pickups.KIND_NAMES[maxi(pickups.kind_of(help.pickup_for(player)), 0)], 0.0)
+	elif helping != null:
 		hud.set_help(_act_line(help.kind_of(player), helping), help.progress_of(player))
 	elif helper != null:
 		var healing: bool = help.kind_of(helper) == HelpActs.Kind.HEAL

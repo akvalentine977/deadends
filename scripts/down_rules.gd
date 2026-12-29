@@ -8,7 +8,11 @@ extends RefCounted
 ## pistol from the ground at a slower rate, and is helped up by a teammate who
 ## holds the use action beside him (scripts/help_acts.gd). Zombies prefer a
 ## standing player to a downed one by `zombie_prefers_standing_by` metres
-## (scripts/zombie.gd).
+## (scripts/zombie.gd). A bot clears the zombies round a downed teammate
+## before it helps him up (`bot_clear_range`, `bot_break_range`, with the
+## deadline `bot_rush_seconds`: scripts/bot_brain.gd), and a player helped
+## up takes no damage for `protect_seconds` (scripts/health.gd). The
+## baseline sets those four to 0: off.
 ## Where the numbers live: in the difficulty level's data file
 ## (scripts/difficulty_data.gd, data/difficulty/*.tres), the one place every
 ## level's numbers are kept; this is a view of them, filled by
@@ -52,6 +56,18 @@ var eye_drop: float = 0.0
 ## The world marker over a downed player turns to its warning colour when the
 ## bleed-out left is under this many seconds.
 var marker_low_seconds: float = 0.0
+## Clear first (bots only, scripts/bot_brain.gd): a bot does not begin the
+## help hold while a living zombie is within `bot_clear_range` metres (flat)
+## of the downed teammate; while holding, it lets go when one comes within
+## `bot_break_range` (smaller, so it does not flap); with `bot_rush_seconds`
+## of bleed-out left or fewer it helps regardless. bot_clear_range 0: off
+## (it helps at once).
+var bot_clear_range: float = 0.0
+var bot_break_range: float = 0.0
+var bot_rush_seconds: float = 0.0
+## Seconds after being helped up (Health.host_get_up) during which a player
+## takes no damage of any kind, counted in physics steps on the host. 0: none.
+var protect_seconds: float = 0.0
 
 
 ## The rules in play: those of the difficulty level in play (Net.difficulty).
@@ -77,3 +93,13 @@ func hit_slice_steps() -> int:
 ## Physics steps of an unbroken hold that help a downed teammate up.
 func revive_steps() -> int:
 	return steps(revive_seconds)
+
+
+## Physics steps a player just helped up takes no damage (0: none).
+func protect_steps() -> int:
+	return steps(protect_seconds) if protect_seconds > 0.0 else 0
+
+
+## True when bots clear the zombies round a downed teammate before helping.
+func clears_first() -> bool:
+	return bot_clear_range > 0.0

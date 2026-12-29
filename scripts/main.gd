@@ -52,7 +52,9 @@ extends Node3D
 ## start point, as it does the dead). Safe room: a downed player counts as
 ## living (he can still be saved), so one outside holds the section's end
 ## back; a dead one does not. A newcomer taking over a downed bot is down with
-## the bot's bleed-out left, and a bot taking over a downed leaver the same.
+## the bot's bleed-out left, and a bot taking over a downed leaver the same;
+## either way a place taken over while protected after getting up
+## (Health.host_protect) keeps the protection left.
 ## The use action (use_choice, for the own player and for bots alike): a
 ## downed teammate in reach is helped up; else a door in reach is worked;
 ## else a med kit is used on the nearest faced hurt teammate in reach; else
@@ -765,6 +767,7 @@ func request_world(weapon_kind: int = Weapons.Kind.PISTOL, other_kind: int = -1)
 	var bot_dead: bool = taken_over and not bot.is_alive()
 	var bot_down: bool = taken_over and bot.is_down()
 	var bot_bleed: int = bot.health.bleed_steps_left if taken_over else 0
+	var bot_protect: int = bot.health.protect_steps_left() if taken_over else 0
 	var bot_magazines: Array = bot.magazines() if taken_over else []
 	# The newcomer carries the bot's med kits, or the level's starting ones.
 	var kits: int = bot.med_kits if taken_over else Difficulties.current().starting_kits
@@ -808,6 +811,8 @@ func request_world(weapon_kind: int = Weapons.Kind.PISTOL, other_kind: int = -1)
 			newcomer.health.host_go_down(bot_bleed)
 		elif bot_health < newcomer.health.max_health:
 			newcomer.health.apply_damage(newcomer.health.max_health - bot_health)
+		# Just helped up: the protection left goes with the place.
+		newcomer.health.host_protect(bot_protect)
 		newcomer.take_magazines(bot_magazines)
 	# The host's count of the newcomer's own rounds, after the message that
 	# creates its player, to it alone (nobody else is told anyone's count).
@@ -961,6 +966,8 @@ func _on_peer_left(id: int) -> void:
 		bot.health.host_go_down(gone.health.bleed_steps_left)
 	elif gone.health.health < bot.health.max_health:
 		bot.health.apply_damage(bot.health.max_health - gone.health.health)
+	# Just helped up: the protection left goes with the place.
+	bot.health.host_protect(gone.health.protect_steps_left())
 	# The leaver's med kits stay with the place.
 	bot.host_set_med_kits(gone.med_kits)
 	_refresh_round()

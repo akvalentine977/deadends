@@ -536,6 +536,24 @@ ahead of a second crossing restart:
 
     godot --headless --path . -- --host --port=24781 --driver=res://tests/net/restock_driver.gd
 
+Another (about 40 s) is about the short protection after being helped up. On
+normal (the baseline has none) a client's player is put down and the host's
+player helps it up: host and client agree it is protected, with the host's
+steps left, and that it then is not; the client forges the host's state
+message to the host ten times claiming a long protection, which changes
+nothing there (there is no client message that gives protection); and a
+second client joining late, during a lengthened protection, already knows of
+it in the call that adds its own player and sees it end:
+
+    godot --headless --path . -- --host --port=24791 --driver=res://tests/net/protect_driver.gd
+
+A measurement, not a test: how often a player helped up by the bots goes down
+again within 5 s, with clear-first and the protection off or on, on a real
+city map with zombies spawning (one line per run and a summary):
+
+    godot --headless --fixed-fps 60 --path . -- --solo --seed=424242 --difficulty=normal --players=2 \
+        --driver=res://tests/dev/revive_measure_driver.gd --measure-mode=on --measure-runs=8
+
 A picture of the running game, for checking layout without playing. Leave out
 `--solo` for a picture of the menu; add `--screenshot-overview` to look
 straight down on the whole map, north at the top:

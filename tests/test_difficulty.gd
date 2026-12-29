@@ -8,7 +8,9 @@ extends TestCase
 ##      as it was before levels existed, written here as LITERALS captured
 ##      from the game before the change (zombie health and blow, the waves,
 ##      each gun's starting rounds with the pistol's spare rounds counted, the
-##      going-down rules, a full restock), in the data and in a live level.
+##      going-down rules, a full restock), in the data and in a live level;
+##      clear-first and the protection after getting up (added later) are 0:
+##      off.
 ##   b. each of the five level files (and the baseline) sets every field in
 ##      its own text, loads with nothing missing, and the five run in the
 ##      direction DifficultyData.FIELDS states for each field; every exported
@@ -62,6 +64,9 @@ const TODAY: Dictionary = {
 	"bleed_out_seconds": 45.0, "hit_slice_seconds": 5.0, "down_fire_interval_scale": 2.0,
 	"help_reach": 2.0, "revive_seconds": 4.0, "revive_health": 30.0,
 	"zombie_prefers_standing_by": 3.0, "bot_help_range": 60.0, "eye_drop": 1.1, "marker_low_seconds": 10.0,
+	# Added with clear-first and the protection after getting up: 0 is off,
+	# which is how the game played before them.
+	"bot_clear_range": 0.0, "bot_break_range": 0.0, "bot_rush_seconds": 0.0, "protect_seconds": 0.0,
 }
 const TODAY_ZOMBIE_HEALTH: float = 100.0
 const TODAY_ZOMBIE_DAMAGE: float = 10.0
@@ -157,6 +162,8 @@ func _check_a_baseline() -> void:
 	var got_rules: Array = [rules.bleed_out_seconds, rules.hit_slice_seconds, rules.fire_interval_scale, rules.help_reach, rules.revive_seconds,
 		rules.revive_health, rules.zombie_prefers_standing_by, rules.bot_help_range, rules.eye_drop, rules.marker_low_seconds]
 	check(got_rules == [45.0, 5.0, 2.0, 2.0, 4.0, 30.0, 3.0, 60.0, 1.1, 10.0], "a: the going-down rules in play are today's: %s" % [got_rules])
+	var got_new: Array = [rules.bot_clear_range, rules.bot_break_range, rules.bot_rush_seconds, rules.protect_seconds, rules.protect_steps(), rules.clears_first()]
+	check(got_new == [0.0, 0.0, 0.0, 0.0, 0, false], "a: clear-first and the protection after getting up are off in play [clear, break, rush, protect, protect steps, clears first]: %s" % [got_new])
 	check(me.health.down_rules == rules and me.health.down_rules.bleed_out_steps() == 45 * PHYSICS_FPS,
 		"a: the player goes down by them: %d steps of bleed-out" % me.health.down_rules.bleed_out_steps())
 	var pistol: WeaponData = Weapons.data(Weapons.Kind.PISTOL)

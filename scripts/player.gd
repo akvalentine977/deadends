@@ -100,6 +100,9 @@ extends CharacterBody3D
 ## (its bleed-out, red when low). While this player holds the use action on a
 ## downed teammate (help_wanted_id, scripts/help_acts.gd) it neither fires nor
 ## shoves. Signals for the art side: went_down, got_up.
+## Helped up, it takes no damage for a short while (Health, decided on the
+## host, known on every machine): is_protected(), and protection_changed for
+## the art side; with a window a ProtectionRing round its feet is the stand-in.
 ## Med kits and ammunition boxes (scripts/pickups.gd lays them, the host's
 ## Pickups node judges walking over them): `med_kits` is how many this player
 ## carries (at most MAX_MED_KITS), the host's number the true one, set only
@@ -133,6 +136,9 @@ signal went_down
 ## Emitted on every machine when this player is up again from down (helped
 ## up, or a new round or section). For the art side: getting up.
 signal got_up
+## Emitted on every machine when the short protection after being helped up
+## starts (true) and ends (false): see Health. For the art side.
+signal protection_changed(protected: bool)
 ## Emitted on the host and on the owner's machine when the number of med kits
 ## this player carries changes (the HUD; later a kit on the belt).
 signal med_kits_changed(count: int)
@@ -395,6 +401,7 @@ func _ready() -> void:
 	health.down_rules = DownRules.current()
 	health.went_down.connect(_on_health_went_down)
 	health.got_up.connect(_on_health_got_up)
+	health.protection_changed.connect(protection_changed.emit)
 	_standing_eye = head.position.y
 	_net_position = position
 	_net_yaw = rotation.y
@@ -411,6 +418,8 @@ func _ready() -> void:
 	if is_bot():
 		for gun: Weapon in guns:
 			gun.in_reserve = ENDLESS
+	if not _is_headless():
+		ProtectionRing.attach(self)
 
 
 ## True on the machine that moves this player: its owner's, or the host's
@@ -573,6 +582,11 @@ func is_alive() -> bool:
 ## (scripts/health.gd). A downed player is still alive.
 func is_down() -> bool:
 	return health.is_down
+
+
+## True while this player, just helped up, takes no damage (Health).
+func is_protected() -> bool:
+	return health.is_protected()
 
 
 ## True for a living player who is not down: the one who can move, use doors,

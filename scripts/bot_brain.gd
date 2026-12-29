@@ -26,7 +26,17 @@ extends Node
 ## before anything else (it still shoots zombies on the way, as always) and,
 ## within reach, stands and holds the use intent until he is up (the level
 ## turns that hold into the help act: scripts/help_acts.gd); being hit does not
-## stop it. A safe room's shut door between it and him, in its reach, it
+## stop it. Clear first (the level's DownRules; off on the baseline): while a
+## living zombie is within bot_clear_range (flat) of him it does not begin
+## the hold, and while holding it lets go when one comes within
+## bot_break_range, and fights instead: it shoots the zombie nearest HIM
+## that it sees (one within CLEAR_SELF_DEFENCE of the bot itself first),
+## standing beside him where it would hold from (zombies prefer a standing
+## player, so there it draws them off him: standing off at a distance let
+## them finish him, measured with tests/dev/revive_measure_driver.gd); with
+## bot_rush_seconds of his bleed-out left or fewer it helps regardless. Two
+## bots never wait on each other: each fights, and the first to hold gets
+## him. A safe room's shut door between it and him, in its reach, it
 ## opens with a use press on the way (_closed_door_between). It never makes for the safe room while any teammate is down, and
 ## follows only a standing leader. A downed bot cannot move: it turns to the
 ## nearest zombie it can see and fires its pistol (the player allows only the
@@ -143,6 +153,10 @@ const WORLD_MASK: int = 1
 ## flickers at the edge).
 const HELP_START_MARGIN: float = 0.6
 const HELP_KEEP_MARGIN: float = 0.15
+## While clearing, a zombie within this many metres of the bot itself is
+## shot first (it is hitting the bot, or about to), before the one nearest
+## the downed teammate. First guess, cheap to change.
+const CLEAR_SELF_DEFENCE: float = 3.0
 ## Med kits (see the header): the share of its full health under which a bot
 ## heals itself, and the metres within which no living zombie may be; the
 ## health under which a teammate is healed, and how far (metres) a bot goes
@@ -196,6 +210,9 @@ var _was_down: bool = false
 var _helping: Player = null
 ## True while the use intent is held on `_helping` (within reach).
 var _holding_help: bool = false
+## True while the bot holds back from helping `_helping` up to clear the
+## zombies round him first (_must_clear).
+var _clearing: bool = false
 ## True while the use intent is held to use a med kit (_tick_kit).
 var _kit_holding: bool = false
 ## The kit being walked to (Vector3.INF: none), the seconds left before it
@@ -278,6 +295,7 @@ func _reset() -> void:
 	_use_frames = 0
 	_helping = null
 	_holding_help = false
+	_clearing = false
 	_kit_holding = false
 	_kit_goal = Vector3.INF
 	_kits_given_up.clear()
@@ -331,7 +349,9 @@ func _tick_combat(delta: float) -> void:
 		return
 	_combat_left += COMBAT_INTERVAL
 	# Down, it shoots only what it can see: it cannot move to get a line.
-	_target = _nearest_zombie(_player.is_down())
+	# Clearing round a downed teammate, the zombie nearest HIM comes first.
+	var clearing: bool = _clearing and _helping != null and is_instance_valid(_helping) and not _player.is_down()
+	_target = _clear_target() if clearing else _nearest_zombie(_player.is_down())
 	if _target == null and _leader != null:
 		_target = _barricade_ahead()
 	_player.wants_fire = false
@@ -620,20 +640,30 @@ func _anyone_down() -> bool:
 ## One physics step of helping a downed teammate up, before anything else the
 ## bot would do: it goes to him (shooting zombies on the way, as always) and,
 ## within reach, stands and holds the use intent until he is up; it keeps on
-## even while being hit. Returns false when there is nobody to help.
+## even while being hit. Clear first (_must_clear): while a living zombie is
+## near him it does not begin the hold, and lets go of one under way, and
+## fights instead, from the place it would hold from. Returns false when
+## there is nobody to help.
 func _tick_help(delta: float) -> bool:
 	var target: Player = _downed_teammate()
 	if target != _helping:
 		_helping = target
 		_holding_help = false
+		_clearing = false
 		_path_left = 0.0
 		_player.wants_use = false
 		_use_frames = 0
 	if target == null:
 		return false
-	var reach: float = DownRules.current().help_reach
+	var rules: DownRules = DownRules.current()
+	var reach: float = rules.help_reach
 	var distance: float = HelpActs.flat_distance(_player, target)
-	if distance <= reach - HELP_START_MARGIN or (_holding_help and distance <= reach - HELP_KEEP_MARGIN):
+	var was_clearing: bool = _clearing
+	_clearing = _must_clear(target, rules)
+	if _clearing and not was_clearing:
+		# Pick the zombie nearest him at once, not at the next combat tick.
+		_combat_left = 0.0
+	if not _clearing and (distance <= reach - HELP_START_MARGIN or (_holding_help and distance <= reach - HELP_KEEP_MARGIN)):
 		_holding_help = true
 		_mode = "stand"
 		_player.move_intent = Vector2.ZERO
@@ -642,24 +672,91 @@ func _tick_help(delta: float) -> bool:
 		# It cannot fire while helping: it watches him.
 		_want_point(target.global_position)
 		return true
+	# Not holding (or letting go: the act ends and its progress is lost).
+	var was_holding: bool = _holding_help
 	_holding_help = false
 	# A safe room's door shut between it and him, in its reach: a use press
 	# opens it (the level makes a fresh press the door's use, as anyone's,
 	# when no downed teammate is in reach); otherwise the use intent is let go.
 	_tick_press(_closed_door_between(target) != null, "opening the safe room's door to reach a downed teammate")
+	var aim_target: bool = _target != null and is_instance_valid(_target) and _target_is_live(_target)
+	# Clearing: it comes up beside him as for the hold (zombies prefer a
+	# standing player, so there it draws them off him) and stands there
+	# shooting, the use intent let go.
+	if _clearing and (distance <= reach - HELP_START_MARGIN or (was_holding and distance <= reach - HELP_KEEP_MARGIN)):
+		_mode = "stand"
+		_player.move_intent = Vector2.ZERO
+		_player.wants_sprint = false
+		_want_point(_aim_point(_target) if aim_target else target.global_position)
+		return true
 	_path_left -= delta
 	if _path_left <= 0.0:
 		_path_left = REPATH_INTERVAL
 		_path = LevelNav.path(_player, _player.global_position, target.global_position)
 	_next_point = _next_corner(target.global_position)
 	_mode = "sprint" if distance > SPRINT_DISTANCE else "walk"
-	var aim_target: bool = _target != null and is_instance_valid(_target) and _target_is_live(_target)
 	if aim_target:
 		_want_point(_aim_point(_target))
 	else:
 		_want_point(Vector3(_next_point.x, _player.head.global_position.y, _next_point.z))
 	_walk_world(_next_point - _player.global_position, _mode == "sprint")
 	return true
+
+
+## True while the bot must clear the zombies round downed `target` before
+## helping him up (DownRules): clear-first is on, more than bot_rush_seconds
+## of his bleed-out are left (at or under it the bot helps regardless), and
+## a living zombie is within bot_clear_range of him, flat, with nothing of
+## the world between them (bot_break_range while the bot already holds the
+## help, so it does not flap).
+func _must_clear(target: Player, rules: DownRules) -> bool:
+	if not rules.clears_first():
+		return false
+	if target.health.bleed_seconds_left() <= rules.bot_rush_seconds:
+		return false
+	var range: float = rules.bot_break_range if _holding_help else rules.bot_clear_range
+	return _zombie_near(target, range) != null
+
+
+## The nearest living zombie within `range` metres (flat) of `target` with
+## nothing of the world (a wall, a closed door, a roof) between the two at
+## ZOMBIE_AIM_HEIGHT, or null: one on the other side of a wall is not on him.
+## With `in_view`, only one the bot sees (_sees) and within FIGHT_RANGE of
+## the bot.
+func _zombie_near(target: Node3D, range: float, in_view: bool = false) -> Node3D:
+	var best: Node3D = null
+	var best_distance: float = range
+	for node: Node in get_tree().get_nodes_in_group("zombies"):
+		var zombie := node as Node3D
+		if zombie == null or not is_instance_valid(zombie) or not zombie.has_method("is_alive") or not bool(zombie.call("is_alive")):
+			continue
+		var distance: float = HelpActs.flat_distance(zombie, target)
+		if distance >= best_distance or not _open_between(target, zombie):
+			continue
+		if in_view and (zombie.global_position.distance_to(_player.global_position) > FIGHT_RANGE or not _sees(zombie)):
+			continue
+		best_distance = distance
+		best = zombie
+	return best
+
+
+## True when nothing of the world lies between `a` and `b`, each taken
+## ZOMBIE_AIM_HEIGHT above its feet.
+func _open_between(a: Node3D, b: Node3D) -> bool:
+	var lift := Vector3(0.0, ZOMBIE_AIM_HEIGHT, 0.0)
+	var query := PhysicsRayQueryParameters3D.create(a.global_position + lift, b.global_position + lift, WORLD_MASK)
+	return _player.get_world_3d().direct_space_state.intersect_ray(query).is_empty()
+
+
+## While clearing round `_helping`: a zombie within CLEAR_SELF_DEFENCE of the
+## bot first (the nearest: one hitting it), else the zombie nearest HIM within
+## bot_clear_range that the bot sees, else the nearest to the bot as always.
+func _clear_target() -> Node3D:
+	var on_me: Node3D = _nearest_zombie()
+	if on_me != null and _flat_distance(on_me.global_position) <= CLEAR_SELF_DEFENCE:
+		return on_me
+	var near_him: Node3D = _zombie_near(_helping, DownRules.current().bot_clear_range, true)
+	return near_him if near_him != null else on_me
 
 
 # --- Med kits -------------------------------------------------------------------

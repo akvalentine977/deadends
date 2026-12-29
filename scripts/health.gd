@@ -10,8 +10,9 @@ extends Node
 ## own call (zombie attacks, tests). request_damage() is for a hit a player
 ## made on its own screen: on the host it applies at once, on any other machine
 ## it asks the host. After every change the host sends the new state (hit
-## points, dead, down, bleed-out left) to the other machines, which then emit
-## the same signals locally; a late joiner is sent it too (send_state_to).
+## points, dead, down, bleed-out left, protection left) to the other
+## machines, which then emit the same signals locally; a late joiner is sent
+## it too (send_state_to).
 ## Going down (an owner given `down_rules`: the players): at zero hit points
 ## the owner goes DOWN instead of dying: `is_down`, still not dead, with a
 ## bleed-out of DownRules.bleed_out_seconds counted in physics steps on the
@@ -24,6 +25,16 @@ extends Node
 ## taken over). Other machines count the bleed-out down for display only and
 ## take the host's number with every message. An owner without rules (a
 ## zombie, a barricade) dies at zero as always.
+## Protection (players): helped up (host_get_up, however it came about) the
+## owner takes no damage of any kind for DownRules.protect_steps() physics
+## steps, the step of getting up counted, decided on the host (apply_damage
+## does nothing; a zombie may still swing). It simply runs out
+## (protection_changed false); death, a new round (reset) and the host
+## putting the place down (host_go_down) clear it, and a place taken over
+## keeps what was left (host_protect). The steps left travel with the rest of
+## the state, a late joiner's too; other machines count them down from the
+## host's number. No client message can set it (_receive_state is the
+## host's message only).
 ## Side effects: changes its own values, emits signals, and sends those network
 ## messages. It never frees or moves its parent; the parent reacts to `died`,
 ## `went_down` and `got_up`.
@@ -52,6 +63,9 @@ signal revived
 signal went_down
 ## Emitted when a downed owner is up again (helped up, or reset()).
 signal got_up
+## Emitted when the protection after being helped up starts (true) and ends
+## (false), on every machine.
+signal protection_changed(protected: bool)
 
 @export var max_health: float = 100.0
 ## The damage kinds that hurt this owner. Empty: all of them.
@@ -66,6 +80,10 @@ var is_down: bool = false
 ## Physics steps of bleed-out left while down (0 otherwise). The host's is the
 ## true count; other machines count down from the host's last message.
 var bleed_steps_left: int = 0
+## The physics frame (Engine.get_physics_frames) from which the owner is no
+## longer protected, or 0 when not protected. The host's is the true one;
+## other machines set theirs from the steps left in the host's last message.
+var _protected_until: int = 0
 ## Clients only, optional: called with the amount instead of messaging this
 ## node's copy on the host. The zombie spawner sets it on its zombies, because
 ## a zombie may already be gone on the host when a hit on it arrives, and a
@@ -92,6 +110,9 @@ static func find_on(node: Node) -> Health:
 ## (`died` exactly once). While down: a slice off the bleed-out instead.
 func apply_damage(amount: float, source: Node = null, kind: StringName = KIND_BULLET) -> void:
 	if not multiplayer.is_server() or is_dead or amount <= 0.0 or not takes(kind):
+		return
+	if is_protected():
+		# Just helped up: nothing of any kind lands (zombies may still swing).
 		return
 	if is_down:
 		bleed_steps_left = maxi(bleed_steps_left - down_rules.hit_slice_steps(), 0)
@@ -148,6 +169,7 @@ func reset() -> void:
 	health = max_health
 	is_dead = false
 	_set_down(false, 0)
+	_set_protected(0)
 	health_changed.emit(health, max_health)
 	if was_dead:
 		revived.emit()
@@ -174,6 +196,7 @@ func host_go_down(bleed_steps: int = -1) -> void:
 	if not multiplayer.is_server() or down_rules == null or is_dead or is_down:
 		return
 	health = 0.0
+	_set_protected(0)
 	health_changed.emit(health, max_health)
 	_go_down(bleed_steps if bleed_steps > 0 else down_rules.bleed_out_steps())
 	_send_state()
@@ -188,7 +211,28 @@ func host_get_up(amount: float) -> void:
 	_set_down(false, 0)
 	health_changed.emit(health, max_health)
 	got_up.emit()
+	_set_protected(down_rules.protect_steps() if down_rules != null else 0)
 	_send_state()
+
+
+## Host only: protected for `steps` more physics steps (a place taken over
+## from a player or bot who was: it keeps what was left). Nothing when dead
+## or down, or for no steps.
+func host_protect(steps: int) -> void:
+	if not multiplayer.is_server() or is_dead or is_down or steps <= 0:
+		return
+	_set_protected(steps)
+	_send_state()
+
+
+## True while the owner, just helped up, takes no damage (see the header).
+func is_protected() -> bool:
+	return _protected_until > Engine.get_physics_frames()
+
+
+## Physics steps of protection left, this one counted (0: none).
+func protect_steps_left() -> int:
+	return maxi(_protected_until - Engine.get_physics_frames(), 0)
 
 
 ## Seconds of bleed-out left while down (0 otherwise).
@@ -199,12 +243,19 @@ func bleed_seconds_left() -> float:
 ## Host only: sends the current values to one machine that has just joined.
 func send_state_to(peer: int) -> void:
 	if multiplayer.is_server() and peer != multiplayer.get_unique_id():
-		_receive_state.rpc_id(peer, health, is_dead, is_down, bleed_steps_left)
+		_receive_state.rpc_id(peer, health, is_dead, is_down, bleed_steps_left, protect_steps_left())
 
 
 func _physics_process(_delta: float) -> void:
+	if _protected_until > 0 and not is_protected():
+		# The protection has run out (on every machine, by its own count;
+		# the host then sends the state, so all agree it is over).
+		_set_protected(0)
+		if multiplayer.is_server():
+			_send_state()
 	if not is_down:
-		set_physics_process(false)
+		if _protected_until == 0:
+			set_physics_process(false)
 		return
 	bleed_steps_left = maxi(bleed_steps_left - 1, 0)
 	if bleed_steps_left <= 0 and multiplayer.is_server():
@@ -219,6 +270,7 @@ func _go_down(bleed_steps: int) -> void:
 
 func _die(source: Node) -> void:
 	_set_down(false, 0)
+	_set_protected(0)
 	is_dead = true
 	died.emit(source)
 
@@ -226,11 +278,21 @@ func _die(source: Node) -> void:
 func _set_down(down: bool, bleed_steps: int) -> void:
 	is_down = down
 	bleed_steps_left = bleed_steps if down else 0
-	set_physics_process(down)
+	set_physics_process(down or _protected_until > 0)
+
+
+## Protected for `steps` physics steps from this one (0: not protected);
+## protection_changed when that changes.
+func _set_protected(steps: int) -> void:
+	var was: bool = _protected_until > 0
+	_protected_until = Engine.get_physics_frames() + steps if steps > 0 else 0
+	set_physics_process(is_down or _protected_until > 0)
+	if was != (_protected_until > 0):
+		protection_changed.emit(_protected_until > 0)
 
 
 func _send_state() -> void:
-	Net.send_ready(self, &"_receive_state", [health, is_dead, is_down, bleed_steps_left])
+	Net.send_ready(self, &"_receive_state", [health, is_dead, is_down, bleed_steps_left, protect_steps_left()])
 
 
 ## Runs on the host when a client reports a hit. Players are never damaged this
@@ -250,7 +312,7 @@ func _request_damage(amount: float) -> void:
 
 ## Runs on the other machines when the host's value changed.
 @rpc("authority", "call_remote", "reliable")
-func _receive_state(new_health: float, dead: bool, down: bool = false, bleed_steps: int = 0) -> void:
+func _receive_state(new_health: float, dead: bool, down: bool = false, bleed_steps: int = 0, protect_steps: int = 0) -> void:
 	var old_health: float = health
 	var was_dead: bool = is_dead
 	var was_down: bool = is_down
@@ -269,3 +331,4 @@ func _receive_state(new_health: float, dead: bool, down: bool = false, bleed_ste
 		died.emit(null)
 	elif was_dead and not dead:
 		revived.emit()
+	_set_protected(protect_steps if not dead and not down else 0)

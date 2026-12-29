@@ -76,6 +76,10 @@ const FIELDS: Array[Array] = [
 	["bot_help_range", SAME],
 	["eye_drop", SAME],
 	["marker_low_seconds", SAME],
+	["bot_clear_range", SAME],
+	["bot_break_range", SAME],
+	["bot_rush_seconds", RISES],
+	["protect_seconds", FALLS],
 	["starting_kits", FALLS],
 	["safe_room_kit", SAME],
 	["kits_per_section", FALLS],
@@ -152,6 +156,20 @@ const SPARE_FIELDS: Array[String] = ["pistol_spare_scale", "shotgun_spare_scale"
 ## The marker over a downed player turns to its warning colour under this
 ## many seconds of bleed-out (a look: the same on every level).
 @export var marker_low_seconds: float = UNSET
+## A bot does not begin helping a downed teammate up while a living zombie
+## is within this many metres (flat) of him; it fights instead. 0: off (it
+## helps at once, the baseline).
+@export var bot_clear_range: float = UNSET
+## A bot already holding the help lets go and fights when a living zombie
+## comes within this many metres (flat) of the downed teammate; below
+## bot_clear_range so it does not flap. 0 with bot_clear_range 0: off.
+@export var bot_break_range: float = UNSET
+## With this many seconds of bleed-out left or fewer, a bot helps regardless
+## of zombies (the deadline of the two ranges above).
+@export var bot_rush_seconds: float = UNSET
+## Seconds a player just helped up takes no damage of any kind (counted in
+## physics steps on the host). 0: none (the baseline).
+@export var protect_seconds: float = UNSET
 
 ## --- Med kits and ammunition boxes (scripts/pickups.gd lays them in the
 ## --- street; scripts/help_acts.gd times the heal; scripts/player.gd holds
@@ -267,6 +285,10 @@ func down_rules() -> DownRules:
 		_down_rules.bot_help_range = bot_help_range
 		_down_rules.eye_drop = eye_drop
 		_down_rules.marker_low_seconds = marker_low_seconds
+		_down_rules.bot_clear_range = bot_clear_range
+		_down_rules.bot_break_range = bot_break_range
+		_down_rules.bot_rush_seconds = bot_rush_seconds
+		_down_rules.protect_seconds = protect_seconds
 	return _down_rules
 
 

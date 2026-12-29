@@ -72,6 +72,12 @@ extends Node3D
 ## a restart (and forgets who used which pile), and sends a late joiner
 ## those still lying (and which piles its place has used up) before its
 ## player.
+## Status blocks (scripts/status_board.gd, the StatusBoard child): every
+## physics step the HUD is given the other players' PlayerStatus, in slot
+## order. The host sends each player's rounds and med kits to every machine
+## (at most one message per player per StatusBoard.SEND_STEPS, the last one
+## always), a late joiner every player's before its own player, and a place
+## taken over at once.
 ## Kits carried (Player.med_kits, the host's): the level's starting_kits for
 ## every player and bot when made, on a restart and on a new run; the
 ## safe room gives one to whoever has none when the next section begins
@@ -241,6 +247,9 @@ var help: HelpActs
 ## The med kits and ammunition piles lying in the street (Main/Pickups, the
 ## same path on every machine; scripts/pickups.gd).
 var pickups: Pickups
+## Every player's status (health, rounds, kits...: scripts/status_board.gd,
+## Main/StatusBoard on every machine); the HUD's column shows the others'.
+var status: StatusBoard
 
 
 func _ready() -> void:
@@ -294,6 +303,10 @@ func _ready() -> void:
 	pickups.level = self
 	add_child(pickups)
 	help.pickups = pickups
+	status = StatusBoard.new()
+	status.name = "StatusBoard"
+	status.players = all_players
+	add_child(status)
 	hud.set_kills(0)
 	spawner.kills_changed.connect(hud.set_kills)
 	hud.set_wave(waves.status_text())
@@ -417,6 +430,7 @@ func _on_wave_finished(_finished: int) -> void:
 func _physics_process(delta: float) -> void:
 	_handle_use()
 	_update_down_hud()
+	hud.set_others(status.others_for(player if player != null and is_instance_valid(player) else null))
 	if not multiplayer.is_server():
 		return
 	_handle_bot_use()
@@ -849,6 +863,8 @@ func request_world(weapon_kind: int = Weapons.Kind.PISTOL, other_kind: int = -1)
 	help.send_state_to(id)
 	# And the pickups still lying.
 	pickups.send_state_to(id)
+	# And every player's rounds and med kits, for its status blocks.
+	status.send_state_to(id)
 	# ...then the newcomer's own player, created on every machine.
 	Net.ready_peers.append(id)
 	var newcomer: Player = _create_player_everywhere(id, slot, at, facing, Weapons.valid(weapon_kind), other_kind)
@@ -869,6 +885,9 @@ func request_world(weapon_kind: int = Weapons.Kind.PISTOL, other_kind: int = -1)
 		newcomer.send_all_ammo_to_owner()
 		# Its med kits, to it alone, the same way.
 		newcomer.host_set_med_kits(kits)
+		# And to the others its status in the place, at once (its rounds
+		# and kits are the bot's: the block for the place keeps them).
+		status.host_send_now(newcomer)
 	_refresh_round()
 
 
@@ -1019,6 +1038,7 @@ func _on_peer_left(id: int) -> void:
 	bot.health.host_protect(gone.health.protect_steps_left())
 	# The leaver's med kits stay with the place.
 	bot.host_set_med_kits(gone.med_kits)
+	status.host_send_now(bot)
 	_refresh_round()
 
 

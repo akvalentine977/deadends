@@ -590,6 +590,22 @@ messages being refused):
 
     godot --headless --path . -- --host --port=24801 --driver=res://tests/net/pickup_hold_driver.gd
 
+Another (about 25 s) is about the other players' status blocks, on normal in
+the test room with four places. Two clients join as Jeff and Lynette, a third
+later as Jessica, over her bot. Jeff fires a whole rifle magazine, reloads,
+loses, gets back and uses his med kit: the host's status of him is its own
+count at once, and Lynette's machine has the same within 1 s of the host's
+count last changing (measured: about 0.25 s at most, the rate's wait); the
+host sent about a dozen status messages for the thirty shots, the last one
+exact. The host's player's rounds and a bot's reach Jeff the same way. Jeff's
+forged status messages, to the host and passed on to Lynette, change nothing
+(the ERROR lines "not allowed" are those being refused). The late joiner
+already has every player's rounds, kits and Jeff's bleed-out when its own
+player is made, shows no block for itself, keeps the bot's protection, and
+Lynette's block for the place shows the newcomer's numbers:
+
+    godot --headless --path . -- --host --port=24811 --driver=res://tests/net/status_driver.gd
+
 A measurement, not a test: how often a player helped up by the bots goes down
 again within 5 s, with clear-first and the protection off or on, on a real
 city map with zombies spawning (one line per run and a summary):
@@ -681,6 +697,14 @@ take it off-screen instead, with nothing appearing on the desktop:
   help act's HEAL kind (`scripts/help_acts.gd`): the request is the same
   `_submit_help` with the target's id (the sender's own id for a self-heal),
   and the host decides everything else from its own copies.
+- Status blocks (`scripts/status_board.gd`, `Main/StatusBoard`): every
+  machine keeps a `PlayerStatus` (`scripts/player_status.gd`) per player;
+  the HUD's right-hand column (`scripts/status_block.gd`) only draws the
+  others'. Health, down and protection come from each `Health`; rounds and
+  kits from the host, which sends each player's to every machine but its
+  owner (`_receive_status`, reliable) at most once per
+  `StatusBoard.SEND_STEPS`, and to a late joiner before its player. The
+  pictures are stand-ins in `scripts/status_looks.gd`.
 - Hits on zombies and barricades (one rule set, `scripts/hit_rules.gd`): a
   client's shot sends `ZombieSpawner._request_hit(number)` or
   `Barricade._request_hit()` to the host with no figures. The host

@@ -1,14 +1,21 @@
 class_name Hud
 extends CanvasLayer
 ## Hud -- the in-game overlay: crosshair, health, the med kit carried, ammo,
-## kills, wave, section, the difficulty level, messages, the DOWN state and a
-## help act's progress (helping up, or a med kit's heal).
+## kills, wave, section, the difficulty level, messages, the DOWN state, a
+## help act's progress (helping up, a med kit's heal, taking a pickup), and a
+## column of status blocks for the other players.
 ##
 ## Purpose: shows the player's state. Everything is built in code inside
 ## _ready(); there is no scene file for it. Game code calls the set_* and
 ## show_message()/hide_message() functions; nothing else.
-## Side effects: creates and arranges its own child Label controls. No input
-## handling, no signals, no game logic.
+## The use prompt is hidden while the help act's bar shows (the hold under
+## way says what it does; the offer under it was the same words twice).
+## Status column (set_others): one StatusBlock (scripts/status_block.gd) per
+## PlayerStatus given, top to bottom down the right edge (column_rects),
+## between the kills line at the top and the ammunition line at the bottom,
+## sized with the screen's height. Each block reads its PlayerStatus only.
+## Side effects: creates and arranges its own child Label controls and the
+## status blocks. No input handling, no signals, no game logic.
 ## Scope: presentation only. The values shown are whatever the last call to
 ## set_* passed in; the HUD never reads game state itself.
 
@@ -106,6 +113,16 @@ const SCOPE_HOLD_WIDTH: Array[float] = [0.016, 0.022, 0.03]
 const SCOPE_INK: Color = Color(0.0, 0.0, 0.0, 0.95)
 const SCOPE_HALO: Color = Color(1.0, 1.0, 1.0, 0.6)
 const SCOPE_HALO_PIXELS: float = 2.0
+
+## The status column, on a screen 720 pixels high and scaled with its height:
+## pixels from the top edge to the first block (under the kills line), from
+## the right edge, and between two blocks.
+const COLUMN_TOP: float = 80.0
+const COLUMN_EDGE: float = 24.0
+const COLUMN_GAP: float = 10.0
+
+## The other players' status blocks, top to bottom (set_others).
+var status_blocks: Array[StatusBlock] = []
 
 var _reloading: bool = false
 ## The name of the weapon in hand, written before its rounds ("": none).
@@ -371,9 +388,46 @@ static func scope_reticle_lines(middle: Vector2, radius: float, screen_height: f
 	return lines
 
 
-## Shows what the use key would do here, or nothing for "".
+## Shows what the use key would do here, or nothing for "". Hidden while the
+## help act's bar shows (set_help).
 func set_prompt(text: String) -> void:
 	prompt_label.text = text
+	prompt_label.visible = not help_bar.visible
+
+
+## The other players' status blocks: one per status in `others`, top to bottom
+## in that order (the caller gives them in slot order, without the screen's
+## own player). A block whose status changes object (a place taken over)
+## shows the new one at once.
+func set_others(others: Array[PlayerStatus]) -> void:
+	while status_blocks.size() > others.size():
+		status_blocks.pop_back().queue_free()
+	while status_blocks.size() < others.size():
+		var block := StatusBlock.new()
+		block.name = "StatusBlock%d" % status_blocks.size()
+		add_child(block)
+		status_blocks.append(block)
+	var rects: Array[Rect2] = column_rects(_screen_size(), others.size())
+	for i in others.size():
+		status_blocks[i].position = rects[i].position
+		status_blocks[i].size = rects[i].size
+		status_blocks[i].show_status(others[i])
+
+
+## The status blocks' rectangles, top to bottom, for `count` blocks on a
+## screen of `screen` pixels: StatusBlock.BLOCK_SIZE scaled by the screen's
+## height, COLUMN_EDGE from the right edge, from COLUMN_TOP down.
+static func column_rects(screen: Vector2, count: int) -> Array[Rect2]:
+	var k: float = screen.y / StatusBlock.BASE_HEIGHT
+	var block: Vector2 = StatusBlock.BLOCK_SIZE * k
+	var result: Array[Rect2] = []
+	for i in count:
+		result.append(Rect2(screen.x - COLUMN_EDGE * k - block.x, (COLUMN_TOP + i * (StatusBlock.BLOCK_SIZE.y + COLUMN_GAP)) * k, block.x, block.y))
+	return result
+
+
+func _screen_size() -> Vector2:
+	return get_viewport().get_visible_rect().size if is_inside_tree() else Vector2.ZERO
 
 
 ## Shows the owner's DOWN state (the words given), or hides it for "".
@@ -383,13 +437,15 @@ func set_down(text: String) -> void:
 
 
 ## Shows the help act's progress: `text` and a bar filled to `fraction` (0 to
-## 1); hides both for a fraction below 0.
+## 1); hides both for a fraction below 0. The use prompt is hidden while
+## they show, and shown again after.
 func set_help(text: String, fraction: float) -> void:
 	var shown: bool = fraction >= 0.0
 	help_label.text = text
 	help_label.visible = shown
 	help_bar.visible = shown
 	help_bar.value = clampf(fraction, 0.0, 1.0)
+	prompt_label.visible = not shown
 
 
 func _rewrite_ammo() -> void:
